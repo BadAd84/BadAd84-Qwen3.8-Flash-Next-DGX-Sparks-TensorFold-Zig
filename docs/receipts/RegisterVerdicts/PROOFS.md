@@ -11,13 +11,17 @@ call. Fixtures below are register copies with one line changed.
 The clean run below is 2026-11-26, after two things were fixed: the verdicts that named the gitignored
 serving-box tree (`work/DevTree/...`) now name the settings-ledger row that records the same setting and
 its read site, keeping the read site as plain text, and the path pattern stops a closing period off the
-end of a citation. That took the register from 142 problems to 0 on a bare checkout.
+end of a citation. That took the register from 142 problems to 0 on a bare checkout. The OTS-36
+reconciliation pass the same day rewrote the seven ledger-verdict rows in place, re-copied both fixtures
+from that register (the planted line is still 136, the only differing line), and moved
+`TF_FLASHNEXT_GATHER_THREADS` from `debt` to `inert` on its read-site proof; the counts below are that
+commit's.
 
 ```
 $ python scripts/qwen38/zig/target/env/check-register-evidence.py
-register: 116 dev rows, 155 dev verdicts, 116 rows covered, 0 rows without, 118 prod verdicts, 1 image-baked
-register: kinds absent 4, debt 32, inert 57, launcher 13, measured 9, raw 3, retired 37
-register: 197 evidence path(s) opened, 117 cited line(s) read, 41 verdict(s) cite a file without a line number (the older style)
+register: 118 dev rows, 155 dev verdicts, 118 rows covered, 0 rows without, 118 prod verdicts, 1 image-baked
+register: kinds absent 4, debt 29, inert 58, launcher 13, measured 12, raw 3, retired 36
+register: 208 evidence path(s) opened, 118 cited line(s) read, 41 verdict(s) cite a file without a line number (the older style)
 register-check: 0 problem(s)
 rc=0
 ```
