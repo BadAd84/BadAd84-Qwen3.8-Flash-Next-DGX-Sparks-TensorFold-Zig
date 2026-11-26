@@ -68,6 +68,7 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0039 | `cli-config-fixture-mode` | the serve-config test states its fixture files' mode (0644) instead of inheriting the umask: under a 002 umask `writeFile` leaves a group-writable file, and the guard correctly refuses it, failing the test before it tests anything |
 | 0040 | `serving-pins` | the two rows 0035 and 0036 moved (`cuda_batch.zig`, `cuda_config.zig`), regenerated from the merged bytes with `work/DevComposition/repin.py`; the 34-patch gate's pincheck predated both |
 | 0041 | `prompt-ks-tile` | the captured prompt matmul's 64-column block on the fused K-slice prompt tile (`TF_FLASHNEXT_PROMPT_KS_N=64`; `prompt_mm.py`'s `_b16mm_ks` `BLOCK_N`), banded by `TF_FLASHNEXT_PROMPT_KS_GROUP`; default off keeps the engine's 128-column tile, same sums and bits |
+| 0042 | `shared-gu-fork` | the shared expert's `[gate; up]` stitched into one `2W×2560` weight at load (one `qmmf<3>` GEMM and one `s.mixed` read a layer fewer, the same K slices and per-element sums, so the act rows and the y slot's bytes are the two weights'), plus `TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0) forking it onto the side stream before the router in decode windows of at most N rows on one GPU |
 
 ## The serve shape, and the env and launcher that carry it
 
