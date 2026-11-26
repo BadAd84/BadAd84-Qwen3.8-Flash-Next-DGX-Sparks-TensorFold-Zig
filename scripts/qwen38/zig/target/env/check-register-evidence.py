@@ -4,7 +4,8 @@
 The acceptance gate is two sentences: 0 verdicts with a missing evidence path, and 0 names with two verdicts.
 Beyond that this opens every path a verdict names and, where the verdict cites `path:line`, reads that line and
 requires it to contain the setting or a read call. The register's older lines cite a file without a line number;
-they are counted as info, never as a failure.
+they are counted as info, never as a failure. The path pattern keeps a sentence's closing period out of the path:
+a citation is a `work|docs|scripts|int-docs` path ending in a word character, with an optional `:line` behind it.
 """
 import argparse
 import re
@@ -19,7 +20,7 @@ KINDS = r"(default-ok|debt|unreachable|measured|inert|raw|launcher|absent|candid
 VERDICT = re.compile(r"^#\s*" + KINDS + r"\s+([A-Z0-9_]+)\s*:\s*(.*)$")
 PROD = re.compile(r"^#\s*prod\s+" + KINDS + r"\s+([A-Z0-9_]+)\s*:")
 IMAGE_BAKED = re.compile(r"^#\s*image-baked\s+([A-Z0-9_]+)=")
-PATH = re.compile(r"((?:work|docs|scripts|int-docs)/[A-Za-z0-9_./-]+)(?::(\d+))?")
+PATH = re.compile(r"((?:work|docs|scripts|int-docs)/[A-Za-z0-9_./-]*[A-Za-z0-9_-])(?::(\d+))?")
 READ = re.compile(r'(environment\.(read|value|path|parse|device)\(|getenv\(|rawText\(|profile\.(given|get|lookup)\()')
 
 
