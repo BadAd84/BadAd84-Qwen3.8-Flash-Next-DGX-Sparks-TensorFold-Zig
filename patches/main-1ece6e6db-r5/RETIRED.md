@@ -25,8 +25,9 @@ two rows above say otherwise (`RECORD.md` has the per-patch verdict), and `git l
 
 ## Absorbed on main after this base: retire at the next re-seat, do not re-add
 
-Four more units have landed upstream since `1ece6e6db`. Each is still a patch of this series because the base predates
-its merge; the next re-seat onto a base that contains the commit retires it.
+Eight more units have landed upstream since `1ece6e6db` — four through 2026-11-21 and four since, the #4799/#4801
+and #4075/#3523 landings recorded in `docs/UPSTREAM-WATCHLIST.md`. Each is still a patch of this series because the
+base predates its merge; the next re-seat onto a base that contains the commit retires it.
 
 | unit | what upstream now carries | landing commit on main | PR | instruction |
 |---|---|---|---|---|
@@ -34,3 +35,7 @@ its merge; the next re-seat onto a base that contains the commit retires it.
 | 0011 | vision tower linears decoded at load, image rows up to 16,384 | `174cfff34` (2026-11-20) | #3727 | Retire 0011 at the next re-seat onto a base that contains `174cfff34`. Do not re-add it. |
 | 0017 and its contract 0019 | lane calls split over K on a cluster run on the fused form, and the kernel contract that gates it | `308d5e1fd` (2026-11-21) | #3475 | Retire both at the next re-seat onto a base that contains `308d5e1fd`. Do not re-add them. |
 | 0004, the gather-early half only | one pooled n-gram gather for every row a shared pass needs | `69e4d0f04` (2026-11-21) | #4009 | Retire the gather-early half at the next re-seat onto a base that contains `69e4d0f04`, keeping the rest of 0004: its row cache and draft-ahead are in no upstream commit, so 0004 is NOT absorbed as a whole. Do not re-add the half. |
+| 0018 | the prompt read-out fusion code and its environment row, defaulting on | `9edf2f89d` (2026-11-24, merged as `9edf2f89d45b3620c9b65195e802530250a6f09e`) | #4799 | Our own commit landed; the name check at the re-seat onto a base containing `9edf2f89d` decides whether the fusion code matches (retire 0018 whole) or only its default line retires. Do not re-add what the name check retires. |
+| 0008, the `part`-sizing piece only | the MTP head's `fc_h` lane sized for its own `part` rows, with its part-rows test | `cb440a086` (2026-11-24T15:15Z, merged as `cb440a086f42590d4e22190fc1dabe1e0d7f3890`) | #4801 | Retire the `part`-sizing piece at the re-seat onto a base containing `cb440a086`, if the merged code matches it. The shared-direct write-back and `TF_FLASHNEXT_HEAD_PIECE` stay — no upstream commit carries either, so 0008 is NOT retired whole. Do not re-add the piece. |
+| 0001, the copy-window piece | a lone stream's copy window takes the width the boot check proves | `1b3798b4f` (read 2026-11-26; merged after 2026-11-24T18:37Z) | #4075 | 0001 already carries PR #4075's own shape (`README.md:30-31`); the name check at the re-seat onto a base containing `1b3798b4f` retires that piece. Do not assume whole-patch absorption before the check. |
+| 0035 | config-driven top-k and shared expert width | `6811c379d` (read 2026-11-26; merged after 2026-11-24T18:37Z) | #3523 | By name only: 0035 is the composition's shared-width fix. The name check at the re-seat onto a base containing `6811c379d` decides whether its text retires; if it does not, keep 0035. Do not assume whole-patch absorption before the check. |

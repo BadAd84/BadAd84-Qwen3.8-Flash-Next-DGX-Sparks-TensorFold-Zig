@@ -7,8 +7,11 @@ record. This directory is the durable copy. Each file below is a byte copy of th
 the docs now names `docs/receipts/<path>` at the same relative path; the `work/` path stays in the record
 where a sentence needs it (a re-run, a box path).
 
-Sizes: 808 files, about 12.3 MiB. Results, tables and logs only; the source trees and build output are
-listed at the end as deliberately untracked.
+Sizes: 817 tracked receipt files — 818 in `git ls-files` with this index itself — about 12.3 MiB of results,
+tables and logs (12.5 including the index); the source trees and build output are listed at the end as
+deliberately untracked. The nine files of the 2026-11-25 windows (DecodeGapScreen, DecodeLeversAB,
+DecodeProfile/D-NSYS, PrefillKernelPort/RESULTS, PrefillKsArm/BUILD-FAILURE) join this index on 2026-11-26,
+after the 2026-11-23 snapshot.
 
 | tracked copy | source in the working tree | sha256 (first 16) | cited by |
 | --- | --- | --- | --- |
@@ -201,6 +204,13 @@ listed at the end as deliberately untracked.
 | `docs/receipts/upsubmit/Triage/ngram.md` | `work/upsubmit/Triage/ngram.md` | `498aa8900c583df7` | (index only) |
 | `docs/receipts/upsubmit/Triage/prompt.md` | `work/upsubmit/Triage/prompt.md` | `1bdf7587c854ee04` | `docs/KNOB-COVERAGE.md` |
 | `docs/receipts/upsubmit/Triage/rest.md` | `work/upsubmit/Triage/rest.md` | `d8e12901f9aa923c` | (index only) |
+| `docs/receipts/DecodeGapScreen/RESULTS.md` | (authored here) | `eebcbeec0cfa7ed7` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env`, `scripts/qwen38/README.md` |
+| `docs/receipts/DecodeGapScreen/driver/score.py` | (authored here) | `154c38565d597fce` | (index only) |
+| `docs/receipts/DecodeGapScreen/driver/screen.sh` | (authored here) | `24f22336e050afff` | (index only) |
+| `docs/receipts/DecodeLeversAB/RESULTS.md` | (authored here) | `64364c75d0cb961f` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/register.env`, `scripts/qwen38/README.md` |
+| `docs/receipts/DecodeLeversAB/driver/score.py` | (authored here) | `8f843183ec14c9e0` | (index only) |
+| `docs/receipts/DecodeLeversAB/driver/window.sh` | (authored here) | `947acd076e0ea94e` | (index only) |
+| `docs/receipts/DecodeProfile/D-NSYS-2026-11-25.md` | (authored here) | `38f2b3a88853fa32` | `HANDOVER-2026-11-25.md` |
 | `docs/receipts/DecodeProfile/RESULT.md` | (authored here) | `8f1f37c5fd195df5` | (index only) |
 | `docs/receipts/DecodeProfile/decode_profile.sh` | `work/DecodeProfile/decode_profile.sh` | `49bbe63736e0f1f5` | (index only) |
 | `docs/receipts/DecodeProfile/ev/benchlog-dec1-20261022-095508.phases.txt` | (authored here) | `4d79636b273ef960` | (index only) |
@@ -244,11 +254,13 @@ listed at the end as deliberately untracked.
 | `docs/receipts/PrefillKernelPort/AB-PLAN.md` | (authored here) | `a50493d0d6ce4ca9` | (index only) |
 | `docs/receipts/PrefillKernelPort/MECHANISM.md` | (authored here) | `d1628c12ce532548` | (index only) |
 | `docs/receipts/PrefillKernelPort/README.md` | (authored here) | `1457daaede8b58b3` | (index only) |
+| `docs/receipts/PrefillKernelPort/RESULTS.md` | (authored here) | `31219667daf6ef07` | `docs/receipts/PrefillKernelPort/README.md`, `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `patches/main-1ece6e6db-r5-dev/README.md`, `scripts/qwen38/README.md` |
 | `docs/receipts/PrefillKernelPort/driver/boot_env.sh` | (authored here) | `ff3ed47cbebd00a9` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/hash_cmp.py` | (authored here) | `cd3ec18ab24d0bc3` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/rounds.py` | (authored here) | `a948c7899e646539` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/score_pks.py` | (authored here) | `c6113cad80f6f154` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/window.sh` | (authored here) | `a08ca7ba202a0908` | (index only) |
+| `docs/receipts/PrefillKsArm/BUILD-FAILURE.md` | (authored here) | `1b662e75b457fccb` | `HANDOVER-2026-11-25.md` |
 | `docs/receipts/SharedDraftsMain/BUILD-RECEIPT.md` | (authored here) | `ad48b4963d093489` | (index only) |
 | `docs/receipts/SharedDraftsMain/Dockerfile` | `work/SharedDraftsMain/Dockerfile` | `d9395845bd639a51` | (index only) |
 | `docs/receipts/SharedDraftsMain/EVIDENCE-QUOTES.md` | `work/SharedDraftsMain/EVIDENCE-QUOTES.md` | `af5b3b935f442295` | (index only) |

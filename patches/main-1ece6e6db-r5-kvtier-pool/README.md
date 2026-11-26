@@ -118,7 +118,7 @@ answers is `docs/receipts/Glm54Review/REPORT.md` F2: at 3,166 MiB a 261k state (
 `--prompt-cache-gib N` is an ask. At `--parallel 8 --context 262144` on the INT4 checkpoint asking 6 GiB, the plan's
 arithmetic gives the same 278 pages it gives without `0024` (the pages never included the slot half) and the whole
 6,442,450,944 B to the store, so the startup line's cache figure is the ask and `/stats`'s `prompt_cache.budget_bytes`
-is the ask itself; the boot line and the two figures are quoted in `docs/receipts/FullAsk/RESULT.md`. On the same tree
+is the ask itself; the boot line and the two figures are quoted in `docs/receipts/KvTierShip/SHAPES.md`. On the same tree
 without `0024` the line read **a 3.1 GiB prompt cache** with a 3,320,107,008 B budget (measured in
 `work/KvTierShip/RESULT.md`, the `kvtier-pool` window), which held a 100,000-token state (about 1.9 GiB by the
 layout's 18,880 bytes a token) and not a full 262,144-token one (about 4.7 GiB).

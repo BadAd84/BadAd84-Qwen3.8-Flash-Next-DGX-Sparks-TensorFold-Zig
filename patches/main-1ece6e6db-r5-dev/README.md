@@ -6,7 +6,7 @@ int4 contract suite with the tolerance branch's allowance, controls and gate-4 m
 composed gate forced. One directory, one series, unique numbers, and the tree a device build reads when it applies a
 patch directory in glob order.
 
-    ./apply.sh --check TREE     # all 40 apply in order, nothing written
+    ./apply.sh --check TREE     # all 41 apply in order, nothing written
     ./apply.sh TREE             # apply them on a pristine checkout at 1ece6e6d
 
 Base: upstream TensorFold `main` `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`. An image of this series serves
@@ -142,10 +142,9 @@ are unchanged (the same K16 MMA chain, an accumulator from zero per slice, the s
 the lever is output-neutral and its value is speed at cold prefill. The mechanism map, the three tile constants that
 differ from the captured kernel and the route decision are `docs/receipts/PrefillKernelPort/MECHANISM.md`.
 
-The A/B plan for the next free GPU window is `docs/receipts/PrefillKernelPort/AB-PLAN.md`: cells at cold TTFT 8k and
-32k, C=1 and C=8, plus decode at 1, 2, 4, 6 and 8 streams, the lever on against off inside the dev engine with
-replies hashed, and the exact comparison that confirms or refutes the `+0.31 s` (8k) and `+1.31 s` (32k) expectation
-from `docs/receipts/ParityGap/RESULTS.md` ("A2").
+The A/B ran in the window 2026-11-25T17:13Z to 18:39Z (spark6, `ks41n`): REFUTED — the 64-column tile is
+output-identical and does not reproduce production's `+0.31 s` / `+1.31 s` cold-prefill lead; both settings stay 0.
+`docs/receipts/PrefillKernelPort/RESULTS.md` is the verdict; `AB-PLAN.md` stays as the arms that ran.
 
 ## What this package does not do
 

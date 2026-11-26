@@ -7,14 +7,19 @@ patches on upstream TensorFold main, their tests and benchmarks, and the upstrea
 The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-infra/docs/INFRA-LAYOUT.md`,
 `ots-infra/docs/NEW-SPARK-SETUP.md`). The GLM-5.3-Flash serve on spark1-3 is glm5.3-flash-dev.
 
-## Now (2026-11-23)
-- **Production (spark6 :8888):** image `tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7`, INT4-AutoRound, fp8 KV,
-  8 streams at 262,144, its own launcher `~/qwen6-start-prod.sh`; the measured target is the `production` branch's
-  `production/SPEED-TARGET.md`.
-- **Our arm (`main`):** `patches/main-1ece6e6db-r5` (+ `-r5-int4`, + `-r5-kvtier`) on upstream main `1ece6e6db`, env
-  in `scripts/qwen38/zig/target/env/dev.env`; at production's shape it reads 0.79 prose / 0.95 code of production at 8
-  streams (`docs/receipts/DevVsProd/RESULT.md`), and `TF_FLASHNEXT_SHARED_DRAFTS=0` is promoted (7 to 11 percent at 2 to 8
-  streams).
+## Now (2026-11-26)
+- **Production (spark6 :8888):** stays. The serve is image `tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7`,
+  INT4-AutoRound, fp8 KV, 8 streams at 262,144, its own launcher `~/qwen6-start-prod.sh`; the measured target is the
+  `production` branch's `production/SPEED-TARGET.md`.
+- **Our arm (`main`):** the in-dev mainline Zig engine, the 41-patch composition `patches/main-1ece6e6db-r5-dev`
+  on upstream main `1ece6e6db` (INT4, KV tier, the draft-head fix, the int4 contract suite and the gate corrections
+  in one directory), env in `scripts/qwen38/zig/target/env/dev.env`. Measured 2026-11-25 against production it reads
+  0.922 geometric mean decode, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
+  (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`, `docs/receipts/DecodeProfile/`). The gap is attributed:
+  the prefill part is production's captured Triton prompt-matmul staging, the decode part the per-round arrangement
+  that spends 41.1 percent of the decode span in the `qmmf<3>` FP8G projections (`docs/receipts/DecodeProfile/`).
+  The decision stands: production remains as the live serve while GPU work moves to the dedicated box and the
+  composition's re-seat onto current upstream main carries the speed chase (`HANDOVER-2026-11-25.md`).
 - **Quality, closed on r5:** the r2 build answered a few-shot example instead of the question (GSM8K 8.8 percent on FP4 and
   28.6 on INT4); the 0008 shared-direct write-back was the cause and its r4 fix is in. Measured 2026-11-23 on both r5 arms
   over all 1,664 items: GSM8K 484/500 on each, echo 1/500 on each, MMLU-Pro 75.2 and 75.1, HumanEval 87.2 and 82.3, and r5
@@ -24,7 +29,7 @@ The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-
 ## docs/
 - **`ENV-REGISTER.md`** - the setting rule and its gate: every setting the served tree reads is set in `dev.env`.
 - **`KNOB-COVERAGE.md`** - every setting the served tree reads, one verdict each (measured keep, level, negative,
-  no speed effect, capacity, other-family, or unmeasured), the 20-setting worklist ranked, the 20 settings settled by
+  no speed effect, capacity, other-family, or unmeasured), the 16-setting worklist ranked, the 20 settings settled by
   reading the code, the never-sweep list, and the boots the worklist implies.
 - **`KNOB-SCREEN.md`** - the knob screen: the control-candidate-control rule, the twelve arms, the instrument, and the
   window's state.
