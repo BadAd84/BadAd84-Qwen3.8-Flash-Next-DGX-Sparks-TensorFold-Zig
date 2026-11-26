@@ -2,10 +2,11 @@
 
 ## What this is
 
-Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 40 patches in filename order: the r5
+Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 43 patches in filename order: the r5
 core levers (0001-0020), the INT4 and KV-tier six (0021-0026), the bf16 draft-head pair (0027-0028), the int4
 contract suite with the tolerance branch's three commits (0029-0032), the merged serving pins (0033), the composed-gate
-corrections (0034-0039) and the pin rows those corrections moved (0040). It is the dev
+corrections (0034-0039), the pin rows those corrections moved (0040), the prompt K-slice tile (0041) and the direct
+int4 draft head with the loader's packers and its pins (0042-0043). It is the dev
 engine: the one directory a device build applies, and the one stack whose gates decide whether the dev arm is good.
 
 Every row of the table below names the source, whether this package edited the text, the measured benefit and the
@@ -58,6 +59,8 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0039 | this package (the 39-patch gate's finding) | yes: the fixture's mode | the serve-config test wrote its config files with `writeFile` and relied on the umask: on a host whose umask is 002 the file lands 0664 and `cli_config.expand`'s group-write guard refuses it, so the test failed before reaching the behaviour it tests; the fixture now chmods `serve.toml` and `big.toml` to 0644 itself, the guard untouched | `zig/src/server/cli_config_test.zig:265,322`, `~/work/DevCompDebug/run39.log` |
 | 0040 | this package (regenerated from the merged bytes) | yes: two pin rows | 0035 and 0036 edit two pinned serving files, so the composition's pin check failed after them (`files 170 failing 2`) and `test-gradient-serving` named the rows; both are regenerated with `work/DevComposition/repin.py` (mode `raw`, the file's bytes): `cuda_batch.zig` `6e8e7a16...` -> `a1b14b6c...`, `cuda_config.zig` `598d1276...` -> `b512b6cc...`; after it, `files 170 failing 0` and the pin test passes | `zig/tests/fixtures/gradient-serving.tsv:119,123`, `~/work/DevCompDebug/run40.log`, `test-gradient-serving` |
 | 0041 | this package (the prefill-gap port) | new file content, the lever is this package's own | the cold-prefill gap ParityGap attributed to the prompt matmul; the captured form's 64-column block on the fused K-slice prompt tile (`prompt_mm.py`'s `_b16mm_ks` `BLOCK_N=64`) behind `TF_FLASHNEXT_PROMPT_KS_N`, default off; the same sums and bits as the engine's 128-column tile (a column block changes no output element's MMA chain, per `_b16mm_ks`'s own docstring), so the lever is output-neutral and its value is speed at cold prefill | `docs/receipts/PrefillKernelPort/MECHANISM.md`, `docs/receipts/ParityGap/RESULTS.md` ("A2"), `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `work/PrefillKernelPort/gates/` |
+| 0042 | this package (the direct int4 draft head and the loader's packers) | new file content, the lever is this package's own | not measured on a box yet: the draft head's rows are the checkpoint's own GPTQ codes gathered by id list (`TF_FLASHNEXT_DRAFT_HEAD=int4`, default `affine4`, `bf16` exact) and drafted on `fn_int4.cu`'s dense kernels, and the INT4 experts pack on a worker pool a staged chunk at a time with the same bytes; the host gates are green (`~/work/Ots38/out/gate43.log`) and the device A/B is the next window, against the action plan's `+1.5-3.0%` decode at 4-8 streams and `150 s -> ~85 s` boot | `README.md` ("0042"), `work/Ots38/gate.sh`, `work/Ots38/out/gate43.log` |
+| 0043 | this package (regenerated from the merged bytes) | yes: two pin rows | 0042 edits two pinned serving files (`cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), so the pin check read `failing 2` until both rows were regenerated from the merged bytes; `pincheck.py` then reads `files 170 failing 0` | `README.md` (Gates), `work/Ots38/out/gate43.log` |
 
 ## The tolerance port's outcome
 
@@ -105,12 +108,34 @@ No branch or package was deleted by this work.
 
 ## Checks
 
-Three gate runs are recorded here: the lean pass's, which is this package's current verdict
+Four gate runs are recorded here: the 43-patch run that is this package's current verdict
+(`~/work/Ots38/out/gate43c.log`, script `~/work/Ots38/gate43c.sh`, worktree `~/work/Ots38/gate`), the lean pass's
 (`~/work/LeanDebt/out/gate40.log`, script `~/work/LeanDebt/gate.sh`, worktree `~/work/LeanDebt/mixhead`), the 40-patch
 run that preceded it (`~/work/DevCompDebug/run40.log`, script `~/work/DevCompDebug/run40.sh`, worktree
 `~/work/DevCompDebug/t40`), and the 34-patch run whose findings forced 0034-0040 (`~/work/DevComp/gate2.log`, script
 `~/work/DevComp/gate2.sh`, worktree `~/work/DevComp/gated`). All ran on Paperclip (x86-64, 16 threads, Zig 0.17.0,
 nvcc 13.3.73) under `flock ~/work/host.lock`, each on a pristine checkout at the base. Every line is the run's own.
+
+### The 43-patch run: 0042-0043's verdict
+
+| step | rc | line |
+|---|---|---|
+| the worktree's HEAD and cleanliness | 0 | `tree HEAD 1ece6e6dbbc073582d50738ce8e73e3c3261a73b clean=yes` |
+| `apply.sh --check .` | 0 | `apply.sh: 43 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` |
+| `apply.sh .` | 0 | `apply.sh: 43 patches applied on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b`; 161 entries in `git status --porcelain` |
+| `git diff --check` | 0 | no output |
+| `zig fmt --check build.zig zig` | 0 | no output |
+| `tools/zig/cuda_common_check.py` | 0 | `cuda common: 55 local copies, 0 violations` |
+| `tools/zig/cuda_fragment_check.py` | 0 | `cuda fragments: 2 fragments, 16 includes, 0 misses` |
+| `pincheck.py` | 0 | `files 170 failing 0` |
+| `lean_new.py` base against head | 1 (findings) | `lean: 192 problems, 168 on the base, 24 new`; the 24 are the composition's own and 0042 adds none |
+| `test-environment-host` | 0 | the step the 41-patch tree failed on 0041's two `cuda` rows; green with 0042's two entries |
+| `test-gradient-serving` | 0 | the pin test; it read `serving source changed: zig/src/families/flashnext/cuda_mtp_draft.zig` until 0043 carried the regenerated row |
+| the other host suites (the lean pass's list) | 0 | every `GATE ... rc=0` line in the log |
+| `compile-config-server -Dtarget=aarch64-linux-gnu` | 0 | no output |
+| `compile-cuda-tests`, native and `-Dtarget=aarch64-linux-gnu` | 0 | no output |
+| `scripts/check-patch-reverts.py` | 0 | `43 patches, 151 findings, 151 allowed, 0 open, 0 stale` |
+| `scripts/check-patch-packages.sh` | 0 | `CLEAN (18 package dirs checked, 1 grandfathered)` |
 
 ### The lean pass's gate: this package's current verdict
 

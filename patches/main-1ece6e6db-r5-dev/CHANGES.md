@@ -314,3 +314,28 @@ The pair on the fixed tree reads `lean: 187 problems, 168 on the base, 19 new`: 
 The gate (`RECORD.md`, Checks) reruns apply, fmt, pincheck, the host suites, the lean pair and `check-patch-reverts`
 on this package.
 
+## 9. 0042-0043: the draft head's int4 coding and the loader's packers
+
+0042 is new content of this package's own: `cuda_int4_gather.zig` (a new file) plus edits to `cuda_mtp_load.zig` (a
+third `Mode`, a pure `modeOf`, the int4 branch and the refusal), `cuda_int4_load.zig` (the `headGather` entry and the
+staged chunk loader), `cuda_int4.zig` (`denseTiles` factored out of `dense`, and the tile test), `cuda_mtp_draft.zig`
+(the coding test), `zig/build/cuda.zig` (the two test steps' filters), `CHANGELOG.md` and `environment_test.zig`'s
+valid list.
+
+The environment test's two entries are the composition's debt rather than 0041's lever: 0041 adds
+`TF_FLASHNEXT_PROMPT_KS_N` and `TF_FLASHNEXT_PROMPT_KS_GROUP` with `scope = .cuda`, and the test's coverage loop skips
+only `dsv41`, `glm` and `flashnext`, so the 41-patch tree failed `test-environment-host` (28 pass, 1 fail) before 0042.
+With the two rows in the list the suite is green; the engine's table and the lever are untouched.
+
+0043 is the pin pair: `cuda_mtp_load.zig` and `cuda_mtp_draft.zig` are rows of
+`zig/tests/fixtures/gradient-serving.tsv`, both regenerated from the merged bytes (mode `raw`, the sha256 of the file's
+bytes).
+
+The lean pair on the 43-patch tree reads `lean: 192 problems, 168 on the base, 24 new`: the 24 are the composition's
+own (0041's five among them) and 0042 adds none. Each new test fails as planted and passes on the patch (`RECORD.md`,
+Checks).
+
+`check-patch-reverts.py` reads `43 patches, 151 findings, 151 allowed, 0 open, 0 stale`: 0042's 24 findings are its
+rewrite of 0021's expert loop, 0007's reader line and 0021's and 0027's two step registrations, each with its reason
+in `REVERTS.allow`.
+

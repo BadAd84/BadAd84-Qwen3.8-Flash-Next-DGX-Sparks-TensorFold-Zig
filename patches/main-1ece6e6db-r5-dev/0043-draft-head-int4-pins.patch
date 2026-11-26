@@ -1,0 +1,14 @@
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -144,8 +144,8 @@
+ zig/src/families/flashnext/cuda_moe.zig	87ba75343c1d228800ed9fcc6d933f1175df172c008e14a8c7a64ff7011bed44	raw
+ zig/src/families/flashnext/cuda_mtp.zig	304a8cfc153fb4cd30743d1c996e8f54501f219a0718bcf9b896ca4c5916bf2a	raw	main 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), #2927
+ zig/src/families/flashnext/cuda_mtp_check.zig	41687d959488276d2bde2cc9dd764b8a06fcbf3dd980be903fed02654d5a6cb5	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+-zig/src/families/flashnext/cuda_mtp_draft.zig	ad32587c056ff0a723ad440f08ff6dd33c20811fe8e655d6c5ea1657e789af3c	raw	main 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), 52479d3036 (#2585: a test of the blank TF_FLASHNEXT_KEEP_LATE reader)
+-zig/src/families/flashnext/cuda_mtp_load.zig	0c09c792c9e50fb19f41eff7be3c6485c2fd7a6fd426cecff1141560f3bf4298	raw
++zig/src/families/flashnext/cuda_mtp_draft.zig	962cc40ba3d7737f3dec3711b24e6e2db07df336b3ba4da550a4ff8e7022c011	raw	main 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), 52479d3036 (#2585: a test of the blank TF_FLASHNEXT_KEEP_LATE reader)
++zig/src/families/flashnext/cuda_mtp_load.zig	c6cb66c702f9ddcd9585dfff56185bc4e3b084991c9fadd6d6dcc3c2ea14ab7f	raw
+ zig/src/families/flashnext/cuda_mtp_ops.zig	c28c14f1ce8d63532bcf70e2aa6ba1951f0e178e33f0930ec888cc8b86947e9b	raw	main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927
+ zig/src/families/flashnext/cuda_norms.zig	c6ca7f9c1a9049c0f9d512fe2a38c2672a2e96b5c060d6cec2bca0d39e34bad0	raw
+ zig/src/families/flashnext/cuda_ple.zig	5d11b5a7de4846186de1f15c342d7c7f0ae2d991907c7e36b01f5b58eb0c01b0	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
