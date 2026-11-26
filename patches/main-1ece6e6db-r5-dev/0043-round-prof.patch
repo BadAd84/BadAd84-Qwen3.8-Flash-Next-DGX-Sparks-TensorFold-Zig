@@ -1,0 +1,354 @@
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 5cde5e4..a3bd527 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -16,6 +16,7 @@ const batch_lanes = @import("cuda_batch_lanes.zig");
+ const tiles = @import("cuda_tiles.zig");
+ const tk = @import("cuda_tile_kernels.zig");
+ const moe_native = @import("cuda_moe_native.zig");
++const round_prof = @import("cuda_round_prof.zig");
+ const ops = @import("cuda_batch_ops.zig");
+ const split_lane = @import("cuda_split_lane.zig");
+ 
+@@ -123,6 +124,8 @@ pub fn Pass(comptime Tri: type) type {
+         staged: bool = false,
+         /// This round's lanes take their attention in one launch a kernel (batch_lanes, TF_FLASHNEXT_ATTN_LANES).
+         lanes_attn: bool = false,
++        /// The engine's part profiler (TF_FLASHNEXT_PROFILE): null unless the switch is on.
++        prof: ?*round_prof.Prof = null,
+ 
+         // ---- launches ----------------------------------------------------------------------------------------
+ 
+@@ -515,9 +518,12 @@ pub fn Pass(comptime Tri: type) type {
+             const s = self.s;
+             const n = ids.len;
+             const t0 = std.Io.Clock.awake.now(self.io).toNanoseconds();
++            const prof = self.prof;
+             defer if (Kernels.profile()) {
+                 self.complete() catch {};
+-                std.debug.print("batch: {d} rows at {d} in {d:.1} ms\n", .{ n, pos0, @as(f64, @floatFromInt(std.Io.Clock.awake.now(self.io).toNanoseconds() - t0)) / 1e6 });
++                const wall = @as(f64, @floatFromInt(std.Io.Clock.awake.now(self.io).toNanoseconds() - t0)) / 1e6;
++                std.debug.print("batch: {d} rows at {d} in {d:.1} ms\n", .{ n, pos0, wall });
++                if (prof) |p| p.finish(.head, n, wall);
+             };
+             if (n == 0 or n > s.cap) return error.UnexpectedTensor;
+             if (self.lanes.len > 0) {
+@@ -530,6 +536,7 @@ pub fn Pass(comptime Tri: type) type {
+             self.pending = null;
+             self.pending_f32 = false;
+             self.shared_direct = false;
++            if (prof) |p| p.begin();
+             // the gather writes the scratch's pinned rows, so the last pass's uploads must have read them first
+             if (!self.prepared and !self.staged) try s.ready();
+             const emb = s.hostEmb(n);
+@@ -544,6 +551,7 @@ pub fn Pass(comptime Tri: type) type {
+                 try self.tri.embed(s.ids, self.m.table_w, self.m.table_s, self.m.table_b, s.h, dims, streams, n);
+             }
+             try @import("cuda_media.zig").inject(self.seq.media, self.lanes, self.stream, s.h, self.pos0, n);
++            if (prof) |p| p.mark(.input);
+             for (self.m.layers, 0..) |*lw, layer| {
+                 const keep: LayerKeep = if (self.hooks.keep) |kp| kp.layers[layer] else .{};
+                 if (layer == ple_layer) {
+@@ -557,6 +565,7 @@ pub fn Pass(comptime Tri: type) type {
+                     }
+                     if (self.pending != null) try self.writeback(0, n);
+                     try self.pleBlock(lw, ids);
++                    if (prof) |p| p.mark(.input);
+                 }
+                 if (hc.fuses(self, lw.attn_hc, n, keep.attn_hc)) {
+                     try hc.writebackNorm(self, lw.attn_hc, 0, n);
+@@ -570,6 +579,7 @@ pub fn Pass(comptime Tri: type) type {
+                 } else {
+                     try self.attnBlockKeep(lw, wt.attnIndex(layer), keep);
+                 }
++                if (prof) |p| p.mark(.attn);
+                 if (keep.mix_branch != 0) try self.sumSlices(s.part, keep.mix_branch, true, n * dims, self.out_slices);
+                 const rs = n * dims;
+                 if (hc.fuses(self, lw.mlp_hc, n, keep.mlp_hc)) {
+@@ -579,8 +589,10 @@ pub fn Pass(comptime Tri: type) type {
+                     try self.tri.hcWriteback(s.h, s.h, s.pss, s.part, "*fp32", s.inj, s.dummy, "*bf16", s.dummy, "*bf16", rs, n, dims, streams, 4, 1, 1, self.out_slices);
+                     try self.readoutKeep(lw.mlp_hc, 0, n, keep.mlp_hc);
+                 }
++                if (prof) |p| p.mark(.readout);
+                 try self.moeBlockKeep(lw, keep);
+                 try self.moeAdds(layer, keep);
++                if (prof) |p| p.mark(.moe);
+                 self.pending = layer;
+             }
+             try self.head(logits_host);
+diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
+index edfe648..2b5320b 100644
+--- a/zig/src/families/flashnext/cuda_prompt.zig
++++ b/zig/src/families/flashnext/cuda_prompt.zig
+@@ -102,6 +102,7 @@ pub const seqBytesPaged = sizes.seqBytesPaged;
+ pub const pooledBytes = sizes.pooledBytes;
+ const Heads = @import("cuda_heads.zig").Heads;
+ const round_graph = @import("cuda_round_graph.zig");
++const round_prof = @import("cuda_round_prof.zig");
+ const pages = @import("cuda_pages.zig");
+ /// One loaded checkpoint: the embedding table, every layer, the mixer and head, and the batched pass's scratch.
+ pub const Engine = struct {
+@@ -140,6 +141,8 @@ pub const Engine = struct {
+     taught_rows: u64 = 0,
+     /// The attention caches' format of every sequence this engine makes (--kv-cache); set before the first newSeq.
+     kv: kv_format.Kv = .bf16,
++    /// The pass's part profiler: present only under TF_FLASHNEXT_PROFILE, and then the graph paths stand down.
++    prof: ?round_prof.Prof = null,
+ 
+     pub fn init(gpa: std.mem.Allocator, io: std.Io, driver: *cuda.Driver, stream: *cuda.Stream, model_dir: []const u8) !*Engine {
+         return initRank(gpa, io, driver, stream, model_dir, 1, 0);
+@@ -241,10 +244,13 @@ pub const Engine = struct {
+         e.scores = null;
+         e.chunk = chunk;
+         e.busy_chunk = busy;
++        e.prof = null;
++        if (batch.Kernels.profile()) e.prof = try round_prof.Prof.init(driver, stream.*);
+         return e;
+     }
+ 
+     pub fn deinit(e: *Engine) void {
++        if (e.prof) |*p| p.deinit();
+         e.round_graph.clear();
+         e.graphs.clear(e.gpa);
+         e.pockets.deinit();
+@@ -424,8 +430,9 @@ pub const Engine = struct {
+             .m = if (seq.untaught) e.shipped() else e.model(),
+             .seq = seq.view(scores),
+             .hooks = hooks,
++            .prof = if (e.prof) |*p| p else null,
+         };
+-        if (try @import("cuda_prompt_windows.zig").forwardGraph(e, Tri, &p, seq, ids, hooks)) return;
++        if (e.prof == null and try @import("cuda_prompt_windows.zig").forwardGraph(e, Tri, &p, seq, ids, hooks)) return;
+         var at: usize = 0;
+         while (at < ids.len) {
+             const n = @min(s.cap, ids.len - at);
+@@ -480,11 +487,12 @@ pub const Engine = struct {
+             .seq = rows[0].seq,
+             .lanes = rows,
+             .hooks = .{ .logits = .all, .logits_out = out },
++            .prof = if (e.prof) |*p| p else null,
+         };
+         const has_media = for (seqs) |q| {
+             if (q.media != null) break true;
+         } else false;
+-        if (e.collective != null and round_graph.enabled() and !has_media and e.layers[0].dense_cut == null) {
++        if (e.prof == null and e.collective != null and round_graph.enabled() and !has_media and e.layers[0].dense_cut == null) {
+             const key = try round_graph.Key.init(seqs, s.ids, scores, out);
+             try e.round_graph.run(key, &p, ids);
+         } else try p.chunk(ids, 0, null);
+diff --git a/zig/src/families/flashnext/cuda_round_prof.zig b/zig/src/families/flashnext/cuda_round_prof.zig
+new file mode 100644
+index 0000000..f1845d2
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_round_prof.zig
+@@ -0,0 +1,120 @@
++//! A pass's parts on the stream's clock: one round's attribution, and the totals across rounds, when profiling.
++const std = @import("std");
++const cuda = @import("cuda");
++const wt = @import("cuda_prompt_wt.zig");
++
++/// The parts of a pass, in the order a chunk runs them.
++pub const Part = enum { input, attn, readout, moe, head };
++
++const names = [_][]const u8{ "input", "attn", "readout", "moe", "head" };
++
++/// Boundaries a round may record: one an input block, three a layer, and the last closes the head.
++pub const max_marks = 3 * wt.layers_n + 4;
++
++/// A round's or a run's per-part time in microseconds.
++pub const Times = struct {
++    us: [names.len]u64 = @splat(0),
++    /// Segments attributed: 0 when nothing was timed.
++    marks: usize = 0,
++
++    pub fn add(t: *Times, part: Part, us: u64) void {
++        t.us[@backingInt(part)] += us;
++        t.marks += 1;
++    }
++
++    pub fn total(t: Times) u64 {
++        var sum: u64 = 0;
++        for (t.us) |v| sum += v;
++        return sum;
++    }
++
++    /// `part`'s share of the time measured, 0 when nothing was.
++    pub fn share(t: Times, part: Part) f64 {
++        const all = t.total();
++        return if (all == 0) 0 else @as(f64, @floatFromInt(t.us[@backingInt(part)])) / @as(f64, @floatFromInt(all));
++    }
++};
++
++/// The engine's profiler: timing events on its stream, a round's marks, and the totals it prints at release.
++pub const Prof = struct {
++    d: *const cuda.Driver,
++    stream: cuda.Stream,
++    ev: [max_marks]cuda.Event = undefined,
++    closing: [max_marks]Part = undefined,
++    /// Index of the last boundary recorded.
++    at: usize = 0,
++    open: bool = false,
++    round: Times = .{},
++    total: Times = .{},
++    rounds: usize = 0,
++
++    pub fn init(d: *const cuda.Driver, stream: cuda.Stream) !Prof {
++        var p: Prof = .{ .d = d, .stream = stream };
++        for (&p.ev) |*e| e.* = try cuda.Event.init(d, true);
++        return p;
++    }
++
++    /// Prints the totals (nothing before a round was timed) and releases the events.
++    pub fn deinit(p: *Prof) void {
++        _ = p.report();
++        for (&p.ev) |*e| e.deinit();
++    }
++
++    /// Starts a round: the first boundary on the stream. A failed record leaves the round unprofiled.
++    pub fn begin(p: *Prof) void {
++        p.round = .{};
++        p.at = 0;
++        p.open = p.record(0);
++    }
++
++    /// Records the boundary that closes `part`'s segment; the times are read when the round ends.
++    pub fn mark(p: *Prof, part: Part) void {
++        if (!p.open or p.at + 1 >= max_marks) return;
++        if (!p.record(p.at + 1)) return;
++        p.closing[p.at] = part;
++        p.at += 1;
++    }
++
++    /// Closes the round on `part` after the stream has drained, prints its line and adds it to the totals.
++    pub fn finish(p: *Prof, part: Part, rows: usize, wall_ms: f64) void {
++        if (!p.open) return;
++        p.mark(part);
++        p.open = false;
++        for (0..p.at) |i| {
++            const ms = cuda.Event.elapsedMs(p.ev[i], p.ev[i + 1]) catch continue;
++            p.round.add(p.closing[i], @intFromFloat(ms * 1000.0));
++        }
++        if (p.round.marks == 0) return;
++        printRound(p.round, rows, wall_ms);
++        for (p.round.us, 0..) |us, i| p.total.us[i] += us;
++        p.total.marks += p.round.marks;
++        p.rounds += 1;
++    }
++
++    /// The totals line: false, and nothing printed, before any round was timed.
++    pub fn report(p: *const Prof) bool {
++        if (p.rounds == 0 or p.total.marks == 0) return false;
++        std.debug.print("profile: {d} rounds, {d:.1} ms |", .{ p.rounds, @as(f64, @floatFromInt(p.total.total())) / 1000.0 });
++        for (p.total.us, 0..) |us, i| std.debug.print(" {s} {d:.1} ({d:.1}%)", .{ names[i], @as(f64, @floatFromInt(us)) / 1000.0, p.total.share(@fromBackingInt(@intCast(i))) * 100.0 });
++        std.debug.print("\n", .{});
++        return true;
++    }
++
++    fn record(p: *Prof, i: usize) bool {
++        p.ev[i].record(p.stream) catch {
++            p.open = false;
++            return false;
++        };
++        return true;
++    }
++
++    fn printRound(t: Times, rows: usize, wall_ms: f64) void {
++        std.debug.print("profile: {d} rows {d:.1} ms wall {d:.1} ms timed", .{ rows, wall_ms, @as(f64, @floatFromInt(t.total())) / 1000.0 });
++        for (t.us, 0..) |us, i| std.debug.print(" | {s} {d:.1} ({d:.1}%)", .{ names[i], @as(f64, @floatFromInt(us)) / 1000.0, t.share(@fromBackingInt(@intCast(i))) * 100.0 });
++        std.debug.print("\n", .{});
++    }
++};
++
++test {
++    _ = @import("cuda_round_prof_test.zig");
++}
+diff --git a/zig/src/families/flashnext/cuda_round_prof_test.zig b/zig/src/families/flashnext/cuda_round_prof_test.zig
+new file mode 100644
+index 0000000..69f207a
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_round_prof_test.zig
+@@ -0,0 +1,84 @@
++//! The round profiler's accounting and its boundaries, on a driver whose events are counters.
++const std = @import("std");
++const cuda = @import("cuda");
++const prof = @import("cuda_round_prof.zig");
++
++/// A driver whose events are counters: a boundary recorded after another is one millisecond later.
++const Fake = struct {
++    var next: usize = 1;
++
++    fn create(out: *cuda.abi.Event, _: c_uint) callconv(.c) cuda.abi.Result {
++        out.* = @ptrFromInt(next);
++        next += 1;
++        return 0;
++    }
++
++    fn record(_: cuda.abi.Event, _: cuda.abi.Stream) callconv(.c) cuda.abi.Result {
++        return 0;
++    }
++
++    fn destroy(_: cuda.abi.Event) callconv(.c) cuda.abi.Result {
++        return 0;
++    }
++
++    fn elapsed(out: *f32, start: cuda.abi.Event, end: cuda.abi.Event) callconv(.c) cuda.abi.Result {
++        out.* = @floatFromInt(@intFromPtr(end.?) - @intFromPtr(start.?));
++        return 0;
++    }
++};
++
++fn driver() cuda.Driver {
++    var d: cuda.Driver = undefined;
++    d.api.cuEventCreate = Fake.create;
++    d.api.cuEventRecord = Fake.record;
++    d.api.cuEventDestroy_v2 = Fake.destroy;
++    d.api.cuEventElapsedTime = Fake.elapsed;
++    return d;
++}
++
++fn streamOf(d: *const cuda.Driver) cuda.Stream {
++    return .{ .d = d, .handle = null };
++}
++
++test "round profiler: the parts add up to the time measured, and each part's share of it" {
++    var t: prof.Times = .{};
++    try std.testing.expectEqual(@as(u64, 0), t.total());
++    try std.testing.expectEqual(@as(f64, 0), t.share(.attn));
++    t.add(.attn, 500);
++    t.add(.moe, 300);
++    t.add(.attn, 200);
++    try std.testing.expectEqual(@as(u64, 1000), t.total());
++    try std.testing.expectEqual(@as(usize, 3), t.marks);
++    try std.testing.expectEqual(@as(u64, 700), t.us[@backingInt(prof.Part.attn)]);
++    try std.testing.expectEqual(@as(f64, 0.7), t.share(.attn));
++    var shares: f64 = 0;
++    for (std.enums.values(prof.Part)) |p| shares += t.share(p);
++    try std.testing.expectApproxEqAbs(@as(f64, 1), shares, 1e-9);
++}
++
++test "round profiler: a round's five parts are one millisecond each, and the totals carry every round" {
++    var d = driver();
++    var p = try prof.Prof.init(&d, streamOf(&d));
++    for (0..2) |round| {
++        p.begin();
++        p.mark(.input);
++        p.mark(.attn);
++        p.mark(.readout);
++        p.mark(.moe);
++        p.finish(.head, 5, 6.5);
++        try std.testing.expectEqual(round + 1, p.rounds);
++        try std.testing.expectEqual(@as(usize, 5), p.round.marks);
++        try std.testing.expectEqual(@as(u64, 5000), p.round.total());
++        for (p.round.us) |us| try std.testing.expectEqual(@as(u64, 1000), us);
++    }
++    try std.testing.expectEqual(@as(u64, 10000), p.total.total());
++    try std.testing.expect(p.report());
++}
++
++test "round profiler: a round with no marks prints nothing, and a finish without a begin records nothing" {
++    var d = driver();
++    var p: prof.Prof = .{ .d = &d, .stream = streamOf(&d) };
++    p.finish(.head, 1, 1.0);
++    try std.testing.expectEqual(@as(usize, 0), p.rounds);
++    try std.testing.expect(!p.report());
++}
