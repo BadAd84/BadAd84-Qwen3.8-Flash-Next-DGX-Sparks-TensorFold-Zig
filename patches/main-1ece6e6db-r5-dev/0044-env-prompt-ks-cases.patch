@@ -1,0 +1,15 @@
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index 3dbbd30..96a27b7 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -209,6 +209,10 @@ const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_FUSED_SPLIT", .raw = "1", .n = 1 },
+     .{ .name = "TF_FLASHNEXT_READOUT_FUSE", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "64", .n = 64 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
+ };
+ 
+ test "environment: valid forms remain raw numbers before existing consumer clamps and defaults" {

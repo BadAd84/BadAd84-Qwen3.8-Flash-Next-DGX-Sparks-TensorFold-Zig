@@ -5,7 +5,7 @@ numbering and text, which collisions it resolved, and what it does not carry.
 
 ## 1. The series and its numbering
 
-One directory of 41 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
+One directory of 45 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
 
 | range | content | source |
 |---|---|---|
@@ -24,6 +24,10 @@ One directory of 41 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0039 | the serve-config fixture's file modes | this package (the full-suite gate's finding, section 6) |
 | 0040 | the two serving-pin rows 0035 and 0036 moved | this package (regenerated from the merged bytes, section 3) |
 | 0041 | the captured prompt matmul's 64-column block as a fused prompt tile, `TF_FLASHNEXT_PROMPT_KS_N`, default off | this package (the prefill-gap port; the mechanism map and the route decision are `docs/receipts/PrefillKernelPort/MECHANISM.md`) |
+| 0042 | the native lane's reduced fp32 slice read alone: the dummy zero-slice `cuMemsetD8Async` and the zero-slice module go | this package (section 9) |
+| 0043 | the per-part round profiler behind `TF_FLASHNEXT_PROFILE`, default off | this package (section 9) |
+| 0044 | the prompt-ks rules' valid forms in the environment test | this package (0041's gate finding, section 9) |
+| 0045 | the three serving-pin rows 0042 and 0043 moved | this package (regenerated from the merged bytes, section 3) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -32,12 +36,14 @@ tier is measured on), the tier's fp8 image, the dedup, the pool's refusal, the w
 pair, which touches `cuda_mtp.zig` after the INT4 port's line there; then the contract suite and its three tolerance
 commits, which are the only patches that add the `int4-contract` verb; then the pins, last, because they hash the
 merged tree; then the source-test corrections the gates forced (0034-0039); and last the pin rows those corrections
-moved (0040), for the same reason 0033 is late.
+moved (0040), for the same reason 0033 is late. The OTS-34 levers follow 0041 as 0042 and 0043, then 0041's own gate
+finding (0044) and the three pin rows the levers moved (0045), again last for the same reason.
 
-`REVERTS.allow` records the series' 125 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
-levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them) and 23 to
+`REVERTS.allow` records the series' 209 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
+levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them), 23 to
 0021-0039 (the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that
-records it). The checker reads `125 findings, 125 allowed, 0 open, 0 stale`.
+records it), 2 to 0041, and 82 to 0042's removal of the zero-slice module, its test and its bookkeeping (section 9).
+The checker reads `209 findings, 209 allowed, 0 open, 0 stale`.
 
 ## 2. Collision 1: `zig/build/cuda.zig`'s test-step block
 
@@ -352,3 +358,63 @@ form fails the test as `expected 64, found 16` (the reviewed defect), and `downR
 re-plan arm. `zig fmt --check build.zig zig` rc 0; `zig build test` on the applied head (fresh extract, fresh cache)
 11,168/11,263 passed, 94 skipped, 1 failed — the single `environment_test` case that fails identically on the
 composition without this change.
+
+## 10. OTS-34: the single-slice lane and the per-part profiler (0042-0045)
+
+### 0042, the native lane's reduced slice read alone
+
+0005's `cuda_tiles.matmul` returned a slice count, and for a native projection at `sk > 1` it returned 2 after
+`cuMemsetD8Async`-ing a dummy second `m * w.n * 4` fp32 slice to zero: the caller then summed the projection's slice
+and that zero slice so the fp32 add produced the old clears' bits (`-0` to `+0`). At 32k prefill that is about 30 GiB
+of traffic for nothing: 48 layers x 32,768 rows x 2,560 columns x 4 B written, then read back.
+
+The return value is now a tagged result, `tiles.Result`: `.rows` (bf16 in `out`), `.reduced` (the lane reduced its own
+K slices into one fp32 slice in `part`), and `.slices(n)` (n fp32 slices). `tiles.count` maps a result to the slices a
+caller reads. `matmul`'s native `sk > 1` branch launches the matmul and returns `.reduced`, with no memset; `hcWriteback`
+and `sumSlices` read that one slice.
+
+`cuda_zero_slice.zig` and its test are removed: that module's whole purpose was to skip the dummy memset by reading the
+pre-zeroed second slice at cap stride, and with the memset gone there is nothing to skip. `part_zero`, `zero_slices`,
+`zs.lane`, `zs.slices` and `zs.usable` go with it; `clearsY` moves beside its only caller in `cuda_moe_native.zig`.
+
+The one bit-level difference is a negative zero: the old sum was `x + 0.0`, which is `+0` for `x = -0`, and the single
+slice is `-0`. Every other value, NaNs included, is bit-identical (the test walks `-0`, `+0`, a NaN payload, both
+infinities, and finite values of either sign). `cuda_single_slice_test.zig` states that contract: a native lane at
+`sk > 1` issues no memset, writes one slice, reports one; a legacy lane still writes and reports `sk`; and the
+writeback over one slice equals the two-slice sum except a negative zero.
+
+`part`'s reservation is unchanged: `partRows` still reserves the second slice the old clear needed. It is now dead
+space, not a correctness requirement; shrinking it is a separate sizing change with its own measurement.
+
+### 0043, the per-part round profiler
+
+`cuda_round_prof.zig` is new and written for this package: a `Part` enum (input, attn, readout, moe, head), a `Times`
+accumulator with per-part totals and shares, and a `Prof` that records timing events on the pass's stream at each
+boundary and prints one line a round plus a totals line at release. It is behind the existing `TF_FLASHNEXT_PROFILE`
+switch, default off: with the switch off `Engine.prof` is null, no event is created and every mark is skipped, so the
+pass and its output are unchanged. With it on, the graph paths (`forwardGraph`, `round_graph`) stand down so the marks
+fall on the chunk's own launches.
+
+`cuda_round_prof_test.zig` pins the accounting: the parts add to the time measured, each share sums to 1, five marks
+are 1 ms each on a driver whose events are counters, the totals carry every round, and a round with no marks prints
+nothing.
+
+### 0044, 0041's gate finding
+
+0041 added `TF_FLASHNEXT_PROMPT_KS_N` and `TF_FLASHNEXT_PROMPT_KS_GROUP` as `.cuda` rules but no `valid` case in
+`environment_test.zig`, and `test-environment-host` fails on the rule that has none (`environment_test.zig:231`). The
+four cases are added: `0` and `64` for the column block, `0` and `32` for the band. The engine and the rules are
+untouched.
+
+### 0045, the pin rows
+
+0042 and 0043 edit three pinned serving files, so `pincheck.py` reads `files 170 failing 3` before the pins and
+`files 170 failing 0` after. The rows are regenerated from the merged bytes with `work/DevComp/repin.py` (mode `raw`):
+`cuda_batch.zig`, `cuda_batch_state.zig` and `cuda_prompt.zig`.
+
+### Provenance
+
+`cuda_round_prof.zig` and `cuda_round_prof_test.zig` are this package's own, written here with no reference source
+open. `cuda_single_slice_test.zig` reuses the emulation scaffolding of the upstream test it replaces
+(`cuda_zero_slice_test.zig`, a file of this tree) with its assertions rewritten for the one-slice contract; nothing
+comes from another project. `docs/PROVENANCE.md` is unaffected.

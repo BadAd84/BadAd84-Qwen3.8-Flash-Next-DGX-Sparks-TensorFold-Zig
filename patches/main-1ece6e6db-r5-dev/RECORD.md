@@ -2,10 +2,11 @@
 
 ## What this is
 
-Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 41 patches in filename order: the r5
+Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 45 patches in filename order: the r5
 core levers (0001-0020), the INT4 and KV-tier six (0021-0026), the bf16 draft-head pair (0027-0028), the int4
 contract suite with the tolerance branch's three commits (0029-0032), the merged serving pins (0033), the composed-gate
-corrections (0034-0039), the pin rows those corrections moved (0040) and the captured prompt-tile lever (0041). It is the dev
+corrections (0034-0039), the pin rows those corrections moved (0040), the prefill-gap prompt tile (0041), the OTS-34
+levers with 0041's gate finding (0042-0044) and the pin rows the levers moved (0045). It is the dev
 engine: the one directory a device build applies, and the one stack whose gates decide whether the dev arm is good.
 
 Every row of the table below names the source, whether this package edited the text, the measured benefit and the
@@ -58,6 +59,10 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0039 | this package (the 39-patch gate's finding) | yes: the fixture's mode | the serve-config test wrote its config files with `writeFile` and relied on the umask: on a host whose umask is 002 the file lands 0664 and `cli_config.expand`'s group-write guard refuses it, so the test failed before reaching the behaviour it tests; the fixture now chmods `serve.toml` and `big.toml` to 0644 itself, the guard untouched | `zig/src/server/cli_config_test.zig:265,322`, `~/work/DevCompDebug/run39.log` |
 | 0040 | this package (regenerated from the merged bytes) | yes: two pin rows | 0035 and 0036 edit two pinned serving files, so the composition's pin check failed after them (`files 170 failing 2`) and `test-gradient-serving` named the rows; both are regenerated with `work/DevComposition/repin.py` (mode `raw`, the file's bytes): `cuda_batch.zig` `6e8e7a16...` -> `a1b14b6c...`, `cuda_config.zig` `598d1276...` -> `b512b6cc...`; after it, `files 170 failing 0` and the pin test passes | `zig/tests/fixtures/gradient-serving.tsv:119,123`, `~/work/DevCompDebug/run40.log`, `test-gradient-serving` |
 | 0041 | this package (the prefill-gap port) | new file content, the lever is this package's own | the cold-prefill gap ParityGap attributed to the prompt matmul; the captured form's 64-column block on the fused K-slice prompt tile (`prompt_mm.py`'s `_b16mm_ks` `BLOCK_N=64`) behind `TF_FLASHNEXT_PROMPT_KS_N`, default off; the same sums and bits as the engine's 128-column tile (a column block changes no output element's MMA chain, per `_b16mm_ks`'s own docstring), so the lever is output-neutral and its value is speed at cold prefill | `docs/receipts/PrefillKernelPort/MECHANISM.md`, `docs/receipts/ParityGap/RESULTS.md` ("A2"), `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `work/PrefillKernelPort/gates/`; the A/B ran 2026-11-25T17:13Z to 18:39Z (spark6, `ks41n`): REFUTED, both settings stay 0 (`docs/receipts/PrefillKernelPort/RESULTS.md`) |
+| 0042 | this package (OTS-34, the plan's Rank 5) | new engine lines, the lever is this package's own | a native lane's reduced fp32 slice is read alone: `tiles.Result` replaces the count, and the dummy second slice and its `cuMemsetD8Async` are gone. At 32k prefill the removed traffic is about 30 GiB (48 layers x 32,768 rows x 2,560 columns x 4 B, written then read back); the plan's estimate is +2.0-3.5% cold prefill and +0.8-1.5% decode, unmeasured until the next GPU window. Bits are unchanged except a negative zero, which the single slice keeps as `-0` where the old `x + 0.0` made it `+0` | `cuda_single_slice_test.zig` (host), `docs/SpeedParityActionPlan` (Rank 5), this package's gate (`RECORD.md`, Checks) |
+| 0043 | this package (OTS-34, the plan's Rank 5) | new file content, the profiler is this package's own | per-part stream-clock attribution (input, attn, readout, moe, head) per pass, behind `TF_FLASHNEXT_PROFILE`, default off; it unlocks symmetric D-vs-P decode and prompt attribution for the next GPU window | `cuda_round_prof_test.zig` (host), this package's gate |
+| 0044 | this package (0041's gate finding) | the test's `valid` cases | 0041 added two `.cuda` rules without a `valid` case, so `test-environment-host` failed on the rule that had none (`environment_test.zig:231`); four cases added, the engine untouched | this package's gate |
+| 0045 | this package (regenerated from the merged bytes) | yes: three pin rows | 0042 and 0043 edit `cuda_batch.zig`, `cuda_batch_state.zig` and `cuda_prompt.zig`, so `pincheck.py` read `files 170 failing 3`; after `work/DevComp/repin.py` (mode `raw`), `files 170 failing 0` and `test-gradient-serving` passes | `zig/tests/fixtures/gradient-serving.tsv`, this package's gate |
 
 ## The tolerance port's outcome
 
@@ -154,6 +159,36 @@ applied to its own pristine worktree (`~/work/LeanDebt/mixhead15`): `apply.sh: 4
 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` and `apply.sh: 40 patches applied on ...`, then
 `diff -r --exclude=.git` against the gate's tree read nothing, and `pincheck.py` read `files 170 failing 0`. The rows
 above therefore ran on the bytes this package produces.
+
+### The OTS-34 gate: this package's current verdict
+
+Run 2026-11-26 on this host (forge; x86-64, Zig 0.17.0, no nvcc) under `flock ~/work/host.lock`, on a pristine worktree
+at `1ece6e6d` with `apply.sh` applied (45 patches), compared file for file against the series worktree the patches
+were cut from. Every line is the run's own.
+
+| step | rc | line |
+|---|---|---|
+| the worktree's HEAD and cleanliness | 0 | `tree HEAD 1ece6e6dbbc073582d50738ce8e73e3c3261a73b clean=yes` |
+| `apply.sh --check .` | 0 | `apply.sh: 45 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` |
+| `apply.sh .` | 0 | `apply.sh: 45 patches applied on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b` |
+| the applied tree against the series worktree | 0 | `diff -r --exclude=.git` reads nothing |
+| `git diff --check` | 0 | no output |
+| `zig fmt --check build.zig zig` | 0 | no output |
+| `pincheck.py` | 0 | `files 170 failing 0` (before 0045: `files 170 failing 3`) |
+| `test-environment-host` | 0 | `29/29 tests passed` (before 0044: `28 pass, 1 fail (29 total)`) |
+| `test-gradient-serving` | 0 | `1/1 tests passed` |
+| `test-cuda-host` | 0 | `Build Summary: 440/440 steps succeeded; 7809/7853 tests passed (44 skipped)` |
+| `compile-config-server -Dtarget=aarch64-linux-gnu` | 0 | `Build Summary: 8/8 steps succeeded` |
+| `compile-cuda-tests` | 0 | `Build Summary: 10/10 steps succeeded` |
+| `compile-cuda-tests -Dtarget=aarch64-linux-gnu` | 0 | `Build Summary: 10/10 steps succeeded` |
+| `scripts/check-patch-reverts.py` | 0 | `45 patches, 209 findings, 209 allowed, 0 open, 0 stale` |
+| `scripts/check-patch-packages.sh` | 0 | `CLEAN (18 package dirs checked, 1 grandfathered)` |
+| env coverage against the served tree | 0 | `coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0, passage-lost off` |
+
+The nvcc legs (`compile-cuda-tests -Dnvcc=...`) were not run here: this host has no nvcc, and the OTS-34 patches change
+no `.cu` file, so those legs are the composition's own. `check-register-evidence.py` reads 142 `MISSING-PATH` rows
+citing `work/DevTree/...`: the cited worktrees are not in this checkout and the debt predates this work (the register
+is untouched).
 
 ### The 40-patch run before the lean pass
 

@@ -1,0 +1,24 @@
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+index b103e57..c6e7bbd 100644
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -116,8 +116,8 @@ zig/src/cuda/tp_watch.zig	19ed1d12bc56f804b5d207d04226e9f6131a517aaf7aec4c4b2d0b
+ zig/src/cuda/triton.zig	256323865c6a4676b8b75aae9e32d2d9732cf2623efedb9462cf6f95302c3e83	raw
+ zig/src/cuda/vit.zig	72c4301251f50d0f25907f0d8ad03a943281b234c506a455e413627a3ffe09c0	raw
+ zig/src/families/flashnext/cuda_attn.zig	99dfe79f919a8599490f1cdba0bec20d6e73ccbeafe26d5848419a465fdfa0d0	raw
+-zig/src/families/flashnext/cuda_batch.zig	a1b14b6cfb832481a6d2d399ca792c0f14b221df6ffab010bb8d90ed196a986b	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset)
+-zig/src/families/flashnext/cuda_batch_state.zig	d1a1979aa28af4123aba46f054d8bfbf8b0f4d32323f6416c2266897a842a76c	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows
++zig/src/families/flashnext/cuda_batch.zig	609bb642e621b9ed5e94e6d9f40f254f0390da72e5301a78aa4b60cfa4fa5779	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset)
++zig/src/families/flashnext/cuda_batch_state.zig	cdf4b124d4140e58f20252c9654d786294adab76abf702ec9941a4171d52db27	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows
+ zig/src/families/flashnext/cuda_collective.zig	bf475ffb46b3440fcad280f46e34de25cd22b79ed96a0b587d0869e7451d3519	raw	adds sumBlock, the in-place FP32 reduce-scatter with sum's peer check, deadline and abort; no served change on its own
+ zig/src/families/flashnext/cuda_compare_main.zig	ade014dfec88f0b386076cdc093ea20710d7bf36c33ff566ca2caf472064695b	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
+ zig/src/families/flashnext/cuda_config.zig	b512b6ccb57047d8de8eb00f3b86805c79be6208c250d5da36fe53be7845c0ca	raw
+@@ -154,7 +154,7 @@ zig/src/families/flashnext/cuda_ple_nvfp4_test.zig	8010c5a68719dc3f939c7db3a33cf
+ zig/src/families/flashnext/cuda_projection.zig	a8db613df53ce3d70f4ae452632390423dfbe5729a58fefee25e4ad116e0ef16	raw
+ zig/src/families/flashnext/cuda_projection_load.zig	32e39526ba30d3d119a6d2ea12c09d76ddad5e1272f88ed3182b7f1c1b9fe52d	raw
+ zig/src/families/flashnext/cuda_projection_load_test.zig	bcbd6ed2753c863916a2163d1cf72544429c776365702e860f52cd22449354a1	raw
+-zig/src/families/flashnext/cuda_prompt.zig	616027f8e03ce33a5cc249f915608b50ca156d772599c2e20ef703685aee96a8	raw
++zig/src/families/flashnext/cuda_prompt.zig	63c71404ed14be67382e8d6e0b57a5eecdce3c3f214e26a2b08461bf3fbc0d42	raw
+ zig/src/families/flashnext/cuda_prompt_load.zig	5132fa42058a021bf495b6cc879c31643e6f25d6e0bfd02068ffb01d1d3ef675	raw
+ zig/src/families/flashnext/cuda_prompt_main.zig	2543cd166dc80cd97b1ca1ce930a6150f9d36b52ee231744606f83bf54f0669d	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
+ zig/src/families/flashnext/cuda_prompt_step.zig	df47388a65fd1b79d91418cde75857cc00bde38dd543e82689eabd71a72368fa	raw

@@ -68,6 +68,10 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0039 | `cli-config-fixture-mode` | the serve-config test states its fixture files' mode (0644) instead of inheriting the umask: under a 002 umask `writeFile` leaves a group-writable file, and the guard correctly refuses it, failing the test before it tests anything |
 | 0040 | `serving-pins` | the two rows 0035 and 0036 moved (`cuda_batch.zig`, `cuda_config.zig`), regenerated from the merged bytes with `work/DevComposition/repin.py`; the 34-patch gate's pincheck predated both |
 | 0041 | `prompt-ks-tile` | the captured prompt matmul's 64-column block on the fused K-slice prompt tile (`TF_FLASHNEXT_PROMPT_KS_N=64`; `prompt_mm.py`'s `_b16mm_ks` `BLOCK_N`), banded by `TF_FLASHNEXT_PROMPT_KS_GROUP`; default off keeps the engine's 128-column tile, same sums and bits |
+| 0042 | `single-slice` | a native lane's reduced fp32 slice is read alone: a tagged `tiles.Result` replaces the slice count, the dummy zero slice and its `cuMemsetD8Async` are gone, and the zero-slice module with them |
+| 0043 | `round-prof` | a per-part stream-clock profiler (input, attn, readout, moe, head) per pass, behind `TF_FLASHNEXT_PROFILE`, default off |
+| 0044 | `env-prompt-ks-cases` | 0041's two `.cuda` rules' `valid` cases in the environment test (0041's own gate finding) |
+| 0045 | `serving-pins` | the three serving-pin rows 0042 and 0043 moved, regenerated from the merged bytes |
 
 ## The serve shape, and the env and launcher that carry it
 
@@ -83,7 +87,7 @@ read site in the register:
     python scripts/qwen38/zig/target/env/check-env-coverage.py --table <this tree>/zig/src/platform/environment.zig \
       --dev scripts/qwen38/zig/target/env/dev.env --register scripts/qwen38/zig/target/env/register.env \
       --scopes flashnext,cuda,common
-    coverage: 99 settings in scope, set 99, missing 0, absent 2, annotations 6, worklist markers 0, passage-lost off
+    coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0, passage-lost off
 
 | setting | value | read site |
 |---|---|---|
@@ -111,7 +115,12 @@ Every row is the gate run's own line. The apply, fmt, pin, lean, host-suite and 
 (`~/work/LeanDebt/out/gate40.log`, script `~/work/LeanDebt/gate.sh`, worktree `~/work/LeanDebt/mixhead`), run on this
 package from a pristine worktree; `RECORD.md` also keeps the 34-patch gate (`~/work/DevComp/gate2.log`) and the
 40-patch run (`~/work/DevCompDebug/run40.log`) that preceded it. The nvcc compile rows are that earlier gate's, since
-the lean pass changes comments and pin rows only. Host: Paperclip (x86-64, 16 threads, Zig 0.17.0, nvcc 13.3.73),
+the lean pass changes comments and pin rows only. The current verdict, at 45 patches with the OTS-34 levers, is
+`RECORD.md`'s "The OTS-34 gate" table (that run was on forge, x86-64, Zig 0.17.0, no nvcc): `apply.sh: 45 patches
+apply ... in order`, `pincheck.py files 170 failing 0`,
+`test-cuda-host Build Summary: 440/440 steps succeeded; 7809/7853 tests passed (44 skipped)`, the aarch64
+`compile-config-server` and both `compile-cuda-tests` legs rc 0, `check-patch-reverts: 45 patches, 209 findings, 209
+allowed, 0 open, 0 stale`. Host: Paperclip (x86-64, 16 threads, Zig 0.17.0, nvcc 13.3.73),
 under `flock ~/work/host.lock`, on a pristine `git archive` of `1ece6e6d` staged and blob-verified against
 `git ls-tree`, then `apply.sh` applied. Host suites run: `test-environment-host`, `test-gradient-serving`,
 `test-qwen-serving-host`, `test-flashnext-int4-host`, `test-int4-host`, `test-flashnext-draft-head-host`,
@@ -146,9 +155,36 @@ The A/B ran in the window 2026-11-25T17:13Z to 18:39Z (spark6, `ks41n`): REFUTED
 output-identical and does not reproduce production's `+0.31 s` / `+1.31 s` cold-prefill lead; both settings stay 0.
 `docs/receipts/PrefillKernelPort/RESULTS.md` is the verdict; `AB-PLAN.md` stays as the arms that ran.
 
+## 0042-0045: the single-slice lane and the per-part profiler (OTS-34)
+
+0005's `matmul` returned a slice count, and for a native projection at `sk > 1` it wrote a dummy second fp32 slice of
+zeros with `cuMemsetD8Async` and returned 2, so the caller's fp32 sum was `x + 0.0` and kept the old clears' bits
+(`-0` to `+0`). At 32k prefill that is about 30 GiB of traffic (48 layers x 32,768 rows x 2,560 columns x 4 B, written
+then read back). 0042 replaces the count with `tiles.Result` (`.rows`, `.reduced`, `.slices(n)`) and `tiles.count`;
+the native `sk > 1` branch returns `.reduced` with no memset, and `hcWriteback`/`sumSlices` read the one slice.
+`cuda_zero_slice.zig`, its test, `part_zero`, `zero_slices` and the `zs.*` calls go with it: the module existed only
+to skip that memset by reading the pre-zeroed second slice, and there is nothing left to skip. `cuda_single_slice_test.zig`
+states the contract, including the one bit-level difference (a negative zero stays `-0` instead of becoming `+0`).
+
+0043 adds `cuda_round_prof.zig`: a `Part` enum (input, attn, readout, moe, head), a `Times` accumulator, and a `Prof`
+that records timing events on the pass's stream and prints one line a round plus a totals line at release. It is behind
+`TF_FLASHNEXT_PROFILE`, default off: with it off no event is created, no mark runs, and the pass is byte-identical. With
+it on, `forwardGraph` and `round_graph` stand down so the marks land on the chunk's own launches. The tests pin the
+part sums, the shares summing to 1, the totals across rounds and the silence of a round with no marks.
+
+0044 is 0041's gate finding: 0041 added `TF_FLASHNEXT_PROMPT_KS_N` and `TF_FLASHNEXT_PROMPT_KS_GROUP` as `.cuda` rules
+with no `valid` case, and `test-environment-host` failed on the rule that had none. 0045 regenerates the three serving
+pin rows 0042 and 0043 moved (`cuda_batch.zig`, `cuda_batch_state.zig`, `cuda_prompt.zig`).
+
+The A/B plan for the next GPU window: cold TTFT at 8k and 32k, C=1 and C=8, and decode at 1, 2, 4, 6 and 8 streams,
+0042 on against off inside this engine with replies hashed (golden 6/6), interleaved arms and a fresh boot a level;
+0043 is the instrument that reads the same window's per-part split, so the two run together. The plan's estimate is
++2.0-3.5% cold prefill and +0.8-1.5% decode; nothing is claimed until that window runs.
+
 ## What this package does not do
 
-- It adds one engine line of its own (0001-0026) and one new lever of its own (0041's prompt tile): 0001-0026 are
+- It adds one engine line of its own (0001-0026), one new lever of its own (0041's prompt tile) and the OTS-34 pair
+  (0042's single slice, 0043's profiler): 0001-0026 are
   their sources' lines, with only the comment condensing and the five pin rows `CHANGES.md` section 8 lists, 0027 and
   0028 are the
   draft-head pair with the one hunk re-cut and the one pin row regenerated, 0029-0032 are PR #4183's contract suite
@@ -156,9 +192,10 @@ output-identical and does not reproduce production's `+0.31 s` / `+1.31 s` cold-
   0036 narrows the int4 dense dispatch to the group sizes `fn_int4.cu` builds, and 0034, 0035, 0037, 0038 and 0039
   correct the source tests the full-suite gate proved stale (the pool's named-slots expectation, the int4 shared-width
   fixture, the split test's second `Owned`, the paged-prompt fixture's optionals and the serve-config fixture's file
-  modes); 0040 re-pins the two serving rows 0035 and 0036 moved.
+  modes); 0040 re-pins the two serving rows 0035 and 0036 moved, and 0045 the three 0042 and 0043 moved.
 - No device result is claimed for this composition. The contract suite's device receipt belongs to the tolerance
   branch's head; the suite runs here on the host (`test-int4-host`, `test-kernel-contract`) and its kernels are the same
-  groups-of-128 symbols the branch proved.
+  groups-of-128 symbols the branch proved. 0042's speed and 0043's attribution are host-gated only; both wait for the
+  next GPU window (`AB-PLAN.md` and the section above).
 - It does not close the INT4 package's gap against the maintainer's steps on issue #3368, the tier's design items 8
   to 10 (staging ring, store pin, block-name lineage), or the env and launcher gaps above.
