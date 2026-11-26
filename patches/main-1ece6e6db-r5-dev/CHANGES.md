@@ -339,7 +339,7 @@ thin wrappers over the same predicates, so no caller can read a different thresh
 Two tests in `cuda_int4.zig`, registered on the `test-flashnext-int4-prompt-host` step and on `test-cuda-host`:
 
 - `test "a routed int4 call takes the prompt forms from prompt_pairs pairs"`: the boundary (2,047 decode, 2,048
-  prompt), both fail-closed arms, the `PROMPT_DOWN=0` arm and the down's shape refusals.
+  prompt), both fail-closed arms, the `PROMPT_DOWN=0` arm, the down's `fits` arm and the down's shape refusals.
 - `test "a prompt gate/up plans at 64 pairs and only a decode gate/up makes the prompt down re-plan"`: at
   `TF_FLASHNEXT_INT4_TILE=16` (the served default) a prompt gate/up plans at 64; a decode gate/up with a prompt down
   plans at 16 and re-plans; both prompt is one plan and no second route; at `INT4_TILE=64` the decode plan is already
