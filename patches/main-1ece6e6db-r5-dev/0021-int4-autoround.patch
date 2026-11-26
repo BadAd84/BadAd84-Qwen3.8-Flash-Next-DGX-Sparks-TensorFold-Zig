@@ -2052,3 +2052,123 @@ index 6553fb3..1da0d8d 100644
  test "Flash Next strict env: chunk rows take 1 to 16384 and refuse the rest by name" {
      const chunk = "TF_FLASHNEXT_CHUNK";
      const solo = "TF_FLASHNEXT_CHUNK_SOLO";
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index 625ac2792..dbb328597 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -376,6 +376,10 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+         if (host.result.os.tag == .windows and m == native) continue;
+         step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
+     }
++    // the routed int4 dispatch's prompt forms and their fail-closed fallback (cuda_int4.zig)
++    const int4_prompt = b.addRunArtifact(b.addTest(.{ .root_module = flashnextModule(b, host, .debug, cuda, mods.core, mods.lanes, mods.qwen_vision, mods.api), .filters = &.{"a routed int4 call takes the prompt forms"} }));
++    b.step("test-flashnext-int4-prompt-host", "The routed int4 prompt dispatch and its fail-closed fallback, without a GPU").dependOn(&int4_prompt.step);
++    step.dependOn(&int4_prompt.step);
+     const selected = b.option([]const u8, "modelopt-host-filter", "One portable ModelOpt regression") orelse "modelopt host:";
+     const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
+     run.has_side_effects = true;
+diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
+index bcad293d8..4b3e71e1b 100644
+--- a/zig/src/families/flashnext/cuda_int4.zig
++++ b/zig/src/families/flashnext/cuda_int4.zig
+@@ -381,10 +381,39 @@ pub fn downPrompt(k: *const Kernels, s: cuda.Stream, act: u64, act_stride: usize
+     try cuda.launch.launch(f, .{ .grid = .{ .x = @intCast(grid) }, .block = .{ .x = prompt_threads }, .shared = promptSmem(gs, prompt_stages[g]) }, s, &a);
+ }
+ 
++/// The form a routed int4 call takes: the prompt kernels (items of up to 64 pairs) or the decode items of 16.
++pub const Form = enum { decode, prompt };
++
++/// Whether a call of `pairs` routed pairs is a prompt call at all: the prompt forms from `prompt_pairs` pairs.
++pub fn formOf(pairs: usize) Form {
++    return if (pairs >= prompt_pairs) .prompt else .decode;
++}
++
++/// The routed gate/up's form: `gateUpPrompt` from `prompt_pairs` pairs when the device took it and the call fits it,
++/// else `gateUp` on 16-pair items (fail-closed: an unfit prompt call keeps a kernel that runs).
++pub fn gateUpForm(pairs: usize, ready: bool, fits: bool) Form {
++    return if (ready and fits and formOf(pairs) == .prompt) .prompt else .decode;
++}
++
++/// Whether `downPrompt`'s block form takes a call on `ex`: whole 128-column tiles, groups that divide the width,
++/// aligned activation rows, words and stores.
++pub fn downPromptFits(ex: Experts, act: u64, act_stride: usize, out: u64) bool {
++    return ex.dims % 128 == 0 and ex.width % ex.gs_down == 0 and act_stride % 8 == 0 and act % 16 == 0 and ex.down % 16 == 0 and ex.down_s % 16 == 0 and out % 8 == 0;
++}
++
++/// TF_FLASHNEXT_INT4_PROMPT_DOWN's switch: `0` never takes the prompt down.
++pub fn promptDownOn() bool {
++    return @import("sys").environment.read(bool, "TF_FLASHNEXT_INT4_PROMPT_DOWN", true) catch true;
++}
++
++/// The routed down's form: `downPrompt` from `prompt_pairs` pairs when the switch allows it and the call fits it.
++pub fn downForm(pairs: usize, enabled: bool, fits: bool) Form {
++    return if (enabled and fits and formOf(pairs) == .prompt) .prompt else .decode;
++}
++
+ /// Whether a prompt call of `pairs` routed pairs takes `downPrompt` (TF_FLASHNEXT_INT4_PROMPT_DOWN=0: never).
+ pub fn promptDown(pairs: usize) bool {
+-    if (!(@import("sys").environment.read(bool, "TF_FLASHNEXT_INT4_PROMPT_DOWN", true) catch true)) return false;
+-    return pairs >= prompt_pairs;
++    return downForm(pairs, promptDownOn(), true) == .prompt;
+ }
+ 
+ /// The routed gate/up of a prompt call (prompt_gu): `gateUp`'s outputs, byte for byte, from at most 64-pair items.
+@@ -418,7 +447,7 @@ pub fn gateUpPrompt(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize,
+ 
+ /// Whether a prompt call of `pairs` routed pairs takes `gateUpPrompt`; else int4_kernel on 16-pair items, same bits.
+ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride: usize, out: u64) bool {
+-    return k.pgu and pairs >= prompt_pairs and gateUpPromptFits(ex, x, x_stride, out);
++    return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
+ }
+ 
+ /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
+@@ -482,3 +511,21 @@ test "symmetric zero points and the kernel symbols" {
+     try std.testing.expect(!zerosAreSymmetric(&z));
+     try std.testing.expectEqualStrings("_ZN10tf_fn_int411int4_kernelILi128ELi4ELi1ELi2ELi2ELi4EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_iPvifi", symbols[0][2][0]);
+ }
++
++test "a routed int4 call takes the prompt forms from prompt_pairs pairs" {
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs - 1, true, true));
++    try std.testing.expectEqual(Form.prompt, gateUpForm(prompt_pairs, true, true));
++    // fail-closed: no prompt gate/up on the device, or a call that does not fit it, keeps the 16-pair items
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs, false, true));
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs, true, false));
++    try std.testing.expectEqual(Form.prompt, downForm(prompt_pairs, true, true));
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs - 1, true, true));
++    // TF_FLASHNEXT_INT4_PROMPT_DOWN=0 never takes the prompt down
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs, false, true));
++    // the prompt down's block form: whole 128-column tiles, a group that divides the width, aligned buffers
++    const ex: Experts = .{ .width = 1280, .dims = 5120, .gs_down = 128 };
++    try std.testing.expect(downPromptFits(ex, 0x1000, ex.width, 0x2000));
++    try std.testing.expect(!downPromptFits(.{ .width = 1300, .dims = 5120, .gs_down = 64 }, 0x1000, 1300, 0x2000));
++    try std.testing.expect(!downPromptFits(.{ .width = 1280, .dims = 5056, .gs_down = 128 }, 0x1000, 1280, 0x2000));
++    try std.testing.expect(!downPromptFits(ex, 0x1008, ex.width, 0x2000));
++}
+diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
+index 8dbff7928..9ddeecb38 100644
+--- a/zig/src/families/flashnext/cuda_moe_native.zig
++++ b/zig/src/families/flashnext/cuda_moe_native.zig
+@@ -24,12 +24,20 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+     if (zs.clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
+     const side = try shared.fork(self, native, n);
+     if (native.int4) |q| {
+-        // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped
++        // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped; a prompt
++        // call takes the 64-pair prompt kernels when the device took them and it fits them, else the 16-pair items
+         const int4 = @import("cuda_int4.zig");
+         const tile = int4.tileFor(pairs);
+         try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
+-        try int4.gateUp(&self.k.int4, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile);
+-        try int4.down(&self.k.int4, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip, tile);
++        const k = &self.k.int4;
++        switch (int4.gateUpForm(pairs, k.pgu, int4.gateUpPromptFits(q.ex, s.mixed, dims, s.moe_act))) {
++            .prompt => try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip),
++            .decode => try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile),
++        }
++        switch (int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y))) {
++            .prompt => try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip),
++            .decode => try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip, tile),
++        }
+     } else switch (owned.format) {
+         .nvfp4 => {
+             const pt = nvfp4_tile.size(self.k, n);

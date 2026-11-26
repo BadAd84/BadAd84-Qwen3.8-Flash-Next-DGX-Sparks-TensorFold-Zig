@@ -314,3 +314,31 @@ The pair on the fixed tree reads `lean: 187 problems, 168 on the base, 19 new`: 
 The gate (`RECORD.md`, Checks) reruns apply, fmt, pincheck, the host suites, the lean pair and `check-patch-reverts`
 on this package.
 
+## 9. The routed int4 prompt dispatch (0021, 2026-11-26)
+
+`fn_int4.cu` builds `int4_prompt_kernel` and `cuda_int4.zig` loads it (`pgu_fn`, `pdown`; the boot line reads
+`int4 kernels: prompt gate/up int4_prompt_kernel`), and the file exports `gateUpPrompt`, `downPrompt`, `promptGu` and
+`promptDown` — but nothing called them: `cuda_moe_native.run`'s int4 branch ran `int4.gateUp` and `int4.down` on
+16-pair items for every call, prompt or decode, so the 64-pair prompt forms were dead code.
+
+The wiring states the dispatch as a value, `Form` (`decode`/`prompt`), computed by `formOf(pairs)` (`pairs >=
+prompt_pairs`, 2,048), `gateUpForm(pairs, ready, fits)` and `downForm(pairs, enabled, fits)`. `cuda_moe_native.run`
+switches on those and calls `gateUpPrompt`/`downPrompt` or `gateUp`/`down`, so a prompt call takes the prompt kernels.
+It is fail-closed: the prompt gate/up needs the device to have taken the kernel (`k.pgu`) and `gateUpPromptFits`, and
+the prompt down needs `TF_FLASHNEXT_INT4_PROMPT_DOWN` (default on) and the new `downPromptFits` (whole 128-column
+tiles, a group dividing the width, aligned buffers); a call that fails either keeps the 16-pair decode kernel, which
+runs. `downPrompt` used to return `error.Invalid` on a misaligned call with no fallback, so a prompt call on a width
+the block form cannot take would have failed the request. `promptGu` and `promptDown` are thin wrappers over the same
+two functions, so no caller can read a different threshold.
+
+The test is `test "a routed int4 call takes the prompt forms from prompt_pairs pairs"` in `cuda_int4.zig`: the
+boundary (2,047 decode, 2,048 prompt), both fail-closed arms, and the down's shape refusals. `zig/build/cuda.zig`
+registers it as the `test-flashnext-int4-prompt-host` step and on `test-cuda-host`, so `zig build test` runs it. It
+fails before the fix (the dispatch it asserts does not exist: `error: use of undeclared identifier 'Form'`, rc 1) and
+passes after; with `formOf`'s `>=` mutated to `>`, it fails as `expected .prompt, found .decode` at
+`cuda_int4.zig:517`, so the test is reached and holds the boundary.
+
+Gates on the applied head (`1ece6e6db` + all 41 patches, fresh extract): `zig build test` 11,166/11,261 passed, 94
+skipped, 1 failed — the single `environment_test` case that fails identically on the composition without this change;
+`zig fmt --check build.zig zig` rc 0; `zig build test-flashnext-int4-prompt-host` rc 0.
+

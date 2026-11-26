@@ -132,3 +132,18 @@ fix; `RESULT.md` sections 1 to 3 have the fatbin comparison, the code-line audit
 
 Anything with a GPU (golden replies, decode timing, the 1,664-item comparison, the exactness cells): see
 `work/R5Int4/PLAN.md` in this repo. The next Spark window runs those on the image this tree builds.
+
+## The routed prompt dispatch (0021, 2026-11-26)
+
+The port shipped `int4_prompt_kernel` compiled, loaded and logged at boot, and exported `gateUpPrompt`, `downPrompt`,
+`promptGu` and `promptDown` — with no caller: `cuda_moe_native.run`'s int4 branch ran `int4.gateUp`/`int4.down` on
+16-pair items for every call. 0021 now states the dispatch as a `Form` (`decode`/`prompt`) from `formOf(pairs)`
+(`pairs >= prompt_pairs`, 2,048), `gateUpForm` and `downForm`, and `cuda_moe_native.run` switches on it, so a prompt
+call takes the 64-pair prompt kernels. It is fail-closed: the prompt gate/up needs `k.pgu` and `gateUpPromptFits`; the
+prompt down needs `TF_FLASHNEXT_INT4_PROMPT_DOWN` and the new `downPromptFits`; a call that fails either keeps the
+16-pair decode kernel, where `downPrompt` alone would have returned `error.Invalid` with no fallback. The host test
+`test "a routed int4 call takes the prompt forms from prompt_pairs pairs"` (in `cuda_int4.zig`) asserts the boundary
+and both fail-closed arms, and `zig/build/cuda.zig` registers it on the `test-flashnext-int4-prompt-host` step and on
+`test-cuda-host`. It fails before the change (no dispatch to assert: `error: use of undeclared identifier 'Form'`) and
+passes after; `>=` mutated to `>` fails it as `expected .prompt, found .decode`. The composition's record of this
+change, with the gate numbers, is `patches/main-1ece6e6db-r5-dev/CHANGES.md` section 9.

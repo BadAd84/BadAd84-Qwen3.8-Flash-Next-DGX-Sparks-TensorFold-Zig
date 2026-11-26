@@ -4,7 +4,7 @@
 # Production is NOT this file: the box starts production with ~/qwen6-start-prod.sh (recipe ~/qwen-zig-prod,
 # production's 54-name environment, the TF_FLASHNEXT_MTP_FP8 overlay), which stays untouched. This copy carries the
 # dev engine's defaults from scripts/qwen38/zig/target/env/dev.env and PROMOTION-RULES.md, each overridable:
-# CHECKPOINT=int4, VISION=0, KV_DTYPE=bf16, TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 and the persistent KV tier (LEARN=0 turns
+# CHECKPOINT=int4, VISION=0, KV_DTYPE=bf16, TF_FLASHNEXT_MTP_WEIGHTS=mxfp8, HC_Q12=0 and the persistent KV tier (LEARN=0 turns
 # the tier off; MTP_WEIGHTS=bf16 puts the drafter back on the checkpoint's rows).
 #
 # Image: tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7 = the recipe's Zig 1.0.0 release + our 0001-0028 + the
@@ -39,6 +39,10 @@ KV_DTYPE=${KV_DTYPE:-bf16}
 # zig/src/families/flashnext/cuda_mtp_mxfp8.zig:23, default bf16). TF_FLASHNEXT_MTP_FP8, which this file used to set,
 # is production's overlay path and has no reader in this tree.
 MTP_WEIGHTS=${MTP_WEIGHTS:-mxfp8}
+# TF_FLASHNEXT_HC_Q12 (patch 0009): 1 builds the read-outs' lossless 12-bit copies, 0 or unset keeps the BF16 weights.
+# The copies cost 1.02 GiB and measured no gain outside the noise (patches/main-1ece6e6db-r5/README.md:112), so the dev
+# launcher and dev.env both state 0; HC_Q12=1 turns them on for an arm.
+HC_Q12=${HC_Q12:-0}
 # The persistent KV tier, dev.env's ask: --prompt-cache-gib 6 (granted 3.1 GiB of store), 60 GiB of states, 200 GiB
 # a day, a 20 GiB free-disk floor. --prompt-cache-disk is the engine's own spelling of --learn-conversations
 # --learn-dir (zig/src/server/cli.zig:465-469, and the two spellings are refused together, cli.zig:319-325 and
@@ -87,7 +91,7 @@ exec env \
   TF_FLASHNEXT_COPY_MISS=keep TF_FLASHNEXT_COPY_RAMP=jump TF_FLASHNEXT_COPY_RESYNC=1 TF_FLASHNEXT_COPY_SHARED=1 \
   TF_FLASHNEXT_COST_RETIME=4 TF_FLASHNEXT_DEPTH=15 TF_FLASHNEXT_DRAFT_CONTINUE=0.20 \
   TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_INT4=1 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 \
-  TF_FLASHNEXT_EARLY_DRAW=1 TF_FLASHNEXT_FP8_FUSED_SPLIT=4 TF_FLASHNEXT_FP8_PROMPT_TILES=1 TF_FLASHNEXT_HC_Q12=1 \
+  TF_FLASHNEXT_EARLY_DRAW=1 TF_FLASHNEXT_FP8_FUSED_SPLIT=4 TF_FLASHNEXT_FP8_PROMPT_TILES=1 TF_FLASHNEXT_HC_Q12="$HC_Q12" \
   TF_FLASHNEXT_HEAD_ROW_TILES=2 TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1 TF_FLASHNEXT_MULTI_LRU=1 \
   TF_FLASHNEXT_MULTI_MAX=192 TF_FLASHNEXT_MULTI_VERIFY=1 TF_FLASHNEXT_NGRAM_LATE=1 TF_FLASHNEXT_NGRAM_PREFETCH=1 \
   TF_FLASHNEXT_NGRAM_RANDOM=1 TF_FLASHNEXT_NGRAM_THREADS=32 TF_FLASHNEXT_PREFILL_ROWS=4096 \
