@@ -138,12 +138,15 @@ Anything with a GPU (golden replies, decode timing, the 1,664-item comparison, t
 The port shipped `int4_prompt_kernel` compiled, loaded and logged at boot, and exported `gateUpPrompt`, `downPrompt`,
 `promptGu` and `promptDown` — with no caller: `cuda_moe_native.run`'s int4 branch ran `int4.gateUp`/`int4.down` on
 16-pair items for every call. 0021 now states the dispatch as a `Form` (`decode`/`prompt`) from `formOf(pairs)`
-(`pairs >= prompt_pairs`, 2,048), `gateUpForm` and `downForm`, and `cuda_moe_native.run` switches on it, so a prompt
-call takes the 64-pair prompt kernels. It is fail-closed: the prompt gate/up needs `k.pgu` and `gateUpPromptFits`; the
-prompt down needs `TF_FLASHNEXT_INT4_PROMPT_DOWN` and the new `downPromptFits`; a call that fails either keeps the
-16-pair decode kernel, where `downPrompt` alone would have returned `error.Invalid` with no fallback. The host test
-`test "a routed int4 call takes the prompt forms from prompt_pairs pairs"` (in `cuda_int4.zig`) asserts the boundary
-and both fail-closed arms, and `zig/build/cuda.zig` registers it on the `test-flashnext-int4-prompt-host` step and on
-`test-cuda-host`. It fails before the change (no dispatch to assert: `error: use of undeclared identifier 'Form'`) and
-passes after; `>=` mutated to `>` fails it as `expected .prompt, found .decode`. The composition's record of this
-change, with the gate numbers, is `patches/main-1ece6e6db-r5-dev/CHANGES.md` section 9.
+(`pairs >= prompt_pairs`, 2,048), `gateUpForm` and `downForm`, decides both forms before making the plan, and follows
+production's `moeRowsInt4`/`int4Down` control flow: `planTile(pairs, pgu, wantedTile())` is the 64-pair prompt tile
+when the prompt gate/up takes the call (so a prompt kernel never reads a 16-pair plan), and `downReplan(tile)` routes
+the plan again at `prompt_down_tile` before `downPrompt` when gate/up stayed decode. It is fail-closed: the prompt
+gate/up needs `k.pgu` and `gateUpPromptFits`; the prompt down needs `TF_FLASHNEXT_INT4_PROMPT_DOWN` and the new
+`downPromptFits`; a call that fails either keeps the 16-pair decode kernel, where `downPrompt` alone would have
+returned `error.Invalid` with no fallback. Two host tests in `cuda_int4.zig` cover the boundary, the fail-closed arms,
+the plan tile at `INT4_TILE=16` and `64`, and the down-only re-plan; `zig/build/cuda.zig` registers them on the
+`test-flashnext-int4-prompt-host` step and on `test-cuda-host`. The plan test fails on the pre-fix tree (no dispatch
+to assert: `error: use of undeclared identifier 'planTile'`) and passes here; `planTile` ignoring the prompt form
+fails it as `expected 64, found 16`. The composition's record of this change, with the gate numbers, is
+`patches/main-1ece6e6db-r5-dev/CHANGES.md` section 9.
