@@ -2,10 +2,10 @@
 
 ## What this is
 
-Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 40 patches in filename order: the r5
+Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 41 patches in filename order: the r5
 core levers (0001-0020), the INT4 and KV-tier six (0021-0026), the bf16 draft-head pair (0027-0028), the int4
 contract suite with the tolerance branch's three commits (0029-0032), the merged serving pins (0033), the composed-gate
-corrections (0034-0039) and the pin rows those corrections moved (0040). It is the dev
+corrections (0034-0039), the pin rows those corrections moved (0040) and the captured prompt-tile lever (0041). It is the dev
 engine: the one directory a device build applies, and the one stack whose gates decide whether the dev arm is good.
 
 Every row of the table below names the source, whether this package edited the text, the measured benefit and the
@@ -27,7 +27,7 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0008 | `patches/main-1ece6e6db-r5/0008-shared-direct-head-piece.patch` | yes: three comment blocks condensed (section 8) | the head-piece bound fixes the 8,607-token resume (`cuMemsetD8Async ... bytes=62914560` on the pre-fix series); cold prompts read 3.40/13.74 s at 8k/32k against 3.51/14.24 | `patches/main-1ece6e6db-r2/CHANGES.md:5-40`, `work/SeriesFix/RESULT.md`, `patches/1.2.7/README.md:31` |
 | 0009 | `patches/main-1ece6e6db-r5/0009-readout-q12.patch` | no | read-out down 43.6 to 40.2 ms, up 36.5 to 34.2 ms, kernels a round 69.92 to 69.45 ms | `patches/1.2.7/README.md:324-328` |
 | 0010 | `patches/main-1ece6e6db-r5/0010-round-cost.patch` | no | a shared round priced from the environment; no isolated cell in the records | `work/SpeedAudit/REPORT-verify.md` (A-row on the pricing campaign) |
-| 0011 | `patches/main-1ece6e6db-r5/0011-vision.patch` | no | vision linears decoded at load, image rows to 16,384; not a speed lever (vision off in the speed arms) | `work/SpeedAudit/REPORT-verify.md:141`, `docs/PROD-VS-ZIG-2026-11-18.md:13-20` |
+| 0011 | `patches/main-1ece6e6db-r5/0011-vision.patch` | no | vision linears decoded at load, image rows to 16,384; not a speed lever (vision off in the speed arms) | `work/SpeedAudit/REPORT-verify.md:141` |
 | 0012 | `patches/main-1ece6e6db-r5/0012-gather-direct.patch` | no | the row cache's page-cache path; the 0004/0012 bundle's capacity term is the measured one | `work/upsubmit/Triage/ngram.md:229-268` |
 | 0013 | `patches/main-1ece6e6db-r5/0013-check-log.patch` | yes: one comment block condensed (section 8) | the self-check logs its first differing row; a diagnostic | `work/SeriesR3/REPORT.md` |
 | 0014 | `patches/main-1ece6e6db-r5/0014-mtp-mxfp8.patch` | yes: one comment block condensed (section 8) | the drafter's BF16 linears re-coded to MXFP8 at load; the arm is the INT4 package's `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8` | `patches/main-1ece6e6db-r5-int4/README.md` (serve settings), `patches/1.2.7/README.md` (MTP section) |
@@ -42,7 +42,7 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0023 | `patches/main-1ece6e6db-r5-kvtier/0021-kv-tier-fp8.patch` | no | the fp8 state image, on the NVFP4 arm: first state 6,813 tokens, 232 MiB, 294 ms write, 76 ms read; a resumed prefill 0.113 s against 2.947 s cold | `patches/main-1ece6e6db-r5-kvtier/README.md`, `work/KvTierShip/RESULT.md` |
 | 0024 | `patches/main-1ece6e6db-r5-kvtier/0022-kv-tier-dedup.patch` | no | on the same arm: an append turn 115.1 MiB against 228.1; a 60 GiB budget 508 append turns against 257 | `patches/main-1ece6e6db-r5-kvtier/README.md`, `work/KvTierDedup/` |
 | 0025 | `patches/main-1ece6e6db-r5-kvtier-pool/0023-kv-tier-pool.patch` | no | a plan that leaves the prompt cache no bytes refuses by name (at the INT4 shape: `no prompt cache` beside `389 pages of 4096 rows`) | `patches/main-1ece6e6db-r5-kvtier-pool/README.md`, `work/KvTierShip/STATUS.md` |
-| 0026 | `patches/main-1ece6e6db-r5-kvtier-pool/0024-kv-tier-full-ask.patch` | no | the store's budget at the served shape: 6,442,450,944 B with the whole ask against 3,320,107,008 B on the five-patch head | `docs/receipts/FullAsk/RESULT.md`, `work/TierFollowup/RESULT.md` |
+| 0026 | `patches/main-1ece6e6db-r5-kvtier-pool/0024-kv-tier-full-ask.patch` | no | the store's budget at the served shape: 6,442,450,944 B with the whole ask against 3,320,107,008 B on the five-patch head | `docs/receipts/KvTierShip/SHAPES.md`, `work/TierFollowup/RESULT.md` |
 | 0027 | `patches/main-1ece6e6db-r5-drafthead-bf16/0026-draft-head-format.patch` | yes: one hunk's context line, to sit after the INT4 test step (`CHANGES.md` section 2) | `TF_FLASHNEXT_DRAFT_HEAD=bf16` with `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8` serves; the unfixed image refuses every request (`FormatMismatch`, HTTP 500); 28 comparison lines all `EQ`, 12 of 12 drafted replies equal to their plain twins | `patches/main-1ece6e6db-r5-drafthead-bf16/RECORD.md`, `receipt/device.tgz` |
 | 0028 | `patches/main-1ece6e6db-r5-drafthead-bf16/0027-draft-head-format-pins.patch` | yes: the row value, regenerated from the merged bytes (`CHANGES.md` section 3), and one quoted row follows section 8 | the `cuda_mtp.zig` pin row: `304a8cfc153fb4cd30743d1c996e8f54501f219a0718bcf9b896ca4c5916bf2a` | `zig/tests/fixtures/gradient-serving.tsv:145`, `test-gradient-serving` |
 | 0029 | PR #4183 contract slice at `d1d763ca0c13413f96aad99f9570f9c5ea983ba3` (carrier for 0030-0032) | yes: three context adaptations and one notice sentence, listed in `CHANGES.md` section 4 | the int4 experts and head through gates 1-4 and float64 at the checkpoint's widths, with two planted controls; the branch's device receipt reads 8 kernels, 8 pass, 5 controls 5 red | `work/Int4Tolerance/RESULT.md` (device summary at `3afd83b555`); host suite here: `test-kernel-contract` |
@@ -57,7 +57,7 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0038 | this package (the 39-patch gate's finding) | yes: the fixture's two optionals | the paged-prompt fixture sets every optional `cuda_batch.lane` reads: before, `int4` was an undefined tag so the lane entered `cuda_int4.dense` with an unsupported group (35-patch run, `cuda_paging_batch_test.zig:176`), and after 0036's group guard the same garbage sent the tail branch to `nativeMatmul` with `part == 0` (`MissingLanePart`); `proj` and `out` now read `int4 = null`, `tail = null` | `zig/src/families/flashnext/cuda_paging_batch_test.zig:132-145`, `~/work/DevCompDebug/run39.log` |
 | 0039 | this package (the 39-patch gate's finding) | yes: the fixture's mode | the serve-config test wrote its config files with `writeFile` and relied on the umask: on a host whose umask is 002 the file lands 0664 and `cli_config.expand`'s group-write guard refuses it, so the test failed before reaching the behaviour it tests; the fixture now chmods `serve.toml` and `big.toml` to 0644 itself, the guard untouched | `zig/src/server/cli_config_test.zig:265,322`, `~/work/DevCompDebug/run39.log` |
 | 0040 | this package (regenerated from the merged bytes) | yes: two pin rows | 0035 and 0036 edit two pinned serving files, so the composition's pin check failed after them (`files 170 failing 2`) and `test-gradient-serving` named the rows; both are regenerated with `work/DevComposition/repin.py` (mode `raw`, the file's bytes): `cuda_batch.zig` `6e8e7a16...` -> `a1b14b6c...`, `cuda_config.zig` `598d1276...` -> `b512b6cc...`; after it, `files 170 failing 0` and the pin test passes | `zig/tests/fixtures/gradient-serving.tsv:119,123`, `~/work/DevCompDebug/run40.log`, `test-gradient-serving` |
-| 0041 | this package (the prefill-gap port) | new file content, the lever is this package's own | the cold-prefill gap ParityGap attributed to the prompt matmul; the captured form's 64-column block on the fused K-slice prompt tile (`prompt_mm.py`'s `_b16mm_ks` `BLOCK_N=64`) behind `TF_FLASHNEXT_PROMPT_KS_N`, default off; the same sums and bits as the engine's 128-column tile (a column block changes no output element's MMA chain, per `_b16mm_ks`'s own docstring), so the lever is output-neutral and its value is speed at cold prefill | `docs/receipts/PrefillKernelPort/MECHANISM.md`, `docs/receipts/ParityGap/RESULTS.md` ("A2"), `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `work/PrefillKernelPort/gates/` |
+| 0041 | this package (the prefill-gap port) | new file content, the lever is this package's own | the cold-prefill gap ParityGap attributed to the prompt matmul; the captured form's 64-column block on the fused K-slice prompt tile (`prompt_mm.py`'s `_b16mm_ks` `BLOCK_N=64`) behind `TF_FLASHNEXT_PROMPT_KS_N`, default off; the same sums and bits as the engine's 128-column tile (a column block changes no output element's MMA chain, per `_b16mm_ks`'s own docstring), so the lever is output-neutral and its value is speed at cold prefill | `docs/receipts/PrefillKernelPort/MECHANISM.md`, `docs/receipts/ParityGap/RESULTS.md` ("A2"), `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `work/PrefillKernelPort/gates/`; the A/B ran 2026-11-25T17:13Z to 18:39Z (spark6, `ks41n`): REFUTED, both settings stay 0 (`docs/receipts/PrefillKernelPort/RESULTS.md`) |
 
 ## The tolerance port's outcome
 
@@ -120,7 +120,7 @@ worktree at `1ece6e6d`, each lean side with its own copy of the tree and of `too
 | step | rc | line |
 |---|---|---|
 | the worktree's HEAD and cleanliness | 0 | `tree HEAD 1ece6e6dbbc073582d50738ce8e73e3c3261a73b clean=yes` |
-| `apply.sh --check .` | 0 | `apply.sh: 40 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` |
+| `apply.sh --check .` | 0 | `apply.sh: 41 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` (re-run 2026-11-26; the 40-patch reading predates 0041) |
 | `apply.sh .` | 0 | `apply.sh: 40 patches applied on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b` |
 | `git diff --check` | 0 | no output |
 | the applied tree's manifest | 0 | `9e3c2276cbf297d71e3d5b072f801ae18b2309f8b213e9754b8cac3aa1c359e4` (`find` + `LC_ALL=C sort -z` + `sha256sum` over the tree); 160 entries in `git status --porcelain`, the same set the 40-patch run read |
@@ -164,7 +164,7 @@ composed suite green.
 | step | rc | line |
 |---|---|---|
 | the worktree's HEAD and cleanliness | 0 | `tree HEAD 1ece6e6dbbc073582d50738ce8e73e3c3261a73b clean=yes` |
-| `apply.sh --check .` | 0 | `apply.sh: 40 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` |
+| `apply.sh --check .` | 0 | `apply.sh: 41 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` (re-run 2026-11-26; the 40-patch reading predates 0041) |
 | `apply.sh .` | 0 | `apply.sh: 40 patches applied on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b` |
 | `git diff --check` | 0 | no output |
 | the applied tree's manifest | 0 | `dd655181afd5494ea78711c96f2240a5bf1d787cbcea207c17f971f2c6d31d19` (`find` + `LC_ALL=C sort -z` + `sha256sum` over the tree), equal to the same command on the local 40-patch tree, so the box tree is this package's tree file for file |

@@ -24,7 +24,7 @@ filename order.
   against the tier's tree, with no upstream text.
 - **We edited**: yes: `0023`'s three files and `0024`'s four, all by us.
 - **Base for a rebuild**: apply r5, then the tier, then these two to a pristine checkout at the base above, or
-  extract the gated tree the host proved (`head.tgz`, sha256 in `docs/receipts/FullAsk/RESULT.md`, 13,319 files).
+  extract the gated tree the host proved (`head.tgz`, sha256 in `docs/receipts/KvTierShip/RESULT.md`, 13,319 files).
 
 ## The patch's shape
 

@@ -33,14 +33,18 @@ composition.
 | verdict | count | meaning |
 | --- | ---: | --- |
 | MEASURED-KEEP | 4 | a measured positive on this stack, set at the measured value |
-| MEASURED-LEVEL | 15 | measured, no gain outside noise, the shipped value stands |
-| MEASURED-NEGATIVE | 1 | the only measured alternative was slower, the shipped value stands |
+| MEASURED-LEVEL | 18 | measured, no gain outside noise, the shipped value stands |
+| MEASURED-NEGATIVE | 2 | the only measured alternative was slower, the shipped value stands |
 | MEASURED-BY-PATCH | 6 | introduced by a kept patch of ours and measured by its own record (the patch README, the triage or the do-not-chase register); the 19-row section carries the rest of those switches under the verdict their record gives |
 | NO-SPEED-EFFECT | 25 | the read site proves a speed arm cannot win: a diagnostic, a path this serve does not run, or a default whose alternative is strictly more work |
 | CAPACITY-OR-ADMISSION | 7 | capacity or admission: it decides whether a shape fits or which memory the planner sees, not how fast a round is |
 | OTHER-FAMILY-UNREACHED | 17 | the reader is another family's or another backend's; Flash Next never executes it |
-| UNMEASURED | 20 | no measurement on this stack, and the read site can move decode or prompt speed: the worklist |
+| UNMEASURED | 16 | no measurement on this stack, and the read site can move decode or prompt speed: the worklist |
 | **total** | **95** | |
+
+The 2026-11-25 windows (`docs/receipts/DecodeGapScreen/RESULTS.md`, `docs/receipts/DecodeLeversAB/RESULTS.md`, both on
+the `ks41n` image) settled four settings off the worklist, so their rows moved out of UNMEASURED: `DECODE_GRAPH=1` and
+`ATTN_LANES=1` read level across the five levels (DO NOT PROMOTE — measured levels), `QMMF_HALF_BELOW=0` read inside spread on code (measured level), and `SHARED_SIDE=0` lost every cell (measured negative; shipped 1 stands).
 
 The served tree carries 19 rows the series tree does not, all of them this series' own switches (`GATHER_READ`,
 `GATHER_DIRECT`, `GATHER_EARLY`, `GATHER_THREADS`, `GATHER_LOG`, `GATHER_LOCK_SCALES`, `GATHER_CACHE_MIB`,
@@ -90,7 +94,7 @@ launcher switch, and `TF_FLASHNEXT_KV_PAGES` is the series' page pool.
 | `TF_MTP_DRAFTS` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_mtp.zig:122`: the qwen3_5 drafter's depth; Flash Next reads `TF_FLASHNEXT_DRAFTS` instead | `zig/src/families/qwen3_5/cuda_mtp.zig:122` |
 | `TF_DSPINE_WINDOW` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_dspine_config.zig:21`: the DSpine drafter's sliding window, qwen3_5 only | `zig/src/families/qwen3_5/cuda_dspine_config.zig:21` |
 | `TF_DRAFT_NODES` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/core/lanes/draft_tree.zig:86` is the tree walker, and its only family caller is `qwen3_5/cuda_draft_tree.zig:1`; no flashnext file references it | `zig/src/core/lanes/draft_tree.zig:86` with `zig/src/families/qwen3_5/cuda_draft_tree.zig` |
-| `TF_QMMF_HALF_BELOW` | cuda | explicit default | **UNMEASURED** | decode/prefill scheduling | a per-call tile choice: MXFP8 and BF16 calls take 32-column half tiles below this many 64-column blocks (default 96, same sums), and the Flash Next lane reads it (`cuda_disk.zig:132`), so it can move decode and prompt passes | `zig/src/cuda/qmmf.zig:124`; sweep 0/32/64/96/128 at 1 and 4 streams |
+| `TF_QMMF_HALF_BELOW` | cuda | explicit default | **MEASURED-LEVEL** | decode/prefill scheduling | a per-call tile choice: MXFP8 and BF16 calls take 32-column half tiles below this many 64-column blocks (default 96, same sums), and the Flash Next lane reads it (`cuda_disk.zig:132`); 2026-11-25 read 0 inside spread on code at both levels, so shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6) | `zig/src/cuda/qmmf.zig:124`; 0 measured against 96 2026-11-25, decode; 32/64/128 never tested |
 | `TENSORFOLD_MEMORY_RESERVE_GIB` | cuda | launcher | **MEASURED-LEVEL** | capacity/admission | `docs/receipts/KnobTest/RESULT.md` window 2 RESERVE: level in every measured cell; `VERDICTS.md` notes the reserve is what bounds the window on a GB10, so it is an admission number, not a speed lever | `zig/src/native/cuda_memory.zig:390` reads the text, admission at `:167-178` |
 | `TENSORFOLD_HIP_MEMORY_LIMIT_GB` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/hip/admission.zig:89`: the HIP backend's admission; the CUDA build never opens it | `zig/src/hip/admission.zig:89` |
 | `TF_QWEN_KEEP_LATE` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_cache.zig:25`: qwen3_5's deferred keeps | `zig/src/families/qwen3_5/cuda_cache.zig:25` |
@@ -121,14 +125,14 @@ launcher switch, and `TF_FLASHNEXT_KV_PAGES` is the series' page pool.
 | `TF_FLASHNEXT_BATCH_HEADS` | flashnext | explicit default | **NO-SPEED-EFFECT** | decode/prefill scheduling | `zig/src/families/flashnext/cuda_lanes_draft.zig:8-11`: the batched head gives the same drafts; 0 drafts a shared round's streams one at a time, more launches for the same drafts | `zig/src/families/flashnext/cuda_lanes_draft.zig:20-23`, dominated default |
 | `TF_FLASHNEXT_SAMPLED_HEADS` | flashnext | explicit default | **UNMEASURED** | decode/prefill scheduling | keeps sampled streams (temperature above zero) in a shared round's batched head; 0 drafts them separately, so it can move decode on sampled traffic and not on greedy-only cells | `zig/src/families/flashnext/cuda_lanes_draft.zig:26-28`; arm 0 vs 1 at temperature above zero, 2/4/8 |
 | `TF_FLASHNEXT_SHARED_DRAFTS` | flashnext | measured | **MEASURED-KEEP** | decode/prefill scheduling | `docs/receipts/ProseDraft/RESULT.md` S0 against B0: prose 4 streams 229.0 against 207.8 tok/s (+10.2 percent), code 300.1 against 276.8 (+8.4), 7 to 11 percent at 2 to 8 streams, one stream level to the digit; exactness 8/8 drafts | `zig/src/families/flashnext/cuda_lanes_draft.zig:57-59` |
-| `TF_FLASHNEXT_SHARED_SIDE` | flashnext | explicit default | **UNMEASURED** | decode/prefill scheduling | the shared expert on its own stream beside the routed experts, with a fork and a join a layer; 0 runs it after them on the same stream. The overlap is free work on a bandwidth-bound engine, so only a measurement decides | `zig/src/families/flashnext/cuda_batch_side.zig:11`; arm 0 vs 1 at 1/4/8 |
+| `TF_FLASHNEXT_SHARED_SIDE` | flashnext | explicit default | **MEASURED-NEGATIVE** | decode/prefill scheduling | the shared expert on its own stream beside the routed experts, with a fork and a join a layer; 0 runs it after them on the same stream. 2026-11-25: 0 lost every cell, -0.5 to -1.5 percent, so the overlap shipped in 1 is a real win (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4) | `zig/src/families/flashnext/cuda_batch_side.zig:11`; 0 measured against 1 2026-11-25 at C=1 and C=8 |
 | `TF_FLASHNEXT_HC_FUSE` | flashnext | explicit default | **NO-SPEED-EFFECT** | decode/prefill scheduling | `zig/src/families/flashnext/cuda_batch_hc.zig:14-17`: one launch does the layer's writeback with the read-out's normalize; 0 splits them into two launches for the same bits | `zig/src/families/flashnext/cuda_batch_hc.zig:17`, dominated default |
 | `TF_FLASHNEXT_READOUT_FUSED` | flashnext | measured | **MEASURED-KEEP** | decode/prefill scheduling | `docs/receipts/KnobTest/RESULT.md` window 1 F1: cold TTFT faster by 3.19 percent at 64k, 3.86 at 32k, 4.11 at 8k and 6.47 at 2k, decode level, tokens equal; `docs/receipts/RoGpu/receipt/cold.md` 7 of 8 cold cells faster | `zig/src/families/flashnext/readout_fused.zig:4` with `cuda_tiles.zig:94` (fused rows 768) |
 | `TF_FLASHNEXT_KEEP_LATE` | flashnext | explicit default | **UNMEASURED** | decode/prefill scheduling | drafting streams keep a partly kept window's DeltaNet rows pending in a log instead of re-running them, one GPU only (TP refuses it); it can move decode at one stream and does nothing unset | `zig/src/families/flashnext/cuda_mtp_draft.zig:141`; arm unset vs 1 at 1 stream, rounds and TTFT |
-| `TF_FLASHNEXT_DECODE_GRAPH` | flashnext | explicit default | **UNMEASURED** | decode/prefill scheduling | one bounded decode round captured as a graph, recaptured when owners, scratch or geometry move; capture cost against replay saving, and the 1.2.6 stack measured 0 to 2 percent alone (3.1 percent stacked with ATTN_LANES and CHUNK 1024), so it can move decode | `zig/src/families/flashnext/cuda_round_graph.zig:8`; arm 0 vs 1 at 1/4/8 (SPLIT_DENSE=0 only at TP=2) |
+| `TF_FLASHNEXT_DECODE_GRAPH` | flashnext | explicit default | **MEASURED-LEVEL** | decode/prefill scheduling | one bounded decode round captured as a graph, recaptured when owners, scratch or geometry move; the 1.2.6 stack's 0 to 2 percent lead (3.1 stacked) did not reproduce: 2026-11-25 read 1 level across C=1, 2, 4, 6 and 8, DO NOT PROMOTE (`docs/receipts/DecodeLeversAB/RESULTS.md`) | `zig/src/families/flashnext/cuda_round_graph.zig:8`; 0 against 1 measured 2026-11-25 at the five levels |
 | `TF_FLASHNEXT_SPLIT_DENSE` | flashnext | explicit default | **NO-SPEED-EFFECT** | decode/prefill scheduling | `zig/src/families/flashnext/cuda_dense_split.zig:35-36`: `applies()` returns false at world != 2, so a TP=1 serve never reads it (it is the TP=2 set) | `zig/src/families/flashnext/cuda_dense_split.zig:25-31`, TP=2 only |
 | `TF_FLASHNEXT_SHARD_HEAD` | flashnext | explicit default | **NO-SPEED-EFFECT** | decode/prefill scheduling | `zig/src/families/flashnext/cuda_head.zig:14-15`: `shard()` returns BadHeadSharding at world != 2, so TP=1 keeps the whole head and never reads a different value | `zig/src/families/flashnext/cuda_head.zig:15`, TP=2 only |
-| `TF_FLASHNEXT_ATTN_LANES` | flashnext | explicit default | **UNMEASURED** | decode/prefill scheduling | a shared round's attention in one launch a kernel for every lane against a lane at a time; the 1.2.6 stack measured 0 to 2 percent alone and 3.1 percent stacked with DECODE_GRAPH and CHUNK 1024, and the current stack has it off, so it is the cheapest decode lead | `zig/src/families/flashnext/cuda_batch_lanes.zig:44`; arm 0 vs 1 at 2/4/6/8 |
+| `TF_FLASHNEXT_ATTN_LANES` | flashnext | explicit default | **MEASURED-LEVEL** | decode/prefill scheduling | a shared round's attention in one launch a kernel for every lane against a lane at a time; the 1.2.6 stack's 0 to 2 percent lead (3.1 stacked with DECODE_GRAPH and CHUNK 1024) did not reproduce: 2026-11-25 read 1 level across C=1, 2, 4, 6 and 8, DO NOT PROMOTE (`docs/receipts/DecodeLeversAB/RESULTS.md`) | `zig/src/families/flashnext/cuda_batch_lanes.zig:44`; 0 against 1 measured 2026-11-25 at the five levels |
 | `TF_FLASHNEXT_WARM_AHEAD` | flashnext | explicit default | **UNMEASURED** | cache/memory plan | warm-ahead hints on the PLE reader (the n-gram table read before a pass needs it); it can move cold prompt speed | `zig/src/families/flashnext/cuda_ple.zig:383`; arm 0 vs 1, cold 8k/32k |
 | `TF_FLASHNEXT_TABLE_WARM` | flashnext | explicit default | **UNMEASURED** | cache/memory plan | after load, the table is read ahead into the page cache so a cold prompt reads RAM; a boot-side decision that can move the first prompt's TTFT (boot wall recorded too) | `zig/src/families/flashnext/cuda_ple.zig:447`; arm 0 vs 1, cold 8k/32k |
 | `TF_FLASHNEXT_PROFILE` | flashnext | explicit default | **NO-SPEED-EFFECT** | diagnostic | `zig/src/families/flashnext/cuda_batch_kernels.zig:160-163`: each chunk's synchronized wall time and its host n-gram gather on stderr; off in every measured arm | `zig/src/families/flashnext/cuda_batch_kernels.zig:182-185`, a diagnostic |
@@ -175,25 +179,27 @@ the do-not-chase register, `P5Gpu/CLOSED.md`); no new measurement was taken for 
 | `TF_FLASHNEXT_ROUND_MS` | cuda | explicit default (blank) | **NO-SPEED-EFFECT** | decode/prefill scheduling | blank leaves shared rounds unpriced; three measured price lines kept the same drafts and speed at 1 and 4 streams, so the table is inert (`docs/receipts/SpeedAudit/REPORT-kimi.md`, the 0010 row) | `zig/src/families/flashnext/cuda_round_costs.zig:43-51` |
 | `TF_FLASHNEXT_DRAFT_ROW_MS` | cuda | explicit default | **NO-SPEED-EFFECT** | decode/prefill scheduling | 0 prices a round by its rows and there is no table to price, so it is inert while `ROUND_MS` is blank; the same three price lines cover it (`docs/receipts/SpeedAudit/REPORT-kimi.md`) | `zig/src/families/flashnext/cuda_round_costs.zig:53-56` |
 
-Two consequences. The worklist's 20 UNMEASURED rows are all shared rows: none of the 19 is a live lead,
+Two consequences. The worklist's UNMEASURED rows are all shared rows — sixteen now, since the 2026-11-25 windows
+settled four of them: none of the 19 is a live lead,
 because each switch's record already settles it, and the audit's live leads are the redesigns it names, not
 a different value for these switches. And the screen's base is the 95, not the 78: `dev.env` states all of
 them since `c70f8d13`, and no arm of this window sets any of the 19.
 
 ## The worklist, ranked
 
-20 settings are UNMEASURED and can move decode or prompt speed. They are ranked by how directly the read
+Sixteen settings remain UNMEASURED and can move decode or prompt speed; four of this list's arms were measured
+2026-11-25 and are marked settled in their rows. They are ranked by how directly the read
 site sits in a round: a per-round decision first, then a per-pass kernel choice, then a one-off boot policy,
 then cache and resume tuning.
 
 | rank | class | setting | what the arm changes | exact arm |
 | --- | --- | --- | --- | --- |
-| 1 | A1 | `TF_FLASHNEXT_ATTN_LANES` | shared-round attention in one launch a kernel | 0 (now) against 1, decode 2/4/6/8, drafts on |
-| 2 | A1 | `TF_FLASHNEXT_DECODE_GRAPH` | one bounded decode round as a CUDA graph | 0 (now) against 1, decode 1/4/8, same prompts |
+| 1 | A1 | `TF_FLASHNEXT_ATTN_LANES` | shared-round attention in one launch a kernel | settled 2026-11-25: 1 level across C=1, 2, 4, 6, 8 (geomean 1.003), 0 stands (`docs/receipts/DecodeLeversAB/RESULTS.md`) |
+| 2 | A1 | `TF_FLASHNEXT_DECODE_GRAPH` | one bounded decode round as a CUDA graph | settled 2026-11-25: 1 level across C=1, 2, 4, 6, 8 (geomean 1.001), 0 stands (`docs/receipts/DecodeLeversAB/RESULTS.md`) |
 | 3 | A1 | `TF_FLASHNEXT_WINDOW_GRAPH` | drafted windows and head pieces as graphs | 0 against 1 (now), decode 1/4/8 with drafts |
-| 4 | A1 | `TF_QMMF_HALF_BELOW` | 32-column half tiles below N 64-column blocks | 0, 32, 64, 96 (now), 128 at 1 and 4 streams, decode |
+| 4 | A1 | `TF_QMMF_HALF_BELOW` | 32-column half tiles below N 64-column blocks | settled 2026-11-25: 0 inside spread on code both levels, shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); 32/64/128 never tested |
 | 5 | A1 | `TF_FLASHNEXT_BATCH_DRAWS` | batched draws against per-stream draws | 0 against 1 (now), decode 1/4/8 |
-| 6 | A1 | `TF_FLASHNEXT_SHARED_SIDE` | shared expert on its own stream against inline | 0 against 1 (now), decode 1/4/8 |
+| 6 | A1 | `TF_FLASHNEXT_SHARED_SIDE` | shared expert on its own stream against inline | settled 2026-11-25: 0 lost every cell, shipped 1 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4) |
 | 7 | A1 | `TF_FLASHNEXT_SAMPLED_HEADS` | sampled streams in the batched head | 0 against 1 (now) at temperature above zero, 2/4/8 |
 | 8 | A1 | `TF_FLASHNEXT_KEEP_LATE` | pending DeltaNet rows against a re-run | unset (now) against 1, decode at 1 stream |
 | 9 | A2 | `TF_FLASHNEXT_PROMPT_BF16` | BF16 prompt tiles against the other prompt path | 0 against 1 (now), cold TTFT 1k/8k/32k |
@@ -209,15 +215,16 @@ then cache and resume tuning.
 | 19 | A4 | `TENSORFOLD_RESTORE_PREFETCH_GIB` | read-ahead byte cap | 8, 16 (now), 32 GiB under the dev tier |
 | 20 | A4 | `TENSORFOLD_RESTORE_PREFETCH_MS` | read-ahead wait bound | 5000, 30000 (now), 0 under the dev tier |
 
-Rank classes: A1 per-round, A2 per-pass prompt, A3 boot policy, A4 cache and resume. The top of the list is
-where the existing evidence points: `ATTN_LANES` and `DECODE_GRAPH` carried 0 to 2 percent alone
-and 3.1 percent stacked on the 1.2.6 stack (`scripts/qwen38/zig/target/serve-env126.sh`) and both are off
-here; `QMMF_HALF_BELOW` and the two tile thresholds are geometric decisions with the same sums and no A/B
-at all.
+Rank classes: A1 per-round, A2 per-pass prompt, A3 boot policy, A4 cache and resume. Where the existing evidence
+pointed is measured now: `ATTN_LANES` and `DECODE_GRAPH` carried 0 to 2 percent alone and 3.1 percent stacked on the
+1.2.6 stack (`scripts/qwen38/zig/target/serve-env126.sh`), but 2026-11-25 read both level on this stack and off
+(`docs/receipts/DecodeLeversAB/RESULTS.md`), so the live leads at the top of A1 are `WINDOW_GRAPH` and
+`BATCH_DRAWS`; `QMMF_HALF_BELOW` read level and the two tile thresholds are geometric decisions with the same sums
+and no A/B at all.
 
 ## Boots the worklist implies
 
-At the repo's five-level rule (1, 2, 4, 6 and 8 concurrent streams, `AGENTS.md`): 20 arms x 5 levels = **100 boots** if every level gets its own fresh boot, which is how `docs/SPEED-TARGET-1.2.6.md` states the method (`a fresh boot for every concurrency level`); **20 boots** if one fresh boot per setting carries all five client levels, which is `AGENTS.md`'s `one fresh boot per setting`. The two records differ, so plan the queue on 100 and keep the cheaper reading only if the concurrency sweep can run inside one boot without reloading the model. Each arm also needs a control at the other value; the control is the same image, not a second setting.
+At the repo's five-level rule (1, 2, 4, 6 and 8 concurrent streams, `AGENTS.md`): sixteen arms x 5 levels = **80 boots** if every level gets its own fresh boot, which is how `docs/SPEED-TARGET-1.2.6.md` states the method (`a fresh boot for every concurrency level`); **16 boots** if one fresh boot per setting carries all five client levels, which is `AGENTS.md`'s `one fresh boot per setting` — the four settings settled 2026-11-25 need no boots. The two records differ, so plan the queue on 80 and keep the cheaper reading only if the concurrency sweep can run inside one boot without reloading the model. Each arm also needs a control at the other value; the control is the same image, not a second setting.
 
 ## Settled by reading the code, no arm needed
 
@@ -284,6 +291,11 @@ GEMM2 (0005 and 0006), round-cost pricing (0010), the prefill tail (P5), the gat
 (0004). Its remaining entries (`HC_Q12`, the Q12 prefetch, `MTP_WEIGHTS`) are our series' names outside
 this table; their verdicts are already in `dev.env`'s bottom block and the patch READMEs, and this document
 does not reopen them.
+
+The 2026-11-25 decode windows sweep four values again: `TF_FLASHNEXT_ATTN_LANES=1` and `TF_FLASHNEXT_DECODE_GRAPH=1`
+read level across all five levels (DO NOT PROMOTE, `docs/receipts/DecodeLeversAB/RESULTS.md`);
+`TF_QMMF_HALF_BELOW=0` is inside spread on code (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); and
+`TF_FLASHNEXT_SHARED_SIDE=0` loses every cell, -0.5 to -1.5 percent, the shipped overlap standing (`verdict 4`).
 
 ## What this document does not cover
 

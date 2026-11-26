@@ -7,5 +7,5 @@
 - `driver/` - the window harness: `boot_env.sh` (arms F0/F1/F2), `window.sh` (the lock, boots, cells, restore),
   `score_pks.py` (the tables), and the ParityGap `hash_cmp.py`/`rounds.py` reused unchanged.
 
-No window is queued: spark6's GPU is saturated (a confirm window runs and two sessions' windows are queued behind
-it). When a window frees, the commands are in `AB-PLAN.md`.
+The window ran 2026-11-25T17:13Z to 18:39Z (spark6, `tensorfold-qwen38:ks41n`): **REFUTED** — `RESULTS.md` is the
+verdict, both settings stay 0, and `AB-PLAN.md` stays as the arms that ran.

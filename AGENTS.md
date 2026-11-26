@@ -24,7 +24,12 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   upstream branch, the patch retires and the name check runs before deletion.
 - **The composition is what replaces production.** `main` carries the one composition as the dev engine; when it
   matches or beats `production/SPEED-TARGET.md` at 1, 2, 4, 6 and 8 streams, that composition becomes the production
-  replacement and `production` is retired.
+  replacement and `production` is retired. Measured 2026-11-24 on the forty-patch build `r5dev40` it does not yet:
+  0.922 geometric mean decode against
+  production, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
+  (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`). The current build is `ks41n`, whose 2026-11-25 windows
+  carry the gap attribution (`docs/receipts/DecodeProfile/`), so production stays as the serve while the re-seat and
+  the dedicated-box GPU work carry the chase (`HANDOVER-2026-11-25.md`).
 
 ## Layout
 - `scripts/qwen38/` - the serve's files, AUTHORED here and COPIED to spark6 (`~/qwen6-start.sh`, `~/qwen-zig` for the
@@ -65,7 +70,8 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   change each; nothing of this campaign lives there). It has no Gitea twin.
 - `docs/` - the environment register, the PR map, the INT4 port, the target, the recipe comparison and the upstream
   watchlist.
-- `upstream/` - recipe PR packages; skill `submit-ots-patch-as-miaai-recipe-pr`.
+- `upstream/` - parked recipe-PR packages and the Zig and TensorFold PR records (the recipe-PR route is closed,
+  owner 2026-11-23 — see the Contributing section).
 
 ## No copying: our code is written here (owner 2026-11-24)
 

@@ -1,9 +1,9 @@
 # 0041 A/B plan: the 64-column fused prompt tile
 
-The window this plan is for has NOT been queued (spark6's GPU is saturated; a confirm window runs and two sessions'
-windows are queued behind it). This file is the plan an operator runs when a window frees, in the shape
-`docs/receipts/ParityGap/PLAN.md` section 6 uses (one fresh boot a cell, the driver takes `~/work/gpu.lock` and
-restores production in its EXIT trap).
+The window this plan ran in: 2026-11-25T17:13Z to 18:39Z (spark6, `tensorfold-qwen38:ks41n`). The verdict is
+`RESULTS.md` — REFUTED, both settings stay 0. The arms, cells, commands and the comparison below stay as what was
+run, in the shape `docs/receipts/ParityGap/PLAN.md` section 6 uses (one fresh boot a cell, the driver takes
+`~/work/gpu.lock` and restores production in its EXIT trap).
 
 ## Arms
 

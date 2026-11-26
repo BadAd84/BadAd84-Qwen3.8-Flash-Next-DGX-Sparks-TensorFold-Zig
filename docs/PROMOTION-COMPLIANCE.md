@@ -7,7 +7,7 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 
 | file | rows | what it currently is |
 |---|---:|---|
-| `scripts/qwen38/zig/target/env/dev.env` | 112 exports + 2 unsets | the dev arm, complete against the SERVED DEV tree's table (gate `coverage: 101 settings in scope, set 101, missing 0, absent 2, passage-lost 0`; the tree carries patch 0041's two rows) |
+| `scripts/qwen38/zig/target/env/dev.env` | 114 exports + 2 unsets | the dev arm, complete against the SERVED DEV tree's table (gate `coverage: 101 settings in scope, set 101, missing 0, absent 2, passage-lost 0`; the tree carries patch 0041's two rows) |
 | `scripts/qwen38/zig/target/env/prod.env` | 118 (101 exports + 17 unsets) | the production engine's complete record: 54 launcher values, 63 pinned engine defaults with read sites, 1 never compared (`TENSORFOLD_API_KEY`); the derived table and its provenance are in `docs/receipts/ProdEnvAudit/` |
 
 ## The rule's tests, against those files
@@ -34,9 +34,14 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    requires an evidence path on the verdict's own line, and exempts `retired`, `raw`, `launcher` and `absent` from
    table-row staleness test (those kinds exist for names without a row). The production table is read now: 118
    `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 19 `inert`, 7 `absent`), all cited, and the 92
-   dev-only names are additions. The dev arm is complete: 114 of 114 `dev.env` rows carry one verdict (8
-   `measured`, 57 `inert`, 31 `debt`, 13 `launcher`, 4 `absent`, 1 `raw`), the one legacy `default-ok` line is
-   `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 99`.
+   dev-only names are additions. The dev arm is complete: 116 of 116 `dev.env` rows (114 exports + 2 unsets)
+   carry one verdict (12 `measured`, 57 `inert`, 29 `debt`, 13 `launcher`, 4 `absent`, 1 `raw`), the one legacy
+   `default-ok` line is
+   `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 99`. The four 2026-11-25
+   verdicts moved four rows from `debt` to `measured`: `TF_FLASHNEXT_SHARED_SIDE` lost every cell with 0
+   (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4), `TF_QMMF_HALF_BELOW` read inside spread on code with 0
+   (`verdict 6`), and `TF_FLASHNEXT_DECODE_GRAPH` and `TF_FLASHNEXT_ATTN_LANES` read level across the five levels
+   (`docs/receipts/DecodeLeversAB/RESULTS.md`, DO NOT PROMOTE).
 4. **Launcher promotion mechanics.** Met. The four launchers were edited on the box, and two gates hold the
    copies: `check-launcher-sync.py --check-local` proves each repo launcher's working-tree, index and HEAD
    copies are one file, `--check-box` reads the box (the dev launcher against the repo copy, the production
@@ -51,7 +56,7 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 
 ## Worklist, in order
 
-1. Done, measured: every `dev.env` row carries one verdict in the register (114 of 114; 107 entries added:
+1. Done, measured: every `dev.env` row carries one verdict in the register (116 of 116; 107 entries added:
    57 `inert`, 28 `debt`, 12 `launcher`, 6 `measured`, 3 `absent`, 1 `raw`), so 0 rows are unclassified.
 2. Done, measured: the one legacy `default-ok` line is `absent` (TF_ROCE_GID_INDEX, a presence test); 0
    `unreachable` lines were present.
