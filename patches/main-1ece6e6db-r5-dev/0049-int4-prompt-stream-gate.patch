@@ -284,7 +284,7 @@ index 26abef4a9..910f5be2b 100644
              }
          }
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 2b5320b3b..10fce8e92 100644
+index 2b5320b3b..0aee9126a 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -414,6 +414,15 @@ pub const Engine = struct {
@@ -325,7 +325,7 @@ index 2b5320b3b..10fce8e92 100644
          } else false;
          if (e.prof == null and e.collective != null and round_graph.enabled() and !has_media and e.layers[0].dense_cut == null) {
 -            const key = try round_graph.Key.init(seqs, s.ids, scores, out);
-+            const key = try round_graph.Key.init(seqs, s.ids, scores, out, @import("cuda_int4.zig").promptAllowed(p.batch_streams, @import("cuda_int4.zig").promptMaxStreams()));
++            const key = try round_graph.Key.init(seqs, s.ids, scores, out, @import("cuda_int4.zig").promptAllowed(p.admitted_streams, @import("cuda_int4.zig").promptMaxStreams()));
              try e.round_graph.run(key, &p, ids);
          } else try p.chunk(ids, 0, null);
          try e.complete();
@@ -345,7 +345,7 @@ index 2b5320b3b..10fce8e92 100644
 +    try std.testing.expectError(error.NoAdmittedStreams, Engine.passStreams(.{}, 0));
 +}
 diff --git a/zig/src/families/flashnext/cuda_prompt_windows.zig b/zig/src/families/flashnext/cuda_prompt_windows.zig
-index 601bfbd45..78ec4d04d 100644
+index 601bfbd45..1405c85a0 100644
 --- a/zig/src/families/flashnext/cuda_prompt_windows.zig
 +++ b/zig/src/families/flashnext/cuda_prompt_windows.zig
 @@ -6,6 +6,7 @@ const batch = prompt.batch;
@@ -361,7 +361,7 @@ index 601bfbd45..78ec4d04d 100644
      if (!window_graph.enabled() or hooks.logits != .all or hooks.host_logits or hooks.moe_add != null) return false;
      if (ids.len > @import("cuda_mtp.zig").max_rows or ids.len > p.s.cap or e.collective != null or seq.media != null or p.m.pocket != null) return false;
 -    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks);
-+    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks, int4.promptAllowed(p.batch_streams, int4.promptMaxStreams()));
++    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks, int4.promptAllowed(p.admitted_streams, int4.promptMaxStreams()));
      try window_graph.stageWindow(p, ids, seq.fed);
      try e.graphs.window.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = p, .ids = ids, .pos0 = seq.fed });
      seq.fed += ids.len;
@@ -379,7 +379,7 @@ index 601bfbd45..78ec4d04d 100644
          // on one GPU: staged, then the pass as a graph keyed by every lane's buffers
          const attn = @import("cuda_batch_lanes.zig").useAttn(&p, ids.len);
 -        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn);
-+        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn, int4.promptAllowed(p.batch_streams, int4.promptMaxStreams()));
++        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn, int4.promptAllowed(p.admitted_streams, int4.promptMaxStreams()));
          try window_graph.stageWindow(&p, ids, 0);
          try e.graphs.shared.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = &p, .ids = ids, .pos0 = 0 });
      } else try p.chunk(ids, 0, null);
