@@ -7,11 +7,14 @@ record. This directory is the durable copy. Each file below is a byte copy of th
 the docs now names `docs/receipts/<path>` at the same relative path; the `work/` path stays in the record
 where a sentence needs it (a re-run, a box path).
 
-Sizes: 817 tracked receipt files — 818 in `git ls-files` with this index itself — about 12.3 MiB of results,
+Sizes: 818 tracked receipt files — 819 in `git ls-files` with this index itself — about 12.3 MiB of results,
 tables and logs (12.5 including the index); the source trees and build output are listed at the end as
 deliberately untracked. The nine files of the 2026-11-25 windows (DecodeGapScreen, DecodeLeversAB,
 DecodeProfile/D-NSYS, PrefillKernelPort/RESULTS, PrefillKsArm/BUILD-FAILURE) join this index on 2026-11-26,
-after the 2026-11-23 snapshot.
+after the 2026-11-23 snapshot. On 2026-11-26 (OTS-36) every recorded hash was re-verified against the
+tracked file and 41 stale rows corrected — files updated in later windows kept their copy-time hash — plus
+`SharedGuFork/README.md`, tracked but never listed. `scripts/check-receipt-index.py` now gates this index:
+a row whose hash no longer matches its file, or a tracked receipt with no row, fails.
 
 | tracked copy | source in the working tree | sha256 (first 16) | cited by |
 | --- | --- | --- | --- |
@@ -44,7 +47,7 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/DevEnvBoot/cells.txt` | `work/DevEnvBoot/out-fetched/out/CELLS/cells.txt` | `c60d7a012f9bcf2c` | `scripts/qwen38/zig/target/env/dev.env`, `docs/ENV-REGISTER.md` |
 | `docs/receipts/LauncherAB/SUMMARY.txt` | `work/LauncherAB/out-fetched/out/SUMMARY.txt` | `99c9320f231692e9` | `docs/ENV-REGISTER.md`, `upstream/recipe-launcher-tf-env/RECORD.md` |
 | `docs/receipts/PagesAudit/RESULT.md` | `work/PagesAudit/RESULT.md` | `8518bd77566621f6` | `scripts/qwen38/README.md` |
-| `docs/receipts/DevBootComp/RESULT.md` | `work/DevBootComp/RESULT.md` | `fb2a59d34c1c065e` | `scripts/qwen38/README.md` |
+| `docs/receipts/DevBootComp/RESULT.md` | `work/DevBootComp/RESULT.md` | `3b51ca8ddac51680` | `scripts/qwen38/README.md` |
 | `docs/receipts/DevBootComp/ev.tgz` | `work/DevBootComp/ev.tgz` | `27d962e8e2894489` | `scripts/qwen38/README.md` |
 | `docs/receipts/PagesAudit/SUMMARY.md` | `work/PagesAudit/out.fetched/out/SUMMARY.md` | `e0e32d0d114af555` | `scripts/qwen38/README.md` |
 | `docs/receipts/LauncherAB/abenv-verify.txt` | `work/LauncherAB/out-fetched/out/AB/abenv-verify.txt` | `28b60948ab069c64` | `docs/ENV-REGISTER.md`, `upstream/recipe-launcher-tf-env/RECORD.md` |
@@ -116,15 +119,15 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ParityAB/score2.txt` | `work/ParityAB/score2.txt` | `fd99f40b1aeb52e4` | (index only) |
 | `docs/receipts/ParityAB/tables.md` | `work/ParityAB/tables.md` | `5fd08f1532d40a67` | (index only) |
 | `docs/receipts/ParityAB/window.sh` | `work/ParityAB/window.sh` | `e8239d92fb1dadd0` | (index only) |
-| `docs/receipts/ParityGap/DELIVERABLE-A.md` | `work/ParityGap/DELIVERABLE-A.md` | `a69a0dde34785f4a` | (index only) |
-| `docs/receipts/ParityGap/DIFF.md` | `work/ParityGap/DIFF.md` | `21a4babbb34c0d43` | (index only) |
-| `docs/receipts/ParityGap/PLAN.md` | `work/ParityGap/PLAN.md` | `1bb6a80bf598adcc` | (index only) |
-| `docs/receipts/ParityGap/RESULTS-PARTIAL.md` | `work/ParityGap/RESULTS-PARTIAL.md` | `1a1c06da9bdca03c` | (index only) |
-| `docs/receipts/ParityGap/RESULTS.md` | `work/ParityGap/RESULTS.md` | `1103eb65da700556` | (index only) |
+| `docs/receipts/ParityGap/DELIVERABLE-A.md` | `work/ParityGap/DELIVERABLE-A.md` | `4c18408f82010166` | (index only) |
+| `docs/receipts/ParityGap/DIFF.md` | `work/ParityGap/DIFF.md` | `4e2e6398ebe59a19` | (index only) |
+| `docs/receipts/ParityGap/PLAN.md` | `work/ParityGap/PLAN.md` | `1de47b39f738ce30` | (index only) |
+| `docs/receipts/ParityGap/RESULTS-PARTIAL.md` | `work/ParityGap/RESULTS-PARTIAL.md` | `cbf981cbf51dc803` | (index only) |
+| `docs/receipts/ParityGap/RESULTS.md` | `work/ParityGap/RESULTS.md` | `eef3dcdbab3f4397` | (index only) |
 | `docs/receipts/ParityGap/driver/boot_env2.sh` | `work/ParityGap/driver/boot_env2.sh` | `dfa99e304051eab9` | (index only) |
-| `docs/receipts/ParityGap/driver/hash_cmp.py` | `work/ParityGap/driver/hash_cmp.py` | `cd3ec18ab24d0bc3` | (index only) |
+| `docs/receipts/ParityGap/driver/hash_cmp.py` | `work/ParityGap/driver/hash_cmp.py` | `5851032bd081b43b` | (index only) |
 | `docs/receipts/ParityGap/driver/rounds.py` | `work/ParityGap/driver/rounds.py` | `a948c7899e646539` | (index only) |
-| `docs/receipts/ParityGap/driver/score_arms.py` | `work/ParityGap/driver/score_arms.py` | `4e8ddfd6cd2ee56c` | (index only) |
+| `docs/receipts/ParityGap/driver/score_arms.py` | `work/ParityGap/driver/score_arms.py` | `0b5524d22dc0f5a7` | (index only) |
 | `docs/receipts/ParityGap/driver/window2.sh` | `work/ParityGap/driver/window2.sh` | `23b82b24d7fc32a9` | (index only) |
 | `docs/receipts/ParityGap/driver/window3.sh` | `work/ParityGap/driver/window3.sh` | `f9fae9ef5204176b` | (index only) |
 | `docs/receipts/ParityGap/ev/bootlines-D.txt` | `work/ParityGap/ev/bootlines-D.txt` | `63bff9ef9d129b9c` | (index only) |
@@ -135,23 +138,23 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ParityGap/ev/box-launcher-prod.sh` | `work/ParityGap/ev/box-launcher-prod.sh` | `93f1a2077ffedc4d` | (index only) |
 | `docs/receipts/ParityGap/ev/box-start-dev.sh` | `work/ParityGap/ev/box-start-dev.sh` | `4f53b1a5090a28a3` | (index only) |
 | `docs/receipts/ParityGap/ev/box-start-prod.sh` | `work/ParityGap/ev/box-start-prod.sh` | `5ec3bab4791e6ce9` | (index only) |
-| `docs/receipts/ParityGap/ev/cfgdiff.txt` | `work/ParityGap/ev/cfgdiff.txt` | `757da237714b43ee` | (index only) |
+| `docs/receipts/ParityGap/ev/cfgdiff.txt` | `work/ParityGap/ev/cfgdiff.txt` | `5130b99ac29960f9` | (index only) |
 | `docs/receipts/ParityGap/ev/env-D-container.txt` | `work/ParityGap/ev/env-D-container.txt` | `fc025735f68b3e1d` | (index only) |
 | `docs/receipts/ParityGap/ev/env-P-container.txt` | `work/ParityGap/ev/env-P-container.txt` | `30e8dc9ac90c9145` | (index only) |
-| `docs/receipts/ParityGap/ev/envdiff.txt` | `work/ParityGap/ev/envdiff.txt` | `18073d731efa7469` | (index only) |
-| `docs/receipts/ParityGap/ev/namecheck.txt` | `work/ParityGap/ev/namecheck.txt` | `5d52c59bdb2a17c5` | (index only) |
-| `docs/receipts/ParityGap/ev/screen-hashes.md` | `work/ParityGap/ev/screen-hashes.md` | `338f0322f429ae59` | (index only) |
-| `docs/receipts/ParityGap/ev/screen-score.md` | `work/ParityGap/ev/screen-score.md` | `31fdd9dabda7b430` | (index only) |
+| `docs/receipts/ParityGap/ev/envdiff.txt` | `work/ParityGap/ev/envdiff.txt` | `29eb8f1f3b179562` | (index only) |
+| `docs/receipts/ParityGap/ev/namecheck.txt` | `work/ParityGap/ev/namecheck.txt` | `ca1f4ba21e03a235` | (index only) |
+| `docs/receipts/ParityGap/ev/screen-hashes.md` | `work/ParityGap/ev/screen-hashes.md` | `6b38f2d20e98121c` | (index only) |
+| `docs/receipts/ParityGap/ev/screen-score.md` | `work/ParityGap/ev/screen-score.md` | `598c02db47aaa95c` | (index only) |
 | `docs/receipts/ParityGap/ev/screen.tgz` | `work/ParityGap/ev/screen.tgz` | `069ac2570a02beff` | (index only) |
 | `docs/receipts/PartFix/REBASE.md` | `work/PartFix/REBASE.md` | `6004e77ff8308f4b` | `docs/OPEN-PR-COVERAGE.md` |
 | `docs/receipts/PatchBisect/RESULT.md` | `work/PatchBisect/RESULT.md` | `4f1a5698ed8313f1` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/ProdEnvAudit/RESULT.md` | `work/ProdEnvAudit/RESULT.md` | `0f23ad6565b42b2a` | `scripts/qwen38/README.md` |
 | `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh` | `work/ProdEnvAudit/check-prod-env-selftest.sh` | `76a1eba724199923` | `docs/ENV-REGISTER.md` |
 | `docs/receipts/ProdEnvAudit/check-prod-rows.py` | `work/ProdEnvAudit/check-prod-rows.py` | `aab7ba16df1104e4` | `scripts/qwen38/README.md` |
-| `docs/receipts/ProdEnvAudit/coverage-dev.txt` | `work/ProdEnvAudit/coverage-dev.txt` | `9df1554f028c73a9` | (index only) |
-| `docs/receipts/ProdEnvAudit/coverage-prod.txt` | `work/ProdEnvAudit/coverage-prod.txt` | `af4407b5a152a0f2` | (index only) |
-| `docs/receipts/ProdEnvAudit/dev-neutral.txt` | `work/ProdEnvAudit/dev-neutral.txt` | `1a6eb131966d6603` | (index only) |
-| `docs/receipts/ProdEnvAudit/drift-prod.txt` | `work/ProdEnvAudit/drift-prod.txt` | `5c4e977b84a66caa` | (index only) |
+| `docs/receipts/ProdEnvAudit/coverage-dev.txt` | `work/ProdEnvAudit/coverage-dev.txt` | `e71fd4fe3d8523fd` | (index only) |
+| `docs/receipts/ProdEnvAudit/coverage-prod.txt` | `work/ProdEnvAudit/coverage-prod.txt` | `d2781d087a4051f5` | (index only) |
+| `docs/receipts/ProdEnvAudit/dev-neutral.txt` | `work/ProdEnvAudit/dev-neutral.txt` | `c8a67cdf94231116` | (index only) |
+| `docs/receipts/ProdEnvAudit/drift-prod.txt` | `work/ProdEnvAudit/drift-prod.txt` | `1e74280655533d8f` | (index only) |
 | `docs/receipts/ProdEnvAudit/drift-selftest.txt` | `work/ProdEnvAudit/drift-selftest.txt` | `a24fb2a45bd39371` | (index only) |
 | `docs/receipts/ProdEnvAudit/envstr-P.txt` | `work/ProdEnvAudit/envstr-P.txt` | `8a7764cf2f823cab` | (index only) |
 | `docs/receipts/ProdEnvAudit/gen.py` | `work/ProdEnvAudit/gen.py` | `d772cf60e314cf5a` | (index only) |
@@ -162,8 +165,8 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ProdEnvAudit/provenance-tar.txt` | `work/ProdEnvAudit/provenance-tar.txt` | `6217fd3943b0b6e9` | (index only) |
 | `docs/receipts/ProdEnvAudit/provenance.txt` | `work/ProdEnvAudit/provenance.txt` | `f20f678b8570a894` | (index only) |
 | `docs/receipts/ProdEnvAudit/qwen6-start-prod.sh` | `work/ProdEnvAudit/qwen6-start-prod.sh` | `93f1a2077ffedc4d` | (index only) |
-| `docs/receipts/ProdEnvAudit/rows-check.txt` | `work/ProdEnvAudit/rows-check.txt` | `72d08eab804d851e` | (index only) |
-| `docs/receipts/ProdEnvAudit/scope-check.txt` | `work/ProdEnvAudit/scope-check.txt` | `f36b7c153a518412` | (index only) |
+| `docs/receipts/ProdEnvAudit/rows-check.txt` | `work/ProdEnvAudit/rows-check.txt` | `70f8301d33b5cd2e` | (index only) |
+| `docs/receipts/ProdEnvAudit/scope-check.txt` | `work/ProdEnvAudit/scope-check.txt` | `9e3aed5efdd52819` | (index only) |
 | `docs/receipts/ProdEnvAudit/src/src/tensorfold/vision/qwen_cuda.py` | `work/ProdEnvAudit/src/src/tensorfold/vision/qwen_cuda.py` | `019cc39ff2c22460` | (index only) |
 | `docs/receipts/ProdEnvAudit/src/src/tensorfold/vision/qwen_processing.py` | `work/ProdEnvAudit/src/src/tensorfold/vision/qwen_processing.py` | `e27b2128aad77018` | (index only) |
 | `docs/receipts/ProdEnvAudit/src/zig/src/families/flashnext/cuda_comm.zig` | `work/ProdEnvAudit/src/zig/src/families/flashnext/cuda_comm.zig` | `58eaf96d3d0ea87c` | (index only) |
@@ -185,16 +188,16 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ProdEnvAudit/src/zig/src/server/serve.zig` | `work/ProdEnvAudit/src/zig/src/server/serve.zig` | `2fe3d1ff445a2a59` | (index only) |
 | `docs/receipts/ProdEnvAudit/src/zig/src/server/vision.zig` | `work/ProdEnvAudit/src/zig/src/server/vision.zig` | `68136236889edbc7` | (index only) |
 | `docs/receipts/ProdEnvAudit/strings-P.txt` | `work/ProdEnvAudit/strings-P.txt` | `43dad35b649c015c` | (index only) |
-| `docs/receipts/ProdEnvAudit/tree-compare.txt` | `work/ProdEnvAudit/tree-compare.txt` | `f9ad95e49d8e546a` | (index only) |
+| `docs/receipts/ProdEnvAudit/tree-compare.txt` | `work/ProdEnvAudit/tree-compare.txt` | `2e9c1ccac1d039d7` | (index only) |
 | `docs/receipts/ProseDraft/out.fetched/out/B0a/env.txt` | `work/ProseDraft/out.fetched/out/B0a/env.txt` | `2a7043efe18f2149` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/ProseDraft/POLICY.md` | `work/ProseDraft/POLICY.md` | `96a68754dec63d19` | `docs/ENV-REGISTER.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/ProseDraft/RESULT.md` | `work/ProseDraft/RESULT.md` | `5ff75439aa38b26a` | `docs/ENV-REGISTER.md`, `docs/INT4-PORT.md`, `docs/KNOB-COVERAGE.md`, `docs/KNOB-SCREEN.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/QInt4/RESULT.md` | `work/QInt4/RESULT.md` | `3923bbe5245aa1f9` | `docs/INT4-PORT.md` |
 | `docs/receipts/QRerun/box/out/QA/env.txt` | `work/QRerun/box/out/QA/env.txt` | `cc490d5521a449d3` | `docs/ENV-REGISTER.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/QRerun/window.sh` | `work/QRerun/window.sh` | `66e9edb04a669a0f` | `scripts/qwen38/zig/target/env/dev.env` |
-| `docs/receipts/RegisterVerdicts/PROOFS.md` | (authored here) | `3745013f65b3f78a` | `scripts/qwen38/README.md` |
-| `docs/receipts/RegisterVerdicts/fixture-missing-path.env` | (planted from `register.env` line 136) | `0863d830fa856b2b` | `docs/receipts/RegisterVerdicts/PROOFS.md` |
-| `docs/receipts/RegisterVerdicts/fixture-no-citation.env` | (planted from `register.env` line 136) | `afc543e0de7de19c` | `docs/receipts/RegisterVerdicts/PROOFS.md` |
+| `docs/receipts/RegisterVerdicts/PROOFS.md` | (authored here) | `5d58e4db311a0a6d` | `scripts/qwen38/README.md` |
+| `docs/receipts/RegisterVerdicts/fixture-missing-path.env` | (planted from `register.env` line 136) | `1e0c71bfa902091d` | `docs/receipts/RegisterVerdicts/PROOFS.md` |
+| `docs/receipts/RegisterVerdicts/fixture-no-citation.env` | (planted from `register.env` line 136) | `fc70481a41c77add` | `docs/receipts/RegisterVerdicts/PROOFS.md` |
 | `docs/receipts/RoGpu/receipt/cold.md` | `work/RoGpu/receipt/cold.md` | `02e655f3b84f8446` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/SDFix/RESULT.md` | `work/SDFix/RESULT.md` | `d2ddad7d63e7f4a1` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/SeriesFix/box/out/RESULT-BOX.md` | `work/SeriesFix/box/out/RESULT-BOX.md` | `8c2b27ec3194417c` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/dev.env` |
@@ -212,7 +215,7 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/DecodeLeversAB/driver/window.sh` | (authored here) | `947acd076e0ea94e` | (index only) |
 | `docs/receipts/DecodeProfile/D-NSYS-2026-11-25.md` | (authored here) | `38f2b3a88853fa32` | (index only) |
 | `docs/receipts/DecodeProfile/RESULT.md` | (authored here) | `8f1f37c5fd195df5` | (index only) |
-| `docs/receipts/DecodeProfile/decode_profile.sh` | `work/DecodeProfile/decode_profile.sh` | `49bbe63736e0f1f5` | (index only) |
+| `docs/receipts/DecodeProfile/decode_profile.sh` | `work/DecodeProfile/decode_profile.sh` | `2d32493aa2a478de` | (index only) |
 | `docs/receipts/DecodeProfile/ev/benchlog-dec1-20261022-095508.phases.txt` | (authored here) | `4d79636b273ef960` | (index only) |
 | `docs/receipts/DecodeProfile/ev/nb-dec1-20261022-095508.cuda_gpu_kern_sum.csv` | (authored here) | `d67b4583a2d28172` | (index only) |
 | `docs/receipts/DecodeProfile/ev/ncu-s1-kernel-share.txt` | (authored here) | `ad96b804cf6c902c` | (index only) |
@@ -228,45 +231,45 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ParityGap/confirm/hashes.md` | (authored here) | `db409d3421d67814` | (index only) |
 | `docs/receipts/ParityGap/confirm/run.log.excerpt` | (authored here) | `affb634ed96f1cdb` | (index only) |
 | `docs/receipts/ParityGap/confirm/score.md` | (authored here) | `2595cce94bca093a` | (index only) |
-| `docs/receipts/ParityIdentical/INVENTORY.md` | (authored here) | `b9b2b7f6bac1faee` | (index only) |
+| `docs/receipts/ParityIdentical/INVENTORY.md` | (authored here) | `b446c24abf207794` | (index only) |
 | `docs/receipts/ParityIdentical/METHOD.md` | (authored here) | `56dcbb0601ee7c7a` | (index only) |
-| `docs/receipts/ParityIdentical/RESULT.md` | (authored here) | `1a980b06aec2a306` | (index only) |
+| `docs/receipts/ParityIdentical/RESULT.md` | (authored here) | `cb2227e379fdc3ea` | (index only) |
 | `docs/receipts/ParityIdentical/boot_cell.sh` | (authored here) | `c9cc2976564069a3` | (index only) |
-| `docs/receipts/ParityIdentical/flip-rates.txt` | `work/ParityIdentical/flip-rates.txt` | `30a8c09fb6d00cc0` | (index only) |
-| `docs/receipts/ParityIdentical/in/analyse.py` | (authored here) | `e4297edf1fc38a7e` | (index only) |
+| `docs/receipts/ParityIdentical/flip-rates.txt` | `work/ParityIdentical/flip-rates.txt` | `b028b5cf91e77fa3` | (index only) |
+| `docs/receipts/ParityIdentical/in/analyse.py` | (authored here) | `c113899dbb049a7e` | (index only) |
 | `docs/receipts/ParityIdentical/in/boot_cell.sh` | (authored here) | `c9cc2976564069a3` | (index only) |
 | `docs/receipts/ParityIdentical/in/check-prod-env.py` | (authored here) | `3b19dad0faf8bd8a` | (index only) |
 | `docs/receipts/ParityIdentical/in/dev.env` | (authored here) | `6f0f5156c44fa116` | (index only) |
-| `docs/receipts/ParityIdentical/in/dist_probe.py` | (authored here) | `7b37866744acd0b0` | (index only) |
-| `docs/receipts/ParityIdentical/in/parity_probe.py` | (authored here) | `64b911df6fd42674` | (index only) |
+| `docs/receipts/ParityIdentical/in/dist_probe.py` | (authored here) | `c96e6dde7f5e0505` | (index only) |
+| `docs/receipts/ParityIdentical/in/parity_probe.py` | (authored here) | `2db4c1a5d602c061` | (index only) |
 | `docs/receipts/ParityIdentical/in/prod.env` | (authored here) | `11778f8a6902a742` | (index only) |
-| `docs/receipts/ParityIdentical/in/prompts/code-1k.txt` | (authored here) | `8de34eed52218de1` | (index only) |
-| `docs/receipts/ParityIdentical/in/prompts/code-rec0.txt` | (authored here) | `e6846aa6e6952c67` | (index only) |
-| `docs/receipts/ParityIdentical/in/prompts/prose-1k.txt` | (authored here) | `c57749b9ff69a116` | (index only) |
-| `docs/receipts/ParityIdentical/in/prompts/prose-8k.txt` | (authored here) | `efbea102b02e6ce0` | (index only) |
-| `docs/receipts/ParityIdentical/in/prompts/prose-rec0.txt` | (authored here) | `c37ff9ba576f7e1f` | (index only) |
+| `docs/receipts/ParityIdentical/in/prompts/code-1k.txt` | (authored here) | `03c6cee1ba7f045e` | (index only) |
+| `docs/receipts/ParityIdentical/in/prompts/code-rec0.txt` | (authored here) | `6edcb37072d0e279` | (index only) |
+| `docs/receipts/ParityIdentical/in/prompts/prose-1k.txt` | (authored here) | `ed0424b8481d7852` | (index only) |
+| `docs/receipts/ParityIdentical/in/prompts/prose-8k.txt` | (authored here) | `5b16c247d20a80be` | (index only) |
+| `docs/receipts/ParityIdentical/in/prompts/prose-rec0.txt` | (authored here) | `4d85f6276b0c9e2d` | (index only) |
 | `docs/receipts/ParityIdentical/in/qf_harness.py` | (authored here) | `4606732e34f6d2cb` | (index only) |
-| `docs/receipts/ParityIdentical/in/recorded-shas.json` | (authored here) | `720702792605654d` | (index only) |
+| `docs/receipts/ParityIdentical/in/recorded-shas.json` | (authored here) | `92725801dd75f5a1` | (index only) |
 | `docs/receipts/ParityIdentical/in/summarise.py` | (authored here) | `218344dfb1f7b12e` | (index only) |
-| `docs/receipts/ParityIdentical/preflight-dryrun.txt` | (authored here) | `bb9fb03f59b4811f` | (index only) |
+| `docs/receipts/ParityIdentical/preflight-dryrun.txt` | (authored here) | `aae2379346b33fdd` | (index only) |
 | `docs/receipts/ParityIdentical/run-queued.log` | (authored here) | `36de75d1a3b48824` | (index only) |
 | `docs/receipts/ParityIdentical/window.sh` | (authored here) | `86308f54a6d3da78` | (index only) |
 | `docs/receipts/PrefillKernelPort/AB-PLAN.md` | (authored here) | `99634ecded717e9a` | (index only) |
 | `docs/receipts/PrefillKernelPort/MECHANISM.md` | (authored here) | `d1628c12ce532548` | (index only) |
 | `docs/receipts/PrefillKernelPort/README.md` | (authored here) | `42c58fbd356faf7b` | (index only) |
 | `docs/receipts/PrefillKernelPort/RESULTS.md` | (authored here) | `31219667daf6ef07` | `docs/receipts/PrefillKernelPort/README.md`, `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `patches/main-1ece6e6db-r5-dev/README.md`, `scripts/qwen38/README.md` |
-| `docs/receipts/PrefillKernelPort/driver/boot_env.sh` | (authored here) | `ff3ed47cbebd00a9` | (index only) |
-| `docs/receipts/PrefillKernelPort/driver/hash_cmp.py` | (authored here) | `cd3ec18ab24d0bc3` | (index only) |
+| `docs/receipts/PrefillKernelPort/driver/boot_env.sh` | (authored here) | `f4143689b8a751be` | (index only) |
+| `docs/receipts/PrefillKernelPort/driver/hash_cmp.py` | (authored here) | `5851032bd081b43b` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/rounds.py` | (authored here) | `a948c7899e646539` | (index only) |
-| `docs/receipts/PrefillKernelPort/driver/score_pks.py` | (authored here) | `c6113cad80f6f154` | (index only) |
-| `docs/receipts/PrefillKernelPort/driver/window.sh` | (authored here) | `a08ca7ba202a0908` | (index only) |
+| `docs/receipts/PrefillKernelPort/driver/score_pks.py` | (authored here) | `32b5435b4131d72b` | (index only) |
+| `docs/receipts/PrefillKernelPort/driver/window.sh` | (authored here) | `11e63822787fb6c5` | (index only) |
 | `docs/receipts/PrefillKsArm/BUILD-FAILURE.md` | (authored here) | `1b662e75b457fccb` | `HANDOVER-2026-11-25.md` |
 | `docs/receipts/SharedDraftsMain/BUILD-RECEIPT.md` | (authored here) | `ad48b4963d093489` | (index only) |
 | `docs/receipts/SharedDraftsMain/Dockerfile` | `work/SharedDraftsMain/Dockerfile` | `d9395845bd639a51` | (index only) |
 | `docs/receipts/SharedDraftsMain/EVIDENCE-QUOTES.md` | `work/SharedDraftsMain/EVIDENCE-QUOTES.md` | `af5b3b935f442295` | (index only) |
 | `docs/receipts/SharedDraftsMain/INDEX.md` | (authored here) | `98b68adc984f5622` | (index only) |
 | `docs/receipts/SharedDraftsMain/PLAN.md` | `work/SharedDraftsMain/PLAN.md` | `c4b1c631f87922c0` | (index only) |
-| `docs/receipts/SharedDraftsMain/RESULT.md` | (authored here) | `6528acec10af0979` | (index only) |
+| `docs/receipts/SharedDraftsMain/RESULT.md` | (authored here) | `d57638bebd41443e` | (index only) |
 | `docs/receipts/SharedDraftsMain/build.sh` | `work/SharedDraftsMain/build.sh` | `684a8d083b970534` | (index only) |
 | `docs/receipts/SharedDraftsMain/evidence/build_result.py` | (authored here) | `97353d692b4ad59e` | (index only) |
 | `docs/receipts/SharedDraftsMain/evidence/collect.log` | (authored here) | `fe41e4aa9c8bd816` | (index only) |
@@ -832,6 +835,7 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/SharedDraftsMain/sd_report.py` | `work/SharedDraftsMain/sd_report.py` | `0e06ae544119556d` | (index only) |
 | `docs/receipts/SharedDraftsMain/sd_score.py` | `work/SharedDraftsMain/sd_score.py` | `4c8182888c2750e3` | (index only) |
 | `docs/receipts/SharedDraftsMain/sd_tables.py` | `work/SharedDraftsMain/sd_tables.py` | `ea76e329995aa378` | (index only) |
+| `docs/receipts/SharedGuFork/README.md` | (authored here) | `c952a60c8c6cba5d` | `scripts/qwen38/zig/target/env/register.env` |
 
 ## Already tracked elsewhere
 
