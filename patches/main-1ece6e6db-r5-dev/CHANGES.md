@@ -31,6 +31,7 @@ One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0046 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 11) |
 | 0047 | the serving-pin rows 0046 moved | this package (regenerated from the merged bytes, section 3) |
 | 0048 | the shared expert's stitched [gate; up] weight and early side-stream fork | this package (section 12) |
+| 0049 | the int4 prompt forms' live-stream gate, `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, 0 = no limit) | this package (section 13) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -472,3 +473,48 @@ The composition rebase preserves OTS-34's tagged `tiles.Result` and profiler and
 the removed zero-slice import is not reintroduced, the padded lane returns `.rows`, and the environment valid-case
 lists and serving-pin rows are regenerated from the merged bytes. The new kernel's device record remains the pending
 pattern; fatbin, device exactness and the control-first A/B are OTS-57's GPU work, not host-verified claims.
+
+## 13. OTS-32's follow-on: the int4 prompt forms' live-stream gate (0049, 2026-11-26)
+
+OTS-42 qualified 0021's lever on spark6: cold TTFT 8k **+4.72%** / 32k **+4.28%** (thinking off; +5.01% / +4.32% on),
+prefill tok/s +4.89% / +4.57%, RigMark prefill 8K +6.2% / 32K +5.1% / 64K +4.8%, exactness golden 6/6 on 24/24 boots
+and identical decode hashes — with one flag: **C=8 prose decode −1.9%** on both boots (spread 0.4%, inside the 2%
+floor but repeatable). The cause is not understood, and the prompt kernels run only in prefill passes, so a stream gate
+cannot be claimed to remove a decode regression. It is the cheap, reversible mitigation the owner asked for: it bounds
+the lever to the regime where the wins were measured clean, and the C=7-8 re-measure decides whether the regression
+moves.
+
+`TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, `0` = no limit) is read once per pass in
+`cuda_int4.promptMaxStreams` and gates both forms through `promptAllowed(streams, max)`: `gateUpForm` and `downForm`
+take the batch's live-stream count as their first argument and fall back to the decode kernels above it. The plan and
+re-plan logic is untouched — a gated call is simply `decode`, so `planTile`/`downReplan` behave as they do for a
+decode call.
+
+**The count is the batch's live streams, not the MoE pass's `slots`.** `slots` in `cuda_moe_native.run` is the constant
+6 (top-5 plus the shared expert, `pairs = rows × 6`); a `slots > max` test would never fire at the default and would be
+a disguised global off switch at `max = 5`. The live count travels as `Hooks.live_streams` → `Pass.batch_streams`:
+
+- `cuda_lanes.zig`'s prompt step sets `live_streams = self.lanes.count()` (the CUDA serve's admitted streams), on both
+  the ranks and single-GPU paths;
+- `Engine.forward` copies it into `Pass.batch_streams`; `Engine.round` and `windows` set it to their lane count, which
+  is the round's live streams.
+
+**Graph-captured passes.** The form decides which kernels launch, so the eligibility bit is part of the shape a graph is
+held under: `window_graph.Key`, `SharedKey` and `round_graph.Key` each hash it (`int4_prompt`), so a capture recorded at
+one width is never replayed at another. Captured passes are verify windows and decode rounds, whose rows are the lanes
+times the draft depth — well under `prompt_pairs` — so in practice they take the decode form either way; the bit makes
+that independent of the bound.
+
+**Registration.** The engine's table (`environment.zig`, `.size`), `docs/environment.md`, `dev.env` (the explicit
+default 6, with its read site) and `register.env` (`debt`: unmeasured, because OTS-42 ran ungated). The live launcher
+does not set it — the value waits for the C=7-8 re-measure — and the strict-env counts move to 40 settings, 13 integers.
+
+**Tests.** `test "the int4 prompt forms are gated on the batch's live streams"`: six live streams keep the prompt forms
+and seven fall back for both gate/up and down; a call four times the prompt threshold at seven streams is still decode
+(the gate reads streams, not rows); `0` reproduces the ungated decision over the whole pairs table (0, 1, 2,047, 2,048,
+8,192); below `prompt_pairs` a batch within the gate is decode. Mutants, each compiled and failing at its own line: the
+gate ignoring streams fails the six/seven arm; the gate ignoring `0` fails the unlimited arm; the forms ignoring the gate
+fail as `expected .decode, found .prompt`. `test-flashnext-int4-prompt-host` runs 27/27.
+
+**Why a new patch rather than a 0021 edit.** Five later patches (0041, 0042, 0043, 0046, 0048) edit the same files, so
+re-cutting 0021 would cascade their hunks; the gate lands as 0049 and every one of them still applies unchanged.

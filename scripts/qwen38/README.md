@@ -87,13 +87,14 @@ The setting-by-setting verdicts and the ranked worklist are in `docs/KNOB-COVERA
 `zig/target/env/check-dev-env.py` fails on a missing setting, on a value carried only by a note in `register.env`, and
 on a worklist line; `update-env-register.py --defaults-from-tree` builds the worklist.
 
-The composition `patches/main-1ece6e6db-r5-dev` adds four rows to that table (99 in scope rather than 95), and all four
+The composition `patches/main-1ece6e6db-r5-dev` adds five rows to that table, and all five
 are now stated in `dev.env`: `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's
-served values (read at `zig/src/families/flashnext/cuda_int4.zig:294`/`:481` and `:292`/`:469-470`; every exactness cell
+served values (read at `zig/src/families/flashnext/cuda_int4.zig:297`/`:504` and `:295`/`:487-488`; every exactness cell
 was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), and `TF_FLASHNEXT_INT4_TILE=16` and
-`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:156`/`:161` and `:426-427`), both still
-unmeasured here. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
-are now `measured`. On the applied composition the gate reads `coverage: 101 settings in scope, set 101, missing 0,
+`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:159`/`:164` and `:443-444`), both still
+unmeasured here, and 0049's `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS=6` (`cuda_int4.zig:420`), the stream gate that bounds
+0021's prompt forms to six live streams - unmeasured, and deliberately not in the launcher until the C=7-8 re-measure. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
+are now `measured`. On the applied composition the gate reads `coverage: 103 settings in scope, set 103, missing 0,
 absent 2, annotations 6, worklist markers 0, passage-lost off` against `~/work/DevEnvComp/tree` (the capture and
 its read sites: `work/DevEnvComp/READERS.md`), and
 `check-dev-env.py` reads `dev-env: 0 setting(s) without a citation`.
