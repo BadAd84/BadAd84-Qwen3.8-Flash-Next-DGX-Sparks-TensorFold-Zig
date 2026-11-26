@@ -8,22 +8,25 @@ Two changes to the Flash Next dev engine, authored as
 1. **The stitch (unconditional, output-neutral).** `mixed.load` loads `shared_expert.gate_proj` and
    `.shared_expert.up_proj` as ONE row-concatenated weight of `2 * width` rows (`projections.loadStitched`, which
    keeps the checkpoint's codes and scales verbatim), so each MoE layer's shared expert is one `qmmf<3>` GEMM
-   instead of two: 48 launches and half the `s.mixed` reads a round fewer, double the N-tiles on the 48 SMs, and
-   the fused N ≥ 2048 qualifies gate|up for `TF_FLASHNEXT_FUSED_SPLIT`'s fused form and the prompt tiles. A rank's
-   row cut (`--tp`) keeps the two weights. The new `fn_shared_swiglu_gu` (flashnext_hc.cu) reads the fused row
+   instead of two: 48 launches and half the `s.mixed` reads a round fewer, double the N-tiles on the 48 SMs. A
+   rank's row cut (`--tp`) keeps the two weights. (The fused N ≥ 2048's further eligibility — `TF_FLASHNEXT_FUSED_SPLIT`'s
+   fused form and the prompt tiles — is the qmmf Mode.fp8g work under OTS-35, not this patch; do not credit it here.)
+   The new `fn_shared_swiglu_gu` (flashnext_hc.cu) reads the fused row
    stride with `fn_shared_swiglu`'s exact bf16 steps in its exact order; the fused weight's K slices are the two
    weights' (`splitK(2W, 2560) == splitK(W, 2560)` at both served widths — host test in
    `zig/src/families/flashnext/cuda_mixed_experts.zig`), so every act row and y-slot byte is unchanged. The device
    arm added to `flashnext-shared` (`zig/tests/cuda/flashnext_shared_tests.zig`) holds the stitched weight's
-   activation rows and y slot byte-equal to the two weights' — box run pending.
+   activation rows and y slot byte-equal to the two weights' at the MXFP8 stage shapes (w = 640) — a proof of the
+   stitch's layout, not the FP8G device receipt; the block-FP8 forms are the box's `flashnext-fp8-experts` run.
 2. **`TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0: never).** One GPU on rank 0, a decode window of at most this many
-   rows forks its shared expert onto the side stream BEFORE the router (moeBlock), so gate|up overlaps the router,
-   top-k and plan. `cuda_batch_side.earlyRows` refuses a value past a decode window's 16 rows, or above 0 with
-   `TF_FLASHNEXT_SHARED_SIDE=0`, by name at boot. The routed path is untouched; the y-clear is hoisted above the
-   fork so the side stream's slot writes stay behind the pass stream's clear. The forked side is threaded through
-   `moeRunPromptAware` into `moe_native.run`, which skips its own fork and waits the join as before. Arm-not-null
-   proof: the boot log line `shared expert: forked before the router in decode windows of at most N rows` and the
-   side stream's launches in a kernel trace.
+   rows forks its shared expert onto the side stream BEFORE the router (moeBlock's native prefix: the y-clear and
+   the fork run before `routerMany`), so gate|up overlaps the router, top-k and plan. `cuda_batch_side.earlyRows`
+   refuses a value past a decode window's 16 rows, or above 0 with `TF_FLASHNEXT_SHARED_SIDE=0`, by name at boot.
+   The routed path is untouched; the forked side is threaded through `moeRunPromptAware` into `moe_native.run`,
+   which skips its own fork and waits the join as before. The host call-order test
+   (`cuda_split_lane_test.zig`, "moeBlockKeep: the early fork's side stream launches before the router at 6 and
+   after it at 0") drives moeBlockKeep with a recording Tri and driver and asserts both orderings launch-for-launch.
+   Arm-not-null proof: the boot log line `shared expert: forked before the router in decode windows of at most N rows` and the side stream's launches in a kernel trace.
 
 ## State
 
