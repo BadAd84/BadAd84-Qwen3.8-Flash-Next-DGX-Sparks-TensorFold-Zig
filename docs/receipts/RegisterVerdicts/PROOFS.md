@@ -17,7 +17,7 @@ end of a citation. That took the register from 142 problems to 0 on a bare check
 $ python scripts/qwen38/zig/target/env/check-register-evidence.py
 register: 116 dev rows, 155 dev verdicts, 116 rows covered, 0 rows without, 118 prod verdicts, 1 image-baked
 register: kinds absent 4, debt 32, inert 57, launcher 13, measured 9, raw 3, retired 37
-register: 196 evidence path(s) opened, 116 cited line(s) read, 41 verdict(s) cite a file without a line number (the older style)
+register: 197 evidence path(s) opened, 117 cited line(s) read, 41 verdict(s) cite a file without a line number (the older style)
 register-check: 0 problem(s)
 rc=0
 ```
@@ -30,6 +30,11 @@ $ python scripts/qwen38/zig/target/env/check-env-coverage.py --table work/DevTre
     --register docs/receipts/RegisterVerdicts/fixture-no-citation.env
 coverage: 99 settings in scope, set 99, missing 0, absent 2, annotations 99, worklist markers 0, passage-lost 0
 fixture-no-citation.env: TF_FLASHNEXT_PROMPT_BF16 (debt) cites no evidence path
+rc=1
+
+$ python scripts/qwen38/zig/target/env/check-register-evidence.py --register docs/receipts/RegisterVerdicts/fixture-no-citation.env
+register-check: 1 problem(s)
+MISSING-EVIDENCE TF_FLASHNEXT_PROMPT_BF16 (line 136, debt)
 rc=1
 ```
 
