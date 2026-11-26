@@ -2,11 +2,11 @@
 
 The composition of every measured candidate on the r5 base: the twenty core levers, the INT4 port with its serving
 pins, the persistent KV tier with the pool's cache refusal and the whole-ask budget, the bf16 draft-head fix, the
-int4 contract suite with the tolerance branch's allowance, controls and gate-4 margin, and the asked-cache split the
-composed gate forced. One directory, one series, unique numbers, and the tree a device build reads when it applies a
-patch directory in glob order.
+int4 contract suite with the tolerance branch's allowance, controls and gate-4 margin, the asked-cache split the
+composed gate forced, the prompt K-slice tile, and the direct int4 draft head with the loader's packers. One directory,
+one series, unique numbers, and the tree a device build reads when it applies a patch directory in glob order.
 
-    ./apply.sh --check TREE     # all 41 apply in order, nothing written
+    ./apply.sh --check TREE     # all 47 apply in order, nothing written
     ./apply.sh TREE             # apply them on a pristine checkout at 1ece6e6d
 
 Base: upstream TensorFold `main` `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`. An image of this series serves
@@ -72,6 +72,8 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0043 | `round-prof` | a per-part stream-clock profiler (input, attn, readout, moe, head) per pass, behind `TF_FLASHNEXT_PROFILE`, default off |
 | 0044 | `env-prompt-ks-cases` | 0041's two `.cuda` rules' `valid` cases in the environment test (0041's own gate finding) |
 | 0045 | `serving-pins` | the three serving-pin rows 0042 and 0043 moved, regenerated from the merged bytes |
+| 0046 | `draft-head-int4` | the draft head's rows gathered straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafted on `fn_int4.cu`'s dense kernels (`TF_FLASHNEXT_DRAFT_HEAD=int4`; `affine4` stays the default, `bf16` the exact rows), and the INT4 experts packed on a worker pool a staged chunk at a time |
+| 0047 | `draft-head-int4-pins` | 0046's two `gradient-serving.tsv` rows (`cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), regenerated from the merged bytes |
 
 ## The serve shape, and the env and launcher that carry it
 
@@ -106,8 +108,8 @@ and `dev.env`'s own citations pass (`dev-env: 0 setting(s) without a citation`).
 that boot.
 
 What the launcher leaves at the engine's default: `TF_FLASHNEXT_DRAFT_HEAD`, which it does not set. 0027's fix is
-inert at the default `affine4`; the arm that exercises it is `TF_FLASHNEXT_DRAFT_HEAD=bf16` beside
-`TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`, which the launcher now sets.
+inert at the default `affine4`; the arms that exercise it are `TF_FLASHNEXT_DRAFT_HEAD=bf16` beside
+`TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`, which the launcher now sets, and 0042's `int4`.
 
 ## Gates
 
@@ -141,6 +143,33 @@ test-disk-identity-host test-cuda-disk-open-host`, `test-kernel-contract`, `test
 | `zig build -Dnvcc=... compile-cuda-tests` native | rc 0, 969 s |
 | the same, `-Dtarget=aarch64-linux-gnu` | rc 0, 945 s |
 | `zig build -Dfixed-cpu test-cuda-host` | **rc 0 at 40 patches**: `Build Summary: 440/440 steps succeeded; 3862/3894 tests passed (32 skipped)`, no `error:` line. The server binary ran `1668 pass, 15 skip (1683 total)` (the failing run read `1667 pass, 15 skip, 1 fail (1683 total)`, the one test being the serve-config case 0039 fixes). At 36 patches the same step read `4179/4215 tests passed (33 skipped, 2 failed, 1 crashed)`; those three failures are the ones 0037-0039 fix, with the stacks in `RECORD.md` |
+| `scripts/check-patch-reverts.py` | `43 patches, 152 findings, 152 allowed, 0 open, 0 stale`; 0042's 25 are its rewrite of 0021's expert loop and matrix line, 0007's reader line and the two step registrations (`CHANGES.md` section 9) |
+| 0042-0043's own gate | see "0042-0043's gate" below |
+
+## 0042-0043's gate
+
+Their own run, same host and lock (`~/work/Ots38/out/gate45.log`, script `~/work/Ots38/gate45.sh`, worktree
+`~/work/Ots38/gate`), on a pristine worktree at `1ece6e6d` with `apply.sh` applied (43 patches, 161 files in
+`git status --porcelain`):
+
+| step | line |
+|---|---|
+| the worktree's HEAD and cleanliness | `tree HEAD 1ece6e6dbbc073582d50738ce8e73e3c3261a73b clean=yes` |
+| `apply.sh --check .` | `apply.sh: 43 patches apply on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b in order (nothing written)` |
+| `apply.sh .` | `apply.sh: 43 patches applied on 1ece6e6dbbc073582d50738ce8e73e3c3261a73b` |
+| `git diff --check`, `zig fmt --check build.zig zig` | rc 0, no output |
+| `cuda_common_check.py` / `cuda_fragment_check.py` | `cuda common: 55 local copies, 0 violations` / `cuda fragments: 2 fragments, 16 includes, 0 misses` |
+| `pincheck.py` | `files 170 failing 0` |
+| lean pair | `lean: 192 problems, 168 on the base, 24 new` |
+| `test-gradient-serving` | rc 0 — the pin test, which read `serving source changed: cuda_mtp_draft.zig` until 0043 carried the row |
+| the host suites (the list above) | every `GATE ... rc=0`; `test-environment-host` is the one the 41-patch tree failed |
+| `compile-config-server -Dtarget=aarch64-linux-gnu` | rc 0 |
+| `compile-cuda-tests`, native and `-Dtarget=aarch64-linux-gnu` | rc 0 |
+
+The new tests were shown failing as planted on the working tree before this run (word shuffle dropped, tile predicate
+forced to 1, `int4` removed from the parser: each `rc=1`), then green. The padding pair was shown failing the same way:
+with `padCols` returning the raw list (the first cut's behaviour) the three production-shaped cases read
+`error.BadSlice` and failed, `57/60`; with the padding in place the same steps read `60/60`.
 
 ## 0041: the prompt-matmul lever and its A/B plan
 
@@ -181,10 +210,48 @@ The A/B plan for the next GPU window: cold TTFT at 8k and 32k, C=1 and C=8, and 
 0043 is the instrument that reads the same window's per-part split, so the two run together. The plan's estimate is
 +2.0-3.5% cold prefill and +0.8-1.5% decode; nothing is claimed until that window runs.
 
+## 0042: the direct int4 draft head, and the loader's packers
+
+`TF_FLASHNEXT_DRAFT_HEAD=int4` makes the drafter's head the checkpoint's own rows: the 79,591 draft columns are
+gathered straight out of `language_model.lm_head`'s GPTQ `qweight` and `scales` into one packed int4 matrix
+(`cuda_int4_gather.zig`, the kernel's own `[n/8][k/gs][32][gs/32]` word order for an arbitrary column list) and
+drafted through `fn_int4.cu`'s dense kernels, the path `TF_FLASHNEXT_HEAD_ROW_TILES=2` arms for calls past 16 rows.
+The default stays `affine4` (dequantize the rows to bf16, re-quantize to group-32 affine) and `bf16` keeps the exact
+rows, so one binary carries all three arms of the A/B. A checkpoint whose `lm_head` is not GPTQ refuses `int4` by name
+(`DraftHeadNotInt4`).
+
+79,591 is not whole n8 tiles (its remainder is 7), and `fn_int4.cu` reads and writes a tile of eight columns at a
+time. So the gather pads the column list to 79,592 with the last id repeated: the packed words and scales cover the
+padded tiles, and the matrix's own `n` stays the logical 79,591. A call runs the kernel over the padded tiles into a
+staging buffer (`rows` of the load's window at most, 7.6 MiB at 48 rows) and copies the logical columns out, so the
+output rows keep their 79,591 stride and the pad column's score never reaches a draft. `affine4` and `bf16` see none
+of this: they gather the same ids by the same code as before, byte for byte.
+
+The gather is what the old path approximates: a column's words and scales are the checkpoint's own, so a draft row's
+scores are the GPTQ row's rather than a group-32 re-coding of its dequantized copy. A draft is a proposal the verify
+forward checks, so the `int4` arm cannot change a reply's tokens; the rounds it takes are what the A/B measures.
+
+`cuda_int4_load.zig`'s expert loader packs a layer on `packers()` workers (one a core, up to eight) a staged chunk of
+16 experts at a time, and uploads four buffers a chunk instead of four an expert. The repacked bytes are the same
+words and scales in the same order, so no kernel, no reply and no pin row moves; the load's wall time is the boot half
+of the lever.
+
+The host tests: `test-flashnext-int4-host` runs the four `draft head gather:` cases (a gathered column decodes to the
+checkpoint's row at every input; a production-shaped 79,591-id list pads to 79,592 with its logical count kept; a
+23-id list packs whole tiles and decodes to the checkpoint's rows with the pad column the last id repeated; a column
+past the head's rows and a partial tile are refused by the packer) and the `head row tiles:` case, and
+`test-flashnext-draft-head-host` runs `draft head rows:` for the three selectable codings and the refusal of another.
+Each fails as planted (the word shuffle dropped, the padding dropped, the tile predicate forced to 1, the `int4` value
+removed from the parser) and passes on the patch.
+
+The A/B plan for the next free GPU window: the dev engine booted with `TF_FLASHNEXT_DRAFT_HEAD=affine4` against
+`int4`, `bf16` as the exact control, decode at 1, 2, 4, 6 and 8 streams with replies hashed, the boot time from the
+load's own log lines, and the drafter's acceptance rate per arm.
+
 ## What this package does not do
 
-- It adds one engine line of its own (0001-0026), one new lever of its own (0041's prompt tile) and the OTS-34 pair
-  (0042's single slice, 0043's profiler): 0001-0026 are
+- It adds one engine line of its own (0001-0026), three new levers of its own (0041's prompt tile, the OTS-34 pair
+  (0042's single slice, 0043's profiler) and 0046's direct int4 draft head with the loader's packers): 0001-0026 are
   their sources' lines, with only the comment condensing and the five pin rows `CHANGES.md` section 8 lists, 0027 and
   0028 are the
   draft-head pair with the one hunk re-cut and the one pin row regenerated, 0029-0032 are PR #4183's contract suite
@@ -192,7 +259,9 @@ The A/B plan for the next GPU window: cold TTFT at 8k and 32k, C=1 and C=8, and 
   0036 narrows the int4 dense dispatch to the group sizes `fn_int4.cu` builds, and 0034, 0035, 0037, 0038 and 0039
   correct the source tests the full-suite gate proved stale (the pool's named-slots expectation, the int4 shared-width
   fixture, the split test's second `Owned`, the paged-prompt fixture's optionals and the serve-config fixture's file
-  modes); 0040 re-pins the two serving rows 0035 and 0036 moved, and 0045 the three 0042 and 0043 moved.
+  modes); 0040 re-pins the two serving rows 0035 and 0036 moved, 0045 the three 0042 and 0043 moved, and 0047
+  the five rows 0046 moved. 0046 also completes the environment test's valid list for 0041's two `cuda` rows, which
+  the 41-patch gate proved missing.
 - No device result is claimed for this composition. The contract suite's device receipt belongs to the tolerance
   branch's head; the suite runs here on the host (`test-int4-host`, `test-kernel-contract`) and its kernels are the same
   groups-of-128 symbols the branch proved. 0042's speed and 0043's attribution are host-gated only; both wait for the

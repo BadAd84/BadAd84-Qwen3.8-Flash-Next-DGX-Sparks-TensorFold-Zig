@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 74463ae..5cde5e4 100644
+index 74463aebd..5cde5e45e 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -16,7 +16,6 @@ const batch_lanes = @import("cuda_batch_lanes.zig");
@@ -9,7 +9,7 @@ index 74463ae..5cde5e4 100644
 -const zs = @import("cuda_zero_slice.zig");
  const ops = @import("cuda_batch_ops.zig");
  const split_lane = @import("cuda_split_lane.zig");
- 
+
 @@ -120,8 +119,6 @@ pub fn Pass(comptime Tri: type) type {
          /// The pending write-back's branch sits in fp32 in moe_f32 (something added to it, or it is kept).
          pending_f32: bool = false,
@@ -20,9 +20,9 @@ index 74463ae..5cde5e4 100644
          staged: bool = false,
          /// This round's lanes take their attention in one launch a kernel (batch_lanes, TF_FLASHNEXT_ATTN_LANES).
 @@ -129,26 +126,25 @@ pub fn Pass(comptime Tri: type) type {
- 
+
          // ---- launches ----------------------------------------------------------------------------------------
- 
+
 -        /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); returns the slices (1 when folded).
 -        pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !usize {
 +        /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); the result names which, and how many.
@@ -91,7 +91,7 @@ index 74463ae..5cde5e4 100644
 +    _ = @import("cuda_single_slice_test.zig");
  }
 diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
-index 65b549f..c47b848 100644
+index 65b549fab..c47b848e6 100644
 --- a/zig/src/families/flashnext/cuda_batch_state.zig
 +++ b/zig/src/families/flashnext/cuda_batch_state.zig
 @@ -264,8 +264,6 @@ pub const Scratch = struct {
@@ -112,7 +112,7 @@ index 65b549f..c47b848 100644
          s.gxs = try s.add(gpa, d, cap * (gdn.value_dim / 32) * 4);
          s.ys = try s.add(gpa, d, cap * gdn.value_dim * 4);
 diff --git a/zig/src/families/flashnext/cuda_batch_train.zig b/zig/src/families/flashnext/cuda_batch_train.zig
-index 5e6daf4..9b0aa31 100644
+index 5e6daf45b..9b0aa314d 100644
 --- a/zig/src/families/flashnext/cuda_batch_train.zig
 +++ b/zig/src/families/flashnext/cuda_batch_train.zig
 @@ -13,7 +13,6 @@ const kv_heads = wt.kv_heads;
@@ -135,7 +135,7 @@ index 5e6daf4..9b0aa31 100644
              p.rows = n;
          }
 diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
-index 8dbff79..1027ee7 100644
+index 177ba2c1f..c31b04af4 100644
 --- a/zig/src/families/flashnext/cuda_moe_native.zig
 +++ b/zig/src/families/flashnext/cuda_moe_native.zig
 @@ -3,7 +3,6 @@ const cuda = @import("cuda");
@@ -154,11 +154,11 @@ index 8dbff79..1027ee7 100644
 +    if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
      const side = try shared.fork(self, native, n);
      if (native.int4) |q| {
-         // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped
-@@ -49,6 +48,11 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+         // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
+@@ -58,6 +57,11 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
      }
  }
- 
+
 +/// One rank's down kernel and sharedScatter write every MoE slot; another rank needs y cleared for the rank sum.
 +pub fn clearsY(world: usize, rank: usize) bool {
 +    return world != 1 or rank != 0;
@@ -168,7 +168,7 @@ index 8dbff79..1027ee7 100644
  fn ownPicks(self: anytype, picks: u64, out: u64, pairs: usize, first: usize, count: usize) !u64 {
      var a: cuda.Args = .{};
 diff --git a/zig/src/families/flashnext/cuda_mtp_pieces.zig b/zig/src/families/flashnext/cuda_mtp_pieces.zig
-index f2203a7..bdde0f3 100644
+index f2203a725..bdde0f3dc 100644
 --- a/zig/src/families/flashnext/cuda_mtp_pieces.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_pieces.zig
 @@ -3,6 +3,7 @@ const std = @import("std");
@@ -177,7 +177,7 @@ index f2203a7..bdde0f3 100644
  const sizes = @import("cuda_scratch_sizes.zig");
 +const tiles = @import("cuda_tiles.zig");
  const window_graph = @import("cuda_window_graph.zig");
- 
+
  const dims = wt.dims;
 @@ -39,13 +40,13 @@ pub fn Piece(comptime O: type, comptime P: type) type {
              }
@@ -218,7 +218,7 @@ index f2203a7..bdde0f3 100644
              try t.addStreams(ps.branch, ps.ple_gated, ps.h, tot, dims, streams);
              try pp.writeback(0, tot);
 diff --git a/zig/src/families/flashnext/cuda_part_rows_test.zig b/zig/src/families/flashnext/cuda_part_rows_test.zig
-index 0b8963b..2b60a4c 100644
+index 0b8963b8e..2b60a4cf4 100644
 --- a/zig/src/families/flashnext/cuda_part_rows_test.zig
 +++ b/zig/src/families/flashnext/cuda_part_rows_test.zig
 @@ -1,4 +1,4 @@
@@ -230,20 +230,20 @@ index 0b8963b..2b60a4c 100644
 @@ -8,7 +8,7 @@ fn partRowsBefore(cap: usize) usize {
      return @max(2 * cap, wt.out_sk * @min(cap, 63));
  }
- 
+
 -/// The rows a tiles.matmul at sk > 1 writes into part: its fp32 slice and the slice it clears beside it.
 +/// The rows part reserves for a lane at sk > 1: the lane's stream slices and the second slice the old clear wrote.
  fn laneRows(streams: usize, piece: usize) usize {
      return 2 * streams * piece;
  }
 diff --git a/zig/src/families/flashnext/cuda_scratch_sizes.zig b/zig/src/families/flashnext/cuda_scratch_sizes.zig
-index 1ffc67a..090d586 100644
+index 1ffc67a93..090d5860d 100644
 --- a/zig/src/families/flashnext/cuda_scratch_sizes.zig
 +++ b/zig/src/families/flashnext/cuda_scratch_sizes.zig
 @@ -17,9 +17,10 @@ pub fn hcPartRows(cap: usize) usize {
      return @max(cap, @max(hc_sk * @min(cap, 63), @as(usize, 8) * @min(cap, 255)));
  }
- 
+
 -/// part's rows of dims: an out projection's slice plus its zero slice, or the MTP head's fc_h lane's stream slices.
 +/// part's rows of dims: an out projection's fp32 slice, or the MTP head's fc_h lane's stream slices; the second slice
 +/// the old zero clear wrote stays reserved (nothing reads or writes it now).
@@ -252,10 +252,10 @@ index 1ffc67a..090d586 100644
 +    // the lane asks for streams x piece rows at a piece of at most cap / 2; the 2x is the old clear's reservation.
      return @max(@max(2 * cap, out_sk * @min(cap, 63)), 2 * streams * (cap / 2));
  }
- 
+
 diff --git a/zig/src/families/flashnext/cuda_single_slice_test.zig b/zig/src/families/flashnext/cuda_single_slice_test.zig
 new file mode 100644
-index 0000000..4f2514e
+index 000000000..4f2514ee2
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_single_slice_test.zig
 @@ -0,0 +1,177 @@
@@ -437,7 +437,7 @@ index 0000000..4f2514e
 +    try std.testing.expect(moe_native.clearsY(2, 0) and moe_native.clearsY(2, 1));
 +}
 diff --git a/zig/src/families/flashnext/cuda_split_lane.zig b/zig/src/families/flashnext/cuda_split_lane.zig
-index 72b35fd..502d8a9 100644
+index 72b35fd3f..502d8a955 100644
 --- a/zig/src/families/flashnext/cuda_split_lane.zig
 +++ b/zig/src/families/flashnext/cuda_split_lane.zig
 @@ -1,6 +1,7 @@
@@ -446,7 +446,7 @@ index 72b35fd..502d8a9 100644
  const ops = @import("cuda_batch_ops.zig");
 +const tiles = @import("cuda_tiles.zig");
  const Layer = @import("cuda_prompt_load.zig").Layer;
- 
+
  const dims = wt.dims;
 @@ -10,7 +11,7 @@ const out_sk = wt.out_sk;
  pub fn out(self: anytype, x: u64, xs: u64, lw: *const Layer) !usize {
@@ -458,7 +458,7 @@ index 72b35fd..502d8a9 100644
      const c = self.m.collective orelse return error.TensorParallelUnavailable;
      if (n == 0 or n > s.cap or !lw.heads.eql(.half) or cut.width() != dims / 2 or
 diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
-index b72c511..3e4e18d 100644
+index b72c51161..3e4e18d0d 100644
 --- a/zig/src/families/flashnext/cuda_split_lane_test.zig
 +++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
 @@ -6,6 +6,7 @@ const wt = @import("cuda_prompt_wt.zig");
@@ -487,13 +487,13 @@ index b72c511..3e4e18d 100644
          @memcpy(want[0..count], recorded());
          Rec.n = 0;
 diff --git a/zig/src/families/flashnext/cuda_tiles.zig b/zig/src/families/flashnext/cuda_tiles.zig
-index 11c3525..e81217d 100644
+index 11c3525e3..e81217da0 100644
 --- a/zig/src/families/flashnext/cuda_tiles.zig
 +++ b/zig/src/families/flashnext/cuda_tiles.zig
 @@ -32,18 +32,34 @@ fn sweepOf(m: usize, bm: usize, k: usize) usize {
      return @max(@as(usize, 1), @min(cdiv(m, bm), (12 << 20) / (bm * k * 2)));
  }
- 
+
 +/// What a matmul left: the bf16 rows in `out`, or the fp32 slices in `part` a caller reduces.
 +pub const Result = union(enum) {
 +    /// sk == 1: the rows are bf16 in `out`, nothing to reduce.
@@ -538,11 +538,11 @@ index 11c3525..e81217d 100644
 -    return z;
 +    return if (fold) .reduced else Result{ .slices = sk };
  }
- 
+
  /// Rows [r0, r0 + n)'s read-out on flashnext_hcf.cu: down with its K slices folded, the reduce, up in bf16, the mix.
 diff --git a/zig/src/families/flashnext/cuda_zero_slice.zig b/zig/src/families/flashnext/cuda_zero_slice.zig
 deleted file mode 100644
-index 17e91dc..0000000
+index 17e91dc66..000000000
 --- a/zig/src/families/flashnext/cuda_zero_slice.zig
 +++ /dev/null
 @@ -1,42 +0,0 @@
@@ -590,7 +590,7 @@ index 17e91dc..0000000
 -}
 diff --git a/zig/src/families/flashnext/cuda_zero_slice_test.zig b/zig/src/families/flashnext/cuda_zero_slice_test.zig
 deleted file mode 100644
-index cb6266f..0000000
+index cb6266f1d..000000000
 --- a/zig/src/families/flashnext/cuda_zero_slice_test.zig
 +++ /dev/null
 @@ -1,196 +0,0 @@
