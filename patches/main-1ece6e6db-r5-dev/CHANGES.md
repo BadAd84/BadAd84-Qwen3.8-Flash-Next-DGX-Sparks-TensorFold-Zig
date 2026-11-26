@@ -5,7 +5,7 @@ numbering and text, which collisions it resolved, and what it does not carry.
 
 ## 1. The series and its numbering
 
-One directory of 40 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
+One directory of 41 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
 
 | range | content | source |
 |---|---|---|
@@ -166,9 +166,10 @@ value from section 3, and one quoted `cuda_mtp_check.zig` row follows section 8'
 `qmmf.zig` row is section 8's); the source shas and the suite's own identity are in `RECORD.md`.
 
 The applied-result identity, measured in the lean pass's gate (section 8, `~/work/LeanDebt/out/gate40.log`): applying
-the 40 patches in order to a pristine worktree at `1ece6e6d` yields a tree whose manifest (`find` + `LC_ALL=C sort -z`
+the forty patches as they stood then in order to a pristine worktree at `1ece6e6d` yields a tree whose manifest (`find` + `LC_ALL=C sort -z`
 + `sha256sum` over the tree) is `9e3c2276cbf297d71e3d5b072f801ae18b2309f8b213e9754b8cac3aa1c359e4`, and
-`git diff --check` reads nothing. `RECORD.md` has the line and the run.
+`git diff --check` reads nothing. `RECORD.md` has the line and the run. 0041 joined the series 2026-11-24, so the
+manifest identity is that gate's, and the 2026-11-26 `apply.sh --check` confirms all 41 apply in order.
 
 ## 6. The gates' corrections: 0034-0039, and the pin rows they moved (0040)
 

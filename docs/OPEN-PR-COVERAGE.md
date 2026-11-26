@@ -30,7 +30,7 @@ hunk-level record and the instruction, so nothing is re-added.
 |---|---|---|
 | #3218 `flashnext-mtp-weights` | `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears | head `6e53e2f4c`, untouched since 2026-11-23; upstream's device check is the open item, and upstream settles the `CHANGELOG.md` hunk at landing (the maintainer, 2026-11-19) |
 | #4183 `cuda-int4-kernel-m` | an int4 W4A16 kernel for GPTQ group-128 routed experts and the LM head | head `b868abd4c`; the maintainer answered 2026-11-26T00:38Z — the earlier asks are closed and one loader issue remains (`zig/src/cuda/int4.zig:224-229`); full state in `docs/INT4-PORT.md` |
-| #4449 `flashnext-block-fp8-projections-up2` | block-FP8 projections load on the FP8G lane | open draft, head `2b647063c`, untouched since 2026-11-24; its parent #3523 has landed (`6811c379d`), so the draft re-cuts onto that tree |
+| #4449 `flashnext-block-fp8-projections-up2` | block-FP8 projections load on the FP8G lane | open draft, head `2b647063c`, last pushed 2026-11-23T18:37Z and untouched since 2026-11-23; its parent #3523 has landed (`6811c379d`), so the draft re-cuts onto that tree |
 
 #3218 has moved under upstream's main since its head was refreshed, so GitHub reads it as conflicting; it needs no
 change from us before its device check, and a rebase is due at landing.

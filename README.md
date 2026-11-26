@@ -13,10 +13,11 @@ The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-
   `production` branch's `production/SPEED-TARGET.md`.
 - **Our arm (`main`):** the in-dev mainline Zig engine, the 41-patch composition `patches/main-1ece6e6db-r5-dev`
   on upstream main `1ece6e6db` (INT4, KV tier, the draft-head fix, the int4 contract suite and the gate corrections
-  in one directory), env in `scripts/qwen38/zig/target/env/dev.env`. Measured 2026-11-25 against production it reads
-  0.922 geometric mean decode, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
-  (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`, `docs/receipts/DecodeProfile/`). The gap is attributed:
-  the prefill part is production's captured Triton prompt-matmul staging, the decode part the per-round arrangement
+  in one directory), env in `scripts/qwen38/zig/target/env/dev.env`. The parity figures were read against
+  production 2026-11-24 on the forty-patch build `r5dev40` (arm D of `docs/receipts/ParityAB/`, `ParityGap/`,
+  `ParityDivergence/`): 0.922 geometric mean decode, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse
+  warm turn. The current build is `tensorfold-qwen38:ks41n`; its 2026-11-25 windows carry the gap attribution: the
+  prefill part is production's captured Triton prompt-matmul staging, the decode part the per-round arrangement
   that spends 41.1 percent of the decode span in the `qmmf<3>` FP8G projections (`docs/receipts/DecodeProfile/`).
   The decision stands: production remains as the live serve while GPU work moves to the dedicated box and the
   composition's re-seat onto current upstream main carries the speed chase (`HANDOVER-2026-11-25.md`).

@@ -16,7 +16,7 @@ after the 2026-11-23 snapshot.
 | tracked copy | source in the working tree | sha256 (first 16) | cited by |
 | --- | --- | --- | --- |
 | `docs/receipts/DevVsProd/RESULT.md` | `work/DevVsProd/RESULT.md` | `19acb08c53269039` | `README.md`, `docs/INT4-PORT.md`, `scripts/qwen38/README.md` |
-| `docs/receipts/DocAudit/REPORT.md` | `work/DocAudit/REPORT.md` | `5a3466529acbe948` | `AGENTS.md` |
+| `docs/receipts/DocAudit/REPORT.md` | `work/DocAudit/REPORT.md` | `308f88aea0668d35` | `AGENTS.md` |
 | `docs/receipts/EnvBoot/coverage-vs-served-tree.current.txt` | `work/EnvBoot/coverage-vs-served-tree.current.txt` | `bf88b980de38ebdb` | (index only) |
 | `docs/receipts/EnvBoot/predict_env.py` | `work/EnvBoot/predict_env.py` | `10c821f693fe1237` | `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/EnvBoot/RESULT.md` | `work/EnvBoot/RESULT.md` | `f5533e4313f63d47` | `README.md`, `docs/ENV-REGISTER.md`, `docs/INT4-PORT.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
@@ -210,7 +210,7 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/DecodeLeversAB/RESULTS.md` | (authored here) | `64364c75d0cb961f` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/register.env`, `scripts/qwen38/README.md` |
 | `docs/receipts/DecodeLeversAB/driver/score.py` | (authored here) | `8f843183ec14c9e0` | (index only) |
 | `docs/receipts/DecodeLeversAB/driver/window.sh` | (authored here) | `947acd076e0ea94e` | (index only) |
-| `docs/receipts/DecodeProfile/D-NSYS-2026-11-25.md` | (authored here) | `38f2b3a88853fa32` | `HANDOVER-2026-11-25.md` |
+| `docs/receipts/DecodeProfile/D-NSYS-2026-11-25.md` | (authored here) | `38f2b3a88853fa32` | (index only) |
 | `docs/receipts/DecodeProfile/RESULT.md` | (authored here) | `8f1f37c5fd195df5` | (index only) |
 | `docs/receipts/DecodeProfile/decode_profile.sh` | `work/DecodeProfile/decode_profile.sh` | `49bbe63736e0f1f5` | (index only) |
 | `docs/receipts/DecodeProfile/ev/benchlog-dec1-20261022-095508.phases.txt` | (authored here) | `4d79636b273ef960` | (index only) |
@@ -223,7 +223,7 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/KvDtype/replies-tables.md` | (authored here) | `c621d924ad9a77a8` | (index only) |
 | `docs/receipts/KvDtype/run.log.excerpt` | (authored here) | `1291ca8c32012166` | (index only) |
 | `docs/receipts/KvDtype/speed-tables.md` | (authored here) | `fa8d0366590b5d73` | (index only) |
-| `docs/receipts/LeanDebt/CLASSES.md` | (authored here) | `4c52951f54f70288` | (index only) |
+| `docs/receipts/LeanDebt/CLASSES.md` | (authored here) | `d2066f4d9d760c40` | (index only) |
 | `docs/receipts/ParityDivergence/RESULT.md` | (authored here) | `5ff44055347e5c84` | (index only) |
 | `docs/receipts/ParityGap/confirm/hashes.md` | (authored here) | `db409d3421d67814` | (index only) |
 | `docs/receipts/ParityGap/confirm/run.log.excerpt` | (authored here) | `affb634ed96f1cdb` | (index only) |
@@ -251,9 +251,9 @@ after the 2026-11-23 snapshot.
 | `docs/receipts/ParityIdentical/preflight-dryrun.txt` | (authored here) | `bb9fb03f59b4811f` | (index only) |
 | `docs/receipts/ParityIdentical/run-queued.log` | (authored here) | `36de75d1a3b48824` | (index only) |
 | `docs/receipts/ParityIdentical/window.sh` | (authored here) | `86308f54a6d3da78` | (index only) |
-| `docs/receipts/PrefillKernelPort/AB-PLAN.md` | (authored here) | `a50493d0d6ce4ca9` | (index only) |
+| `docs/receipts/PrefillKernelPort/AB-PLAN.md` | (authored here) | `99634ecded717e9a` | (index only) |
 | `docs/receipts/PrefillKernelPort/MECHANISM.md` | (authored here) | `d1628c12ce532548` | (index only) |
-| `docs/receipts/PrefillKernelPort/README.md` | (authored here) | `1457daaede8b58b3` | (index only) |
+| `docs/receipts/PrefillKernelPort/README.md` | (authored here) | `42c58fbd356faf7b` | (index only) |
 | `docs/receipts/PrefillKernelPort/RESULTS.md` | (authored here) | `31219667daf6ef07` | `docs/receipts/PrefillKernelPort/README.md`, `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `patches/main-1ece6e6db-r5-dev/README.md`, `scripts/qwen38/README.md` |
 | `docs/receipts/PrefillKernelPort/driver/boot_env.sh` | (authored here) | `ff3ed47cbebd00a9` | (index only) |
 | `docs/receipts/PrefillKernelPort/driver/hash_cmp.py` | (authored here) | `cd3ec18ab24d0bc3` | (index only) |

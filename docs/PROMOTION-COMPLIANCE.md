@@ -34,13 +34,13 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    requires an evidence path on the verdict's own line, and exempts `retired`, `raw`, `launcher` and `absent` from
    table-row staleness test (those kinds exist for names without a row). The production table is read now: 118
    `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 19 `inert`, 7 `absent`), all cited, and the 92
-   dev-only names are additions. The dev arm is complete: 114 of 114 `dev.env` rows carry one verdict (11
-   `measured`, 57 `inert`, 28 `debt`, 13 `launcher`, 4 `absent`, 1 `raw`), the one legacy `default-ok` line is
-   `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 99`. The three 2026-11-25
-   verdicts moved three rows from `debt` to `measured`: `TF_FLASHNEXT_SHARED_SIDE` lost every cell with 0
-   (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4) and `TF_FLASHNEXT_DECODE_GRAPH` and
-   `TF_FLASHNEXT_ATTN_LANES` read level across the five levels (`docs/receipts/DecodeLeversAB/RESULTS.md`,
-   DO NOT PROMOTE).
+   dev-only names are additions. The dev arm is complete: 114 of 114 `dev.env` rows carry one verdict (12
+   `measured`, 57 `inert`, 27 `debt`, 13 `launcher`, 4 `absent`, 1 `raw`), the one legacy `default-ok` line is
+   `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 99`. The four 2026-11-25
+   verdicts moved four rows from `debt` to `measured`: `TF_FLASHNEXT_SHARED_SIDE` lost every cell with 0
+   (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4), `TF_QMMF_HALF_BELOW` read inside control spread with 0
+   (`verdict 6`), and `TF_FLASHNEXT_DECODE_GRAPH` and `TF_FLASHNEXT_ATTN_LANES` read level across the five levels
+   (`docs/receipts/DecodeLeversAB/RESULTS.md`, DO NOT PROMOTE).
 4. **Launcher promotion mechanics.** Met. The four launchers were edited on the box, and two gates hold the
    copies: `check-launcher-sync.py --check-local` proves each repo launcher's working-tree, index and HEAD
    copies are one file, `--check-box` reads the box (the dev launcher against the repo copy, the production
