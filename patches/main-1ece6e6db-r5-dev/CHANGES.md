@@ -315,3 +315,40 @@ The pair on the fixed tree reads `lean: 187 problems, 168 on the base, 19 new`: 
 The gate (`RECORD.md`, Checks) reruns apply, fmt, pincheck, the host suites, the lean pair and `check-patch-reverts`
 on this package.
 
+## 9. The routed int4 prompt dispatch (0021, 2026-11-26)
+
+`fn_int4.cu` builds `int4_prompt_kernel` and `cuda_int4.zig` loads it (`pgu_fn`, `pdown`; the boot line reads
+`int4 kernels: prompt gate/up int4_prompt_kernel`), and the file exports `gateUpPrompt`, `downPrompt`, `promptGu` and
+`promptDown` — but nothing called them: `cuda_moe_native.run`'s int4 branch ran `int4.gateUp` and `int4.down` on
+16-pair items for every call, prompt or decode, so the 64-pair prompt forms were dead code.
+
+The dispatch is stated as a value, `Form` (`decode`/`prompt`), computed by `formOf(pairs)` (`pairs >= prompt_pairs`,
+2,048), `gateUpForm(pairs, ready, fits)` and `downForm(pairs, enabled, fits)`. `cuda_moe_native.run` decides both
+forms before it makes the plan, and follows production's `moeRowsInt4`/`int4Down` control flow: the plan tile is
+`planTile(pairs, pgu, wantedTile())` — the 64-pair prompt tile when the prompt gate/up takes the call, else
+`tileFor(pairs)`'s decode tile — so a prompt gate/up never reads a 16-pair plan; and when gate/up stays decode while
+the down is prompt, `downReplan(tile)` routes the plan again at `prompt_down_tile` after gate/up, before `downPrompt`.
+Both prompt kernels read `(expert, first, count)` for items of up to 64 pairs, so the plan they are handed must be the
+64-pair one: a 16-pair plan is the defect the first review caught.
+
+It is fail-closed: the prompt gate/up needs the device to have taken the kernel (`k.pgu`) and `gateUpPromptFits`; the
+prompt down needs `TF_FLASHNEXT_INT4_PROMPT_DOWN` (default on) and `downPromptFits` (whole 128-column tiles, a group
+dividing the width, aligned buffers); a call that fails either keeps the 16-pair decode kernel, which runs.
+`downPrompt` used to return `error.Invalid` on a misaligned call with no fallback. `promptGu` and `promptDown` are
+thin wrappers over the same predicates, so no caller can read a different threshold.
+
+Two tests in `cuda_int4.zig`, registered on the `test-flashnext-int4-prompt-host` step and on `test-cuda-host`:
+
+- `test "a routed int4 call takes the prompt forms from prompt_pairs pairs"`: the boundary (2,047 decode, 2,048
+  prompt), both fail-closed arms, the `PROMPT_DOWN=0` arm, the down's `fits` arm and the down's shape refusals.
+- `test "a prompt gate/up plans at 64 pairs and only a decode gate/up makes the prompt down re-plan"`: at
+  `TF_FLASHNEXT_INT4_TILE=16` (the served default) a prompt gate/up plans at 64; a decode gate/up with a prompt down
+  plans at 16 and re-plans; both prompt is one plan and no second route; at `INT4_TILE=64` the decode plan is already
+  the prompt tile, so no re-plan; below `prompt_pairs` the plan is 16 at either setting.
+
+Evidence: on the tree the first review measured the plan test fails to compile (`error: use of undeclared identifier
+'planTile'`, `cuda_int4.zig:535`, rc 1), and on this tree both tests pass. Controls: `planTile` ignoring the prompt
+form fails the test as `expected 64, found 16` (the reviewed defect), and `downReplan` returning false fails it on the
+re-plan arm. `zig fmt --check build.zig zig` rc 0; `zig build test` on the applied head (fresh extract, fresh cache)
+11,168/11,263 passed, 94 skipped, 1 failed — the single `environment_test` case that fails identically on the
+composition without this change.
