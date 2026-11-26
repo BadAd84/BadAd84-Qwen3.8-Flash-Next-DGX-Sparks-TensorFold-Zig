@@ -59,6 +59,19 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    row, launcher option, driver, register verdict and read site before deleting the patch (the four re-seat
    retirements listed in `docs/UPSTREAM-WATCHLIST.md` are the first batch).
 4. Re-measure or stamp every speed table whose cells predate a promotion.
+5. Done, recorded 2026-11-26: the two confirmed wins of the 2026-11-25 windows got their checklist records
+   in the register, record-keeping only, no env, launcher or patch touched. `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`
+   is launcher-only (the dev launcher's exec env sets it by default); its off-arm `bf16` lost 1.0 percent
+   prose and 3.0 percent code at C=1 and 0.9 percent prose at C=8, 6/6 byte-identical, and that confirmed
+   mxfp8 and cleared the r5 drafter debt the INT4-port row had named
+   (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 5). `TF_FLASHNEXT_SHARED_SIDE=1` is the engine's own
+   default; its off-arm `0` lost all four cells, `-0.5` to `-1.5 percent`, and the five-level window served
+   1 in every cell (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4,
+   `docs/receipts/DecodeLeversAB/RESULTS.md`). Checklist items 1-2 read off those receipts, items 3-4 are
+   n/a (no default moved, both values were already what the serve runs), item 5 is the two register rows,
+   item 6 is this round of gates, item 7: no speed table attributed a figure to either lever as a change,
+   so none needed restamping. As of this entry the register reads 116 dev rows, one verdict a row,
+   `0 problem(s)` at the evidence gate.
 
 ## What does not change
 

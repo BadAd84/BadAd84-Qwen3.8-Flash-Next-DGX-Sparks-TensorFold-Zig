@@ -8,11 +8,16 @@ call. Fixtures below are register copies with one line changed.
 
 ## Clean run, on the register as committed
 
+The clean run below is 2026-11-26, after two things were fixed: the verdicts that named the gitignored
+serving-box tree (`work/DevTree/...`) now name the settings-ledger row that records the same setting and
+its read site, keeping the read site as plain text, and the path pattern stops a closing period off the
+end of a citation. That took the register from 142 problems to 0 on a bare checkout.
+
 ```
 $ python scripts/qwen38/zig/target/env/check-register-evidence.py
-register: 114 dev rows, 153 dev verdicts, 114 rows covered, 0 rows without, 118 prod verdicts, 1 image-baked
-register: kinds absent 4, debt 31, inert 57, launcher 13, measured 8, raw 3, retired 37
-register: 193 evidence path(s) opened, 108 cited line(s) read, 45 verdict(s) cite a file without a line number (the older style)
+register: 116 dev rows, 155 dev verdicts, 116 rows covered, 0 rows without, 118 prod verdicts, 1 image-baked
+register: kinds absent 4, debt 32, inert 57, launcher 13, measured 9, raw 3, retired 37
+register: 196 evidence path(s) opened, 116 cited line(s) read, 41 verdict(s) cite a file without a line number (the older style)
 register-check: 0 problem(s)
 rc=0
 ```
