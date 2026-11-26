@@ -52,6 +52,14 @@ Mechanical form:
 - A claim that fails its isolating arm is withdrawn in the same place the claim was made: the PR, issue or receipt
   gets the corrected number, not a footnote.
 
+## Senior Salvage & Regime-Gating Review (No Instant Discards)
+
+- If a benchmark shows losses at certain concurrency levels or TTFT/prompt regimes (e.g. faster at `c=1–4` but regressed at `c=6+`), or an overall speed regression, the patch is **NOT** an instant fail/discard.
+- Route the patch + full benchmark receipt back to an **L3 Senior Engineer** (quota-checked: `Z.ai`, `Kimi`, or `Claude`) to evaluate:
+  1. A **straight fix** resolving the regression across all concurrency/prompt regimes, OR
+  2. A **clean regime gate** so the optimization runs only where it wins (e.g. lower concurrency / `live_streams <= N` / `M <= threshold` / prefill-only) while keeping the baseline path where it regressed — then re-qualify on GPU.
+- Only withdraw/drop a patch after Senior root-cause review confirms it cannot be cleanly fixed or regime-gated.
+
 ## Env rows
 
 - **Complete.** Every row of the served engine's settings table whose scope this serve reads is SET in both env files
