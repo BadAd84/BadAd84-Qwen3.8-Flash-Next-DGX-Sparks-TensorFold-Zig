@@ -134,12 +134,12 @@ test-disk-identity-host test-cuda-disk-open-host`, `test-kernel-contract`, `test
 | `zig build -Dnvcc=... compile-cuda-tests` native | rc 0, 969 s |
 | the same, `-Dtarget=aarch64-linux-gnu` | rc 0, 945 s |
 | `zig build -Dfixed-cpu test-cuda-host` | **rc 0 at 40 patches**: `Build Summary: 440/440 steps succeeded; 3862/3894 tests passed (32 skipped)`, no `error:` line. The server binary ran `1668 pass, 15 skip (1683 total)` (the failing run read `1667 pass, 15 skip, 1 fail (1683 total)`, the one test being the serve-config case 0039 fixes). At 36 patches the same step read `4179/4215 tests passed (33 skipped, 2 failed, 1 crashed)`; those three failures are the ones 0037-0039 fix, with the stacks in `RECORD.md` |
-| `scripts/check-patch-reverts.py` | `43 patches, 151 findings, 151 allowed, 0 open, 0 stale`; 0042's 24 are its rewrite of 0021's expert loop, 0007's reader line and the two step registrations (`CHANGES.md` section 9) |
+| `scripts/check-patch-reverts.py` | `43 patches, 152 findings, 152 allowed, 0 open, 0 stale`; 0042's 25 are its rewrite of 0021's expert loop and matrix line, 0007's reader line and the two step registrations (`CHANGES.md` section 9) |
 | 0042-0043's own gate | see "0042-0043's gate" below |
 
 ## 0042-0043's gate
 
-Their own run, same host and lock (`~/work/Ots38/out/gate43c.log`, script `~/work/Ots38/gate43c.sh`, worktree
+Their own run, same host and lock (`~/work/Ots38/out/gate45.log`, script `~/work/Ots38/gate45.sh`, worktree
 `~/work/Ots38/gate`), on a pristine worktree at `1ece6e6d` with `apply.sh` applied (43 patches, 161 files in
 `git status --porcelain`):
 
@@ -158,7 +158,9 @@ Their own run, same host and lock (`~/work/Ots38/out/gate43c.log`, script `~/wor
 | `compile-cuda-tests`, native and `-Dtarget=aarch64-linux-gnu` | rc 0 |
 
 The new tests were shown failing as planted on the working tree before this run (word shuffle dropped, tile predicate
-forced to 1, `int4` removed from the parser: each `rc=1`), then green.
+forced to 1, `int4` removed from the parser: each `rc=1`), then green. The padding pair was shown failing the same way:
+with `padCols` returning the raw list (the first cut's behaviour) the three production-shaped cases read
+`error.BadSlice` and failed, `57/60`; with the padding in place the same steps read `60/60`.
 
 ## 0041: the prompt-matmul lever and its A/B plan
 
@@ -176,13 +178,20 @@ from `docs/receipts/ParityGap/RESULTS.md` ("A2").
 
 ## 0042: the direct int4 draft head, and the loader's packers
 
-`TF_FLASHNEXT_DRAFT_HEAD=int4` makes the drafter's head the checkpoint's own rows: the 79,592 draft columns are
+`TF_FLASHNEXT_DRAFT_HEAD=int4` makes the drafter's head the checkpoint's own rows: the 79,591 draft columns are
 gathered straight out of `language_model.lm_head`'s GPTQ `qweight` and `scales` into one packed int4 matrix
 (`cuda_int4_gather.zig`, the kernel's own `[n/8][k/gs][32][gs/32]` word order for an arbitrary column list) and
 drafted through `fn_int4.cu`'s dense kernels, the path `TF_FLASHNEXT_HEAD_ROW_TILES=2` arms for calls past 16 rows.
 The default stays `affine4` (dequantize the rows to bf16, re-quantize to group-32 affine) and `bf16` keeps the exact
 rows, so one binary carries all three arms of the A/B. A checkpoint whose `lm_head` is not GPTQ refuses `int4` by name
 (`DraftHeadNotInt4`).
+
+79,591 is not whole n8 tiles (its remainder is 7), and `fn_int4.cu` reads and writes a tile of eight columns at a
+time. So the gather pads the column list to 79,592 with the last id repeated: the packed words and scales cover the
+padded tiles, and the matrix's own `n` stays the logical 79,591. A call runs the kernel over the padded tiles into a
+staging buffer (`rows` of the load's window at most, 7.6 MiB at 48 rows) and copies the logical columns out, so the
+output rows keep their 79,591 stride and the pad column's score never reaches a draft. `affine4` and `bf16` see none
+of this: they gather the same ids by the same code as before, byte for byte.
 
 The gather is what the old path approximates: a column's words and scales are the checkpoint's own, so a draft row's
 scores are the GPTQ row's rather than a group-32 re-coding of its dequantized copy. A draft is a proposal the verify
@@ -193,11 +202,13 @@ forward checks, so the `int4` arm cannot change a reply's tokens; the rounds it 
 words and scales in the same order, so no kernel, no reply and no pin row moves; the load's wall time is the boot half
 of the lever.
 
-The host tests: `test-flashnext-int4-host` runs the two `draft head gather:` cases (a gathered column decodes to the
-checkpoint's row at every input; a column past the head's rows and a partial n8 tile are refused) and the
-`head row tiles:` case, and `test-flashnext-draft-head-host` runs `draft head rows:` for the three selectable codings
-and the refusal of another. Each fails as planted (the word shuffle dropped, the tile predicate forced to 1, the
-`int4` value removed from the parser) and passes on the patch.
+The host tests: `test-flashnext-int4-host` runs the four `draft head gather:` cases (a gathered column decodes to the
+checkpoint's row at every input; a production-shaped 79,591-id list pads to 79,592 with its logical count kept; a
+23-id list packs whole tiles and decodes to the checkpoint's rows with the pad column the last id repeated; a column
+past the head's rows and a partial tile are refused by the packer) and the `head row tiles:` case, and
+`test-flashnext-draft-head-host` runs `draft head rows:` for the three selectable codings and the refusal of another.
+Each fails as planted (the word shuffle dropped, the padding dropped, the tile predicate forced to 1, the `int4` value
+removed from the parser) and passes on the patch.
 
 The A/B plan for the next free GPU window: the dev engine booted with `TF_FLASHNEXT_DRAFT_HEAD=affine4` against
 `int4`, `bf16` as the exact control, decode at 1, 2, 4, 6 and 8 streams with replies hashed, the boot time from the

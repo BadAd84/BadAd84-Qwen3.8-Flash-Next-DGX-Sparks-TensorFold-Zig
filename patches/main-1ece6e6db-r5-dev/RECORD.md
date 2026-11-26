@@ -59,8 +59,8 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0039 | this package (the 39-patch gate's finding) | yes: the fixture's mode | the serve-config test wrote its config files with `writeFile` and relied on the umask: on a host whose umask is 002 the file lands 0664 and `cli_config.expand`'s group-write guard refuses it, so the test failed before reaching the behaviour it tests; the fixture now chmods `serve.toml` and `big.toml` to 0644 itself, the guard untouched | `zig/src/server/cli_config_test.zig:265,322`, `~/work/DevCompDebug/run39.log` |
 | 0040 | this package (regenerated from the merged bytes) | yes: two pin rows | 0035 and 0036 edit two pinned serving files, so the composition's pin check failed after them (`files 170 failing 2`) and `test-gradient-serving` named the rows; both are regenerated with `work/DevComposition/repin.py` (mode `raw`, the file's bytes): `cuda_batch.zig` `6e8e7a16...` -> `a1b14b6c...`, `cuda_config.zig` `598d1276...` -> `b512b6cc...`; after it, `files 170 failing 0` and the pin test passes | `zig/tests/fixtures/gradient-serving.tsv:119,123`, `~/work/DevCompDebug/run40.log`, `test-gradient-serving` |
 | 0041 | this package (the prefill-gap port) | new file content, the lever is this package's own | the cold-prefill gap ParityGap attributed to the prompt matmul; the captured form's 64-column block on the fused K-slice prompt tile (`prompt_mm.py`'s `_b16mm_ks` `BLOCK_N=64`) behind `TF_FLASHNEXT_PROMPT_KS_N`, default off; the same sums and bits as the engine's 128-column tile (a column block changes no output element's MMA chain, per `_b16mm_ks`'s own docstring), so the lever is output-neutral and its value is speed at cold prefill | `docs/receipts/PrefillKernelPort/MECHANISM.md`, `docs/receipts/ParityGap/RESULTS.md` ("A2"), `docs/receipts/PrefillKernelPort/AB-PLAN.md`, `work/PrefillKernelPort/gates/` |
-| 0042 | this package (the direct int4 draft head and the loader's packers) | new file content, the lever is this package's own | not measured on a box yet: the draft head's rows are the checkpoint's own GPTQ codes gathered by id list (`TF_FLASHNEXT_DRAFT_HEAD=int4`, default `affine4`, `bf16` exact) and drafted on `fn_int4.cu`'s dense kernels, and the INT4 experts pack on a worker pool a staged chunk at a time with the same bytes; the host gates are green (`~/work/Ots38/out/gate43.log`) and the device A/B is the next window, against the action plan's `+1.5-3.0%` decode at 4-8 streams and `150 s -> ~85 s` boot | `README.md` ("0042"), `work/Ots38/gate.sh`, `work/Ots38/out/gate43.log` |
-| 0043 | this package (regenerated from the merged bytes) | yes: two pin rows | 0042 edits two pinned serving files (`cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), so the pin check read `failing 2` until both rows were regenerated from the merged bytes; `pincheck.py` then reads `files 170 failing 0` | `README.md` (Gates), `work/Ots38/out/gate43.log` |
+| 0042 | this package (the direct int4 draft head and the loader's packers) | new file content, the lever is this package's own | not measured on a box yet: the draft head's rows are the checkpoint's own GPTQ codes gathered by id list (`TF_FLASHNEXT_DRAFT_HEAD=int4`, default `affine4`, `bf16` exact), padded to whole n8 tiles over a staging buffer so the 79,591 draft rows keep their logical stride, and drafted on `fn_int4.cu`'s dense kernels; the INT4 experts pack on a worker pool a staged chunk at a time with the same bytes; the host gates are green (`~/work/Ots38/out/gate44.log`) and the device A/B is the next window, against the action plan's `+1.5-3.0%` decode at 4-8 streams and `150 s -> ~85 s` boot | `README.md` ("0042"), `work/Ots38/gate44.sh`, `work/Ots38/out/gate44.log` |
+| 0043 | this package (regenerated from the merged bytes) | yes: five pin rows | 0042 edits five pinned serving files (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), so the pin check named them until all five rows were regenerated from the merged bytes; `pincheck.py` then reads `files 170 failing 0` | `README.md` (Gates), `work/Ots38/out/gate44.log` |
 
 ## The tolerance port's outcome
 
@@ -109,7 +109,7 @@ No branch or package was deleted by this work.
 ## Checks
 
 Four gate runs are recorded here: the 43-patch run that is this package's current verdict
-(`~/work/Ots38/out/gate43c.log`, script `~/work/Ots38/gate43c.sh`, worktree `~/work/Ots38/gate`), the lean pass's
+(`~/work/Ots38/out/gate45.log`, script `~/work/Ots38/gate45.sh`, worktree `~/work/Ots38/gate`), the lean pass's
 (`~/work/LeanDebt/out/gate40.log`, script `~/work/LeanDebt/gate.sh`, worktree `~/work/LeanDebt/mixhead`), the 40-patch
 run that preceded it (`~/work/DevCompDebug/run40.log`, script `~/work/DevCompDebug/run40.sh`, worktree
 `~/work/DevCompDebug/t40`), and the 34-patch run whose findings forced 0034-0040 (`~/work/DevComp/gate2.log`, script
@@ -131,10 +131,11 @@ nvcc 13.3.73) under `flock ~/work/host.lock`, each on a pristine checkout at the
 | `lean_new.py` base against head | 1 (findings) | `lean: 192 problems, 168 on the base, 24 new`; the 24 are the composition's own and 0042 adds none |
 | `test-environment-host` | 0 | the step the 41-patch tree failed on 0041's two `cuda` rows; green with 0042's two entries |
 | `test-gradient-serving` | 0 | the pin test; it read `serving source changed: zig/src/families/flashnext/cuda_mtp_draft.zig` until 0043 carried the regenerated row |
+| the padding pair (`padCols` returning the raw list) | 1 | `57/60` with the three production-shaped cases failing on `error.BadSlice`; the patch's own steps read `60/60` |
 | the other host suites (the lean pass's list) | 0 | every `GATE ... rc=0` line in the log |
 | `compile-config-server -Dtarget=aarch64-linux-gnu` | 0 | no output |
 | `compile-cuda-tests`, native and `-Dtarget=aarch64-linux-gnu` | 0 | no output |
-| `scripts/check-patch-reverts.py` | 0 | `43 patches, 151 findings, 151 allowed, 0 open, 0 stale` |
+| `scripts/check-patch-reverts.py` | 0 | `43 patches, 152 findings, 152 allowed, 0 open, 0 stale` |
 | `scripts/check-patch-packages.sh` | 0 | `CLEAN (18 package dirs checked, 1 grandfathered)` |
 
 ### The lean pass's gate: this package's current verdict

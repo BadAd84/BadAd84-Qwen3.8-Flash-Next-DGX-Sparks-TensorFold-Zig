@@ -2,7 +2,7 @@ diff --git a/zig/src/families/flashnext/cuda_int4_gather.zig b/zig/src/families/
 new file mode 100644
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_int4_gather.zig
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,192 @@
 +//! The checkpoint's GPTQ rows gathered by id list into one packed int4 matrix (the draft head).
 +const std = @import("std");
 +const cuda = @import("cuda");
@@ -15,6 +15,21 @@ new file mode 100644
 +    if (k0 + k > src.k_full or src.k_full % int4.checkpoint_group != 0) return error.BadSlice;
 +    for (cols) |c| if (c >= src.n_full) return error.BadSlice;
 +    if (src.qweight.len != src.k_full / 8 * src.n_full * 4 or src.scales.len != src.k_full / int4.checkpoint_group * src.n_full * 2) return error.BadLength;
++}
++
++/// `ids` padded to whole n8 tiles: the last id repeats, so every packed column is one of the head's own rows.
++pub fn padCols(a: std.mem.Allocator, ids: []const u32) ![]u32 {
++    if (ids.len == 0) return error.BadSlice;
++    const n = (ids.len + 7) / 8 * 8;
++    const out = try a.alloc(u32, n);
++    @memcpy(out[0..ids.len], ids);
++    @memset(out[ids.len..], ids[ids.len - 1]);
++    return out;
++}
++
++/// The draft head's matrix: `n` logical columns the kernels write, and the staged tiles `pad` when they differ.
++pub fn draftMat(w: u64, s: u64, k: usize, n: usize, cols: usize, pad: ?int4.Pad) int4.Mat {
++    return .{ .w = w, .s = s, .n = @intCast(n), .k = @intCast(k), .gs = int4.checkpoint_group, .pad = if (cols != n) pad else null };
 +}
 +
 +/// Columns `cols` of `src`, in their order, in the kernel's word order: [cols.len/8][k/gs][32][gs/32].
@@ -49,8 +64,10 @@ new file mode 100644
 +    };
 +}
 +
-+/// `src`'s columns `cols` packed and uploaded: the matrix and the two device buffers behind it.
-+pub fn mat(gpa: std.mem.Allocator, d: *const cuda.Driver, src: int4.Source, cols: []const u32) !struct { mat: int4.Mat, w: cuda.DeviceBuffer, s: cuda.DeviceBuffer } {
++/// `src`'s rows at `ids` packed and uploaded: the matrix (logical `n`), its buffers, and the tile staging when padded.
++pub fn mat(gpa: std.mem.Allocator, d: *const cuda.Driver, src: int4.Source, ids: []const u32, rows: usize) !struct { mat: int4.Mat, w: cuda.DeviceBuffer, s: cuda.DeviceBuffer, pad: ?cuda.DeviceBuffer } {
++    const cols = try padCols(gpa, ids);
++    defer gpa.free(cols);
 +    const words = try gpa.alloc(u32, int4.wordsOf(cols.len, src.k_full));
 +    defer gpa.free(words);
 +    try packWords(src, cols, 0, src.k_full, int4.checkpoint_group, words);
@@ -61,7 +78,13 @@ new file mode 100644
 +    errdefer wb.free();
 +    const sb = try cuda.DeviceBuffer.fromHost(d, std.mem.sliceAsBytes(scales));
 +    errdefer sb.free();
-+    return .{ .mat = .{ .w = wb.ptr, .s = sb.ptr, .n = @intCast(cols.len), .k = @intCast(src.k_full), .gs = int4.checkpoint_group }, .w = wb, .s = sb };
++    var stage: ?cuda.DeviceBuffer = null;
++    if (cols.len != ids.len) {
++        stage = try cuda.DeviceBuffer.alloc(d, rows * cols.len * 2);
++        errdefer if (stage) |b| b.free();
++    }
++    const pad: ?int4.Pad = if (stage) |b| .{ .buf = b.ptr, .n = @intCast(cols.len), .rows = @intCast(rows) } else null;
++    return .{ .mat = draftMat(wb.ptr, sb.ptr, src.k_full, ids.len, cols.len, pad), .w = wb, .s = sb, .pad = stage };
 +}
 +
 +// ---- host tests ----------------------------------------------------------------------------------------------------
@@ -104,7 +127,57 @@ new file mode 100644
 +    };
 +}
 +
-+test "draft head gather: a column past the head's rows and a partial tile are refused" {
++test "draft head gather: a production-shaped id list pads to whole n8 tiles and keeps its logical count" {
++    const gpa = std.testing.allocator;
++    const ids = try gpa.alloc(u32, 79_591); // the checkpoint's draft table: sorted, unique, 79,591 % 8 == 7
++    defer gpa.free(ids);
++    for (ids, 0..) |*id, i| id.* = @intCast(i * 3 + 1);
++    try std.testing.expectEqual(@as(usize, 7), ids.len % 8);
++    const cols = try padCols(gpa, ids);
++    defer gpa.free(cols);
++    try std.testing.expectEqual(@as(usize, 79_592), cols.len);
++    try std.testing.expectEqualSlices(u32, ids, cols[0..ids.len]);
++    try std.testing.expectEqual(ids[ids.len - 1], cols[cols.len - 1]);
++    const pad: int4.Pad = .{ .buf = 3, .n = @intCast(cols.len), .rows = 48 };
++    const m = draftMat(1, 2, 2_560, ids.len, cols.len, pad);
++    try std.testing.expectEqual(@as(u32, 79_591), m.n);
++    try std.testing.expectEqual(@as(u32, 79_592), m.pad.?.n);
++    try std.testing.expectEqual(@as(u32, 48), m.pad.?.rows);
++    const whole = draftMat(1, 2, 2_560, 8, 8, pad);
++    try std.testing.expectEqual(@as(u32, 8), whole.n);
++    try std.testing.expect(whole.pad == null);
++}
++
++test "draft head gather: a production-shaped list packs whole tiles and decodes to the checkpoint's rows" {
++    const gpa = std.testing.allocator;
++    const n_full = 32;
++    const k_full = 256;
++    const qw = try gpa.alloc(u8, k_full / 8 * n_full * 4);
++    defer gpa.free(qw);
++    var prng = std.Random.DefaultPrng.init(17);
++    prng.random().bytes(qw);
++    const sc = try gpa.alloc(u8, k_full / int4.checkpoint_group * n_full * 2);
++    defer gpa.free(sc);
++    for (0..sc.len / 2) |i| std.mem.writeInt(u16, sc[2 * i ..][0..2], @intCast(i + 3), .little);
++    const src: int4.Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
++    const ids = [_]u32{ 4, 0, 31, 7, 9, 2, 20, 13, 6, 25, 1, 30, 8, 11, 3, 19, 5, 28, 15, 22, 10, 17, 12 }; // 23 % 8 == 7
++    try std.testing.expectEqual(@as(usize, 7), ids.len % 8);
++    const cols = try padCols(gpa, &ids);
++    defer gpa.free(cols);
++    const words = try gpa.alloc(u32, int4.wordsOf(cols.len, k_full));
++    defer gpa.free(words);
++    const scales = try gpa.alloc(u16, int4.scalesOf(cols.len, k_full, int4.checkpoint_group));
++    defer gpa.free(scales);
++    try packWords(src, cols, 0, k_full, int4.checkpoint_group, words);
++    try packScales(src, cols, 0, k_full, int4.checkpoint_group, scales);
++    for (0..ids.len) |c| for (0..k_full) |kin| {
++        try std.testing.expectEqual(int4.weight(src, ids[c], kin), decoded(words, scales, k_full, c, kin));
++    };
++    // the pad column is the last id repeated: it lands in the staging tile, never in a logical column
++    for (0..k_full) |kin| try std.testing.expectEqual(int4.weight(src, ids[ids.len - 1], kin), decoded(words, scales, k_full, ids.len, kin));
++}
++
++test "draft head gather: the packer refuses a partial tile and a column past the head's rows" {
 +    const gpa = std.testing.allocator;
 +    const n_full = 16;
 +    const k_full = 256;
@@ -118,6 +191,9 @@ new file mode 100644
 +    var out: [8]u32 = undefined;
 +    try std.testing.expectError(error.BadSlice, packWords(src, &[_]u32{ 0, 1, 2, 3, 4, 5, 6, n_full }, 0, k_full, int4.checkpoint_group, &out));
 +    try std.testing.expectError(error.BadSlice, packWords(src, &[_]u32{ 0, 1, 2, 3 }, 0, k_full, int4.checkpoint_group, out[0..4]));
++    const padded = try padCols(gpa, &[_]u32{ 0, 1, 2, 3 });
++    defer gpa.free(padded);
++    try std.testing.expectEqual(@as(usize, 8), padded.len);
 +}
 diff --git a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md
@@ -127,7 +203,7 @@ diff --git a/CHANGELOG.md b/CHANGELOG.md
  
  - Flash Next on CUDA: the MTP draft head's rows load as 4-bit affine rows by default, like the GLM family's head, with `TF_FLASHNEXT_DRAFT_HEAD=bf16` for the exact rows (#9999).
 +
-+- Flash Next on CUDA: `TF_FLASHNEXT_DRAFT_HEAD=int4` gathers the draft vocabulary's columns straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafts through the int4 dense kernels, so those rows are the checkpoint's own codes with no dequantize and re-quantize on the way in; `affine4` stays the default and `bf16` the exact rows. On the INT4 checkpoint the routed experts also pack on a worker pool a staged chunk at a time, four uploads a chunk instead of four an expert (#9999).
++- Flash Next on CUDA: `TF_FLASHNEXT_DRAFT_HEAD=int4` gathers the draft vocabulary's 79,591 columns straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafts through the int4 dense kernels, so those rows are the checkpoint's own codes with no dequantize and re-quantize on the way in; the list is padded to whole n8 tiles with its last id repeated and the padded tiles stage through a buffer, so the draft rows keep their logical 79,591 stride. `affine4` stays the default and `bf16` the exact rows, both byte-identical. On the INT4 checkpoint the routed experts also pack on a worker pool a staged chunk at a time, four uploads a chunk instead of four an expert (#9999).
  
  - Flash Next on CUDA: a prompt pass's MoE write-back reads the shared expert's fp32 output in place instead of a copy of it in y's last slot (`TF_FLASHNEXT_PROMPT_SHARED_DIRECT=1`), and a prompt chunk's MTP head pass takes at most `TF_FLASHNEXT_HEAD_PIECE` rows (256, the decode piece), so a long prompt's head pass keeps the engine chunk's scratch; its `part` holds the head's `fc_h` lane, two fp32 slices of four streams by the piece (#9999).
  
@@ -148,7 +224,20 @@ diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
-@@ -421,6 +421,11 @@
+@@ -20,8 +20,11 @@
+     gs_down: u32 = 128,
+ };
+ 
++/// A padded column count's staging: the kernel writes whole n8 tiles here and the logical columns are copied out.
++pub const Pad = struct { buf: u64 = 0, n: u32 = 0, rows: u32 = 0 };
++
+ /// One packed matrix [n outputs, k inputs] (the head).
+-pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128 };
++pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128, pad: ?Pad = null };
+ 
+ pub const checkpoint_group = 128;
+ 
+@@ -421,6 +424,11 @@
      return k.pgu and pairs >= prompt_pairs and gateUpPromptFits(ex, x, x_stride, out);
  }
  
@@ -160,7 +249,7 @@ diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashne
  /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
  pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
      if (rows == 0) return;
-@@ -429,7 +434,7 @@
+@@ -429,7 +437,7 @@
          64 => if (f32_out) 3 else 4,
          else => return error.Invalid,
      };
@@ -169,7 +258,7 @@ diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashne
      try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
  }
  
-@@ -475,6 +480,13 @@
+@@ -475,6 +483,13 @@
      }
  }
  
@@ -323,24 +412,25 @@ diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/fl
      }
      const ex: int4.Experts = .{ .up = up.ptr, .up_s = up_s.ptr, .down = down.ptr, .down_s = down_s.ptr, .count = @intCast(e), .width = @intCast(width), .dims = @intCast(dims), .gs_down = int4.checkpoint_group };
      return .{ .up = up, .up_s = up_s, .down = down, .down_s = down_s, .ex = ex };
-@@ -106,6 +176,20 @@
+@@ -106,6 +176,21 @@
      p.n = wt.vocab;
      p.k = wt.dims;
      p.int4 = up.mat;
 +    return p;
 +}
 +
-+/// The lm_head's rows at `ids` packed as one int4 matrix [ids.len, dims] straight from GPTQ: the draft head's codes.
-+pub fn headGather(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, ids: []const u32) !wt.Q4 {
++/// The lm_head's rows at `ids` as one int4 matrix [ids.len, dims]: padded tiles stage, the logical columns copy out.
++pub fn headGather(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, ids: []const u32, rows: usize) !wt.Q4 {
 +    defer store.release();
 +    const src = try source(store, "language_model.lm_head", wt.vocab, wt.dims);
-+    const g = try @import("cuda_int4_gather.zig").mat(a, d, src, ids);
++    const g = try @import("cuda_int4_gather.zig").mat(a, d, src, ids, rows);
 +    var p = wt.Q4.empty(d);
 +    p.w = g.w;
 +    p.s = g.s;
 +    p.n = ids.len;
 +    p.k = wt.dims;
 +    p.int4 = g.mat;
++    p.pad_w = g.pad;
      return p;
  }
  
@@ -370,7 +460,8 @@ diff --git a/zig/src/families/flashnext/cuda_mtp_load.zig b/zig/src/families/fla
 +    if (std.mem.eql(u8, v, "int4")) return .int4;
      return error.BadDraftHead;
  }
- pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode) !wt.Q4 {
+-pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode) !wt.Q4 {
++pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode, rows_max: usize) !wt.Q4 {
      const ids = artifact.ids();
      const affine = role == .affine4;
 -    if (@import("cuda_int4_load.zig").headIsInt4(store)) {
@@ -380,7 +471,7 @@ diff --git a/zig/src/families/flashnext/cuda_mtp_load.zig b/zig/src/families/fla
 +    if (role == .int4 and !int4_load.headIsInt4(store)) return error.DraftHeadNotInt4;
 +    if (int4_load.headIsInt4(store)) {
 +        // INT4-AutoRound: int4 keeps the GPTQ head's own codes, the other codings re-code its dequantized rows
-+        if (role == .int4) return int4_load.headGather(a, d, store, ids);
++        if (role == .int4) return int4_load.headGather(a, d, store, ids, rows_max);
 +        const rows = try int4_load.headRows(a, store, ids);
          defer a.free(rows);
          if (affine) return quantized(a, d, rows, ids.len);
@@ -405,6 +496,55 @@ diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/fl
 +test {
 +    _ = @import("cuda_int4_load.zig"); // its gather tests live beside the packers
 +}
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -318,7 +318,7 @@
+         errdefer h.artifact.deinit();
+         h.ids = h.artifact.ids();
+         h.service = try lanes.proposal_head.Service.legacy(gpa, &h.artifact);
+-        h.draft = try head_load.draft(gpa, driver, &store, &h.artifact, role);
++        h.draft = try head_load.draft(gpa, driver, &store, &h.artifact, role, max_rows);
+         errdefer h.draft.free();
+         if (!storedRows(&h.draft)) return error.DraftHeadFormat;
+         h.module = try cuda.Module.load(driver, cuda.kernels.flashnext_mtp);
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -135,6 +135,13 @@
+             if (w.int4) |m4| {
+                 if (m4.gs == 64 or m4.gs == 128) {
+                     if (sk != 1) return error.UnexpectedTensor;
++                    // a padded draft head writes whole tiles into its staging, then copies the logical columns out
++                    if (m4.pad) |p| {
++                        if (m > p.rows) return error.UnexpectedTensor;
++                        try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, .{ .w = m4.w, .s = m4.s, .n = p.n, .k = m4.k, .gs = m4.gs }, p.buf, false, m);
++                        try ops.copyCols(self.k, self.stream, p.buf, p.n, out, m4.n, m4.n, m);
++                        return 1;
++                    }
+                     try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
+                     return 1;
+                 }
+diff --git a/zig/src/families/flashnext/cuda_projection.zig b/zig/src/families/flashnext/cuda_projection.zig
+--- a/zig/src/families/flashnext/cuda_projection.zig
++++ b/zig/src/families/flashnext/cuda_projection.zig
+@@ -12,6 +12,8 @@
+     native: ?cuda.qmmf.Weight = null,
+     /// INT4-AutoRound's GPTQ int4 matrix (the lm_head): words in `w`, scales in `s`; fn_int4.cu runs it
+     int4: ?@import("cuda_int4.zig").Mat = null,
++    /// The tile staging an int4 matrix with more packed than logical columns writes through (the draft head's pad).
++    pad_w: ?cuda.DeviceBuffer = null,
+     /// rows [at, at + n) of the output held as BF16 beside a block-FP8 `native` whose rows there are zero
+     tail: ?Tail = null,
+     tail_w: ?cuda.DeviceBuffer = null,
+@@ -23,6 +25,7 @@
+         self.s.free();
+         self.b.free();
+         if (self.tail_w) |*t| t.free();
++        if (self.pad_w) |*p| p.free();
+     }
+ 
+     pub fn empty(d: *const cuda.Driver) Projection {
 diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
 --- a/zig/src/platform/environment_test.zig
 +++ b/zig/src/platform/environment_test.zig

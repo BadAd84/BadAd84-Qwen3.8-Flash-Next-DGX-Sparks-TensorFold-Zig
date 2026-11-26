@@ -5,7 +5,7 @@ numbering and text, which collisions it resolved, and what it does not carry.
 
 ## 1. The series and its numbering
 
-One directory of 40 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
+One directory of 43 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
 
 | range | content | source |
 |---|---|---|
@@ -24,6 +24,8 @@ One directory of 40 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0039 | the serve-config fixture's file modes | this package (the full-suite gate's finding, section 6) |
 | 0040 | the two serving-pin rows 0035 and 0036 moved | this package (regenerated from the merged bytes, section 3) |
 | 0041 | the captured prompt matmul's 64-column block as a fused prompt tile, `TF_FLASHNEXT_PROMPT_KS_N`, default off | this package (the prefill-gap port; the mechanism map and the route decision are `docs/receipts/PrefillKernelPort/MECHANISM.md`) |
+| 0042 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 9) |
+| 0043 | the serving-pin rows 0042 moved | this package (regenerated from the merged bytes, section 3) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -34,10 +36,11 @@ commits, which are the only patches that add the `int4-contract` verb; then the 
 merged tree; then the source-test corrections the gates forced (0034-0039); and last the pin rows those corrections
 moved (0040), for the same reason 0033 is late.
 
-`REVERTS.allow` records the series' 125 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
-levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them) and 23 to
-0021-0039 (the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that
-records it). The checker reads `125 findings, 125 allowed, 0 open, 0 stale`.
+`REVERTS.allow` records the series' 152 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
+levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them), 25 to 0021-0040
+(the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that records it)
+and 25 to 0042 (its rewrite of 0021's expert loop and matrix line, 0007's reader line and the two step registrations,
+section 9). The checker reads `152 findings, 152 allowed, 0 open, 0 stale`.
 
 ## 2. Collision 1: `zig/build/cuda.zig`'s test-step block
 
@@ -335,7 +338,17 @@ The lean pair on the 43-patch tree reads `lean: 192 problems, 168 on the base, 2
 own (0041's five among them) and 0042 adds none. Each new test fails as planted and passes on the patch (`RECORD.md`,
 Checks).
 
-`check-patch-reverts.py` reads `43 patches, 151 findings, 151 allowed, 0 open, 0 stale`: 0042's 24 findings are its
-rewrite of 0021's expert loop, 0007's reader line and 0021's and 0027's two step registrations, each with its reason
-in `REVERTS.allow`.
+`check-patch-reverts.py` reads `43 patches, 152 findings, 152 allowed, 0 open, 0 stale`: 0042's 25 findings are its
+rewrite of 0021's expert loop and matrix line, 0007's reader line and 0021's and 0027's two step registrations, each
+with its reason in `REVERTS.allow`.
+
+The review gate's finding, and the rework it forced: the checkpoint's draft table is 79,591 ids (79,591 % 8 == 7), not
+the 79,592 the action plan carried, and `fn_int4.cu` reads and writes eight-column tiles, so the first cut's gather
+refused the real list by name at load. 0042 now pads the column list to whole n8 tiles (the last id repeated), keeps
+the matrix's `n` at the logical 79,591, runs the kernel over the padded tiles into a staging buffer sized by the load's
+window and copies the logical columns out (`cuda_batch.zig`'s int4 lane), so the draft rows keep their 79,591 stride
+and the pad column never reaches a draft; `affine4` and `bf16` gather the same ids through the same code, byte for
+byte. The regression tests are the production-shaped pair in section 9's file list: a 79,591-id list's padding and
+logical count, and a 23-id list packing whole tiles and decoding to the checkpoint's rows; both fail on the first
+cut's gather (no padding: `error.BadSlice`) and pass now.
 
