@@ -82,9 +82,9 @@ on a worklist line; `update-env-register.py --defaults-from-tree` builds the wor
 
 The composition `patches/main-1ece6e6db-r5-dev` adds four rows to that table (99 in scope rather than 95), and all four
 are now stated in `dev.env`: `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's
-served values (read at `zig/src/families/flashnext/cuda_int4.zig:274`/`:432` and `:272`/`:420-421`; every exactness cell
+served values (read at `zig/src/families/flashnext/cuda_int4.zig:294`/`:481` and `:292`/`:469-470`; every exactness cell
 was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), and `TF_FLASHNEXT_INT4_TILE=16` and
-`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:151-152` and `:386-387`), both still
+`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:156`/`:161` and `:426-427`), both still
 unmeasured here. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
 are now `measured`. On the applied composition the gate reads `coverage: 101 settings in scope, set 101, missing 0,
 absent 2, annotations 6, worklist markers 0, passage-lost off` against `~/work/DevEnvComp/tree` (the capture and

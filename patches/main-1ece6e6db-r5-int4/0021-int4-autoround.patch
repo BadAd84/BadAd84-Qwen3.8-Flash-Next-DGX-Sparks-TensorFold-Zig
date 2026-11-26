@@ -2068,7 +2068,7 @@ index 625ac2792..b2e44cbe3 100644
      const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
      run.has_side_effects = true;
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
-index bcad293d8..38c69bb90 100644
+index bcad293d8..ba52760aa 100644
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
 @@ -148,10 +148,30 @@ pub const prompt_pairs: usize = 2048;
@@ -2154,7 +2154,7 @@ index bcad293d8..38c69bb90 100644
  }
 
  /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
-@@ -482,3 +531,37 @@ test "symmetric zero points and the kernel symbols" {
+@@ -482,3 +531,39 @@ test "symmetric zero points and the kernel symbols" {
      try std.testing.expect(!zerosAreSymmetric(&z));
      try std.testing.expectEqualStrings("_ZN10tf_fn_int411int4_kernelILi128ELi4ELi1ELi2ELi2ELi4EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_iPvifi", symbols[0][2][0]);
  }
@@ -2169,6 +2169,8 @@ index bcad293d8..38c69bb90 100644
 +    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs - 1, true, true));
 +    // TF_FLASHNEXT_INT4_PROMPT_DOWN=0 never takes the prompt down
 +    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs, false, true));
++    // fail-closed: a call the prompt down's block form cannot take keeps the 16-pair down (downPrompt would refuse it)
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs, true, false));
 +    // the prompt down's block form: whole 128-column tiles, a group that divides the width, aligned buffers
 +    const ex: Experts = .{ .width = 1280, .dims = 5120, .gs_down = 128 };
 +    try std.testing.expect(downPromptFits(ex, 0x1000, ex.width, 0x2000));
