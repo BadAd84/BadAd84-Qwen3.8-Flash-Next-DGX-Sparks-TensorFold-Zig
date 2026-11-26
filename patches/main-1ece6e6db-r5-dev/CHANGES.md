@@ -503,7 +503,9 @@ a disguised global off switch at `max = 5`. The live count travels as `Hooks.liv
 held under: `window_graph.Key`, `SharedKey` and `round_graph.Key` each hash it (`int4_prompt`), so a capture recorded at
 one width is never replayed at another. Captured passes are verify windows and decode rounds, whose rows are the lanes
 times the draft depth — well under `prompt_pairs` — so in practice they take the decode form either way; the bit makes
-that independent of the bound.
+that independent of the bound. Two host tests hold it: `decode graph keys: the int4 stream gate is its own key` and
+`window and shared window keys: the int4 stream gate is a slot, not a value that moves` (the two keys differ, and their
+`slotOf`s differ, for all three key types).
 
 **Registration.** The engine's table (`environment.zig`, `.size`), `docs/environment.md`, `dev.env` (the explicit
 default 6, with its read site) and `register.env` (`debt`: unmeasured, because OTS-42 ran ungated). The live launcher

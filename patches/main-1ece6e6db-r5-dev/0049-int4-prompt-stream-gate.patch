@@ -276,7 +276,7 @@ index 601bfbd45..93be91c5c 100644
          try e.graphs.shared.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = &p, .ids = ids, .pos0 = 0 });
      } else try p.chunk(ids, 0, null);
 diff --git a/zig/src/families/flashnext/cuda_round_graph.zig b/zig/src/families/flashnext/cuda_round_graph.zig
-index fdb1cc991..bade32f47 100644
+index fdb1cc991..b3a3bb662 100644
 --- a/zig/src/families/flashnext/cuda_round_graph.zig
 +++ b/zig/src/families/flashnext/cuda_round_graph.zig
 @@ -16,10 +16,13 @@ pub const Key = struct {
@@ -295,6 +295,41 @@ index fdb1cc991..bade32f47 100644
          for (seqs, 0..) |q, i| {
              if (q.rank_id == 0) return error.UnsupportedRankOperation;
              key.owners[i] = q.rank_id;
+@@ -83,18 +86,26 @@ test "decode graph keys invalidate on owner order, attention seams and score til
+     const Seq = struct { rank_id: u64, fed: usize };
+     var first: Seq = .{ .rank_id = 1, .fed = 10 };
+     var second: Seq = .{ .rank_id = 2, .fed = 10 };
+-    const base = try Key.init(@as([]const *Seq, &.{ &first, &second }), 1, 2, 3);
+-    try std.testing.expect(!std.meta.eql(base, try Key.init(@as([]const *Seq, &.{ &second, &first }), 1, 2, 3)));
++    const base = try Key.init(@as([]const *Seq, &.{ &first, &second }), 1, 2, 3, true);
++    try std.testing.expect(!std.meta.eql(base, try Key.init(@as([]const *Seq, &.{ &second, &first }), 1, 2, 3, true)));
+     first.fed = 511;
+-    const before = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3);
++    const before = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true);
+     first.fed = 512;
+-    try std.testing.expect(!std.meta.eql(before, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3)));
++    try std.testing.expect(!std.meta.eql(before, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true)));
+     first.fed = 2048;
+-    const dense = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3);
++    const dense = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true);
+     first.fed = 2051;
+-    try std.testing.expect(!std.meta.eql(dense, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3)));
++    try std.testing.expect(!std.meta.eql(dense, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true)));
+     first.fed = 2303;
+-    const score = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3);
++    const score = try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true);
+     first.fed = 2304;
+-    try std.testing.expect(!std.meta.eql(score, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3)));
++    try std.testing.expect(!std.meta.eql(score, try Key.init(@as([]const *Seq, &.{&first}), 1, 2, 3, true)));
++}
++
++test "decode graph keys: the int4 stream gate is its own key" {
++    const Seq = struct { rank_id: u64, fed: usize };
++    var only: Seq = .{ .rank_id = 1, .fed = 10 };
++    const open = try Key.init(@as([]const *Seq, &.{&only}), 1, 2, 3, true);
++    const gated = try Key.init(@as([]const *Seq, &.{&only}), 1, 2, 3, false);
++    try std.testing.expect(!std.meta.eql(open, gated));
+ }
 diff --git a/zig/src/families/flashnext/cuda_window_graph.zig b/zig/src/families/flashnext/cuda_window_graph.zig
 index 3e11f1a73..f13889fbd 100644
 --- a/zig/src/families/flashnext/cuda_window_graph.zig
@@ -332,6 +367,52 @@ index 3e11f1a73..f13889fbd 100644
          return .{ .lanes = @intCast(lanes.len), .rows = @intCast(rows), .attn = attn, .shape = h.shape.final(), .moving = h.moving.final() };
      }
  };
+diff --git a/zig/src/families/flashnext/cuda_window_graph_test.zig b/zig/src/families/flashnext/cuda_window_graph_test.zig
+index cdfb06c4d..2fd437f2f 100644
+--- a/zig/src/families/flashnext/cuda_window_graph_test.zig
++++ b/zig/src/families/flashnext/cuda_window_graph_test.zig
+@@ -143,7 +143,7 @@ fn windowKey(seq: Seq, pos0: usize, rows: usize, hooks: parts.Hooks) wg.Key {
+     var s: parts.Scratch = undefined;
+     s.h = 0x3000;
+     s.cap = 64;
+-    return .init(seq, pos0, rows, &s, 0x5000, 0x4000, hooks);
++    return .init(seq, pos0, rows, &s, 0x5000, 0x4000, hooks, true);
+ }
+
+ test "window graph keys: a length, a request or a lane moves in place; the score grid and outputs are slots" {
+@@ -236,7 +236,7 @@ fn sharedKey(lanes: []const parts.Lane) wg.SharedKey {
+     var s: parts.Scratch = undefined;
+     s.h = 0x3000;
+     s.cap = 64;
+-    return .init(lanes, &s, 0x5000, 0x4000, 0x6000, false);
++    return .init(lanes, &s, 0x5000, 0x4000, 0x6000, false, true);
+ }
+
+ test "shared window keys: any lane's layer at a new address is a new key on the same slot; equal tables equal keys" {
+@@ -261,3 +261,23 @@ test "shared window keys: any lane's layer at a new address is a new key on the
+     }
+     try t.expectEqual(base, sharedKey(&lanes));
+ }
++
++test "window and shared window keys: the int4 stream gate is a slot, not a value that moves" {
++    const lane0: Seq = .at(1, 0x1000_0000);
++    const hooks: parts.Hooks = .{ .logits = .all, .logits_out = 0x6000, .host_logits = false };
++    var s: parts.Scratch = undefined;
++    s.h = 0x3000;
++    s.cap = 64;
++    const open = wg.Key.init(lane0, 0, 4, &s, 0x5000, 0x4000, hooks, true);
++    const gated = wg.Key.init(lane0, 0, 4, &s, 0x5000, 0x4000, hooks, false);
++    try t.expect(!std.meta.eql(open, gated));
++    try t.expect(!std.meta.eql(wg.slotOf(open), wg.slotOf(gated)));
++    var d: cuda.Driver = undefined;
++    const q0: Seq = .at(1, 0x1000_0000);
++    var b0: [2 * linear_n + 4 * attn_n]cuda.DeviceBuffer = undefined;
++    const lanes = [_]parts.Lane{laneOf(&d, &q0, &b0)};
++    const shared_open = wg.SharedKey.init(&lanes, &s, 0x5000, 0x4000, 0x6000, false, true);
++    const shared_gated = wg.SharedKey.init(&lanes, &s, 0x5000, 0x4000, 0x6000, false, false);
++    try t.expect(!std.meta.eql(shared_open, shared_gated));
++    try t.expect(!std.meta.eql(wg.slotOf(shared_open), wg.slotOf(shared_gated)));
++}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
 index 896d937b6..68817005a 100644
 --- a/zig/src/platform/environment.zig
