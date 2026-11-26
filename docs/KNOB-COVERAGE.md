@@ -44,8 +44,7 @@ composition.
 
 The 2026-11-25 windows (`docs/receipts/DecodeGapScreen/RESULTS.md`, `docs/receipts/DecodeLeversAB/RESULTS.md`, both on
 the `ks41n` image) settled four settings off the worklist, so their rows moved out of UNMEASURED: `DECODE_GRAPH=1` and
-`ATTN_LANES=1` read level across the five levels (DO NOT PROMOTE — measured levels), `QMMF_HALF_BELOW=0` read inside
-control spread (measured level), and `SHARED_SIDE=0` lost every cell (measured negative; shipped 1 stands).
+`ATTN_LANES=1` read level across the five levels (DO NOT PROMOTE — measured levels), `QMMF_HALF_BELOW=0` read inside spread on code (measured level), and `SHARED_SIDE=0` lost every cell (measured negative; shipped 1 stands).
 
 The served tree carries 19 rows the series tree does not, all of them this series' own switches (`GATHER_READ`,
 `GATHER_DIRECT`, `GATHER_EARLY`, `GATHER_THREADS`, `GATHER_LOG`, `GATHER_LOCK_SCALES`, `GATHER_CACHE_MIB`,
@@ -95,7 +94,7 @@ launcher switch, and `TF_FLASHNEXT_KV_PAGES` is the series' page pool.
 | `TF_MTP_DRAFTS` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_mtp.zig:122`: the qwen3_5 drafter's depth; Flash Next reads `TF_FLASHNEXT_DRAFTS` instead | `zig/src/families/qwen3_5/cuda_mtp.zig:122` |
 | `TF_DSPINE_WINDOW` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_dspine_config.zig:21`: the DSpine drafter's sliding window, qwen3_5 only | `zig/src/families/qwen3_5/cuda_dspine_config.zig:21` |
 | `TF_DRAFT_NODES` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/core/lanes/draft_tree.zig:86` is the tree walker, and its only family caller is `qwen3_5/cuda_draft_tree.zig:1`; no flashnext file references it | `zig/src/core/lanes/draft_tree.zig:86` with `zig/src/families/qwen3_5/cuda_draft_tree.zig` |
-| `TF_QMMF_HALF_BELOW` | cuda | explicit default | **MEASURED-LEVEL** | decode/prefill scheduling | a per-call tile choice: MXFP8 and BF16 calls take 32-column half tiles below this many 64-column blocks (default 96, same sums), and the Flash Next lane reads it (`cuda_disk.zig:132`); 2026-11-25 read 0 inside control spread at both levels, so shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6) | `zig/src/cuda/qmmf.zig:124`; 0 measured against 96 2026-11-25, decode; 32/64/128 never tested |
+| `TF_QMMF_HALF_BELOW` | cuda | explicit default | **MEASURED-LEVEL** | decode/prefill scheduling | a per-call tile choice: MXFP8 and BF16 calls take 32-column half tiles below this many 64-column blocks (default 96, same sums), and the Flash Next lane reads it (`cuda_disk.zig:132`); 2026-11-25 read 0 inside spread on code at both levels, so shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6) | `zig/src/cuda/qmmf.zig:124`; 0 measured against 96 2026-11-25, decode; 32/64/128 never tested |
 | `TENSORFOLD_MEMORY_RESERVE_GIB` | cuda | launcher | **MEASURED-LEVEL** | capacity/admission | `docs/receipts/KnobTest/RESULT.md` window 2 RESERVE: level in every measured cell; `VERDICTS.md` notes the reserve is what bounds the window on a GB10, so it is an admission number, not a speed lever | `zig/src/native/cuda_memory.zig:390` reads the text, admission at `:167-178` |
 | `TENSORFOLD_HIP_MEMORY_LIMIT_GB` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/hip/admission.zig:89`: the HIP backend's admission; the CUDA build never opens it | `zig/src/hip/admission.zig:89` |
 | `TF_QWEN_KEEP_LATE` | cuda | explicit default | **OTHER-FAMILY-UNREACHED** | other family | `zig/src/families/qwen3_5/cuda_cache.zig:25`: qwen3_5's deferred keeps | `zig/src/families/qwen3_5/cuda_cache.zig:25` |
@@ -198,7 +197,7 @@ then cache and resume tuning.
 | 1 | A1 | `TF_FLASHNEXT_ATTN_LANES` | shared-round attention in one launch a kernel | settled 2026-11-25: 1 level across C=1, 2, 4, 6, 8 (geomean 1.003), 0 stands (`docs/receipts/DecodeLeversAB/RESULTS.md`) |
 | 2 | A1 | `TF_FLASHNEXT_DECODE_GRAPH` | one bounded decode round as a CUDA graph | settled 2026-11-25: 1 level across C=1, 2, 4, 6, 8 (geomean 1.001), 0 stands (`docs/receipts/DecodeLeversAB/RESULTS.md`) |
 | 3 | A1 | `TF_FLASHNEXT_WINDOW_GRAPH` | drafted windows and head pieces as graphs | 0 against 1 (now), decode 1/4/8 with drafts |
-| 4 | A1 | `TF_QMMF_HALF_BELOW` | 32-column half tiles below N 64-column blocks | settled 2026-11-25: 0 inside control spread both levels, shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); 32/64/128 never tested |
+| 4 | A1 | `TF_QMMF_HALF_BELOW` | 32-column half tiles below N 64-column blocks | settled 2026-11-25: 0 inside spread on code both levels, shipped 96 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); 32/64/128 never tested |
 | 5 | A1 | `TF_FLASHNEXT_BATCH_DRAWS` | batched draws against per-stream draws | 0 against 1 (now), decode 1/4/8 |
 | 6 | A1 | `TF_FLASHNEXT_SHARED_SIDE` | shared expert on its own stream against inline | settled 2026-11-25: 0 lost every cell, shipped 1 stands (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4) |
 | 7 | A1 | `TF_FLASHNEXT_SAMPLED_HEADS` | sampled streams in the batched head | 0 against 1 (now) at temperature above zero, 2/4/8 |
@@ -295,7 +294,7 @@ does not reopen them.
 
 The 2026-11-25 decode windows sweep four values again: `TF_FLASHNEXT_ATTN_LANES=1` and `TF_FLASHNEXT_DECODE_GRAPH=1`
 read level across all five levels (DO NOT PROMOTE, `docs/receipts/DecodeLeversAB/RESULTS.md`);
-`TF_QMMF_HALF_BELOW=0` is inside control spread (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); and
+`TF_QMMF_HALF_BELOW=0` is inside spread on code (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 6); and
 `TF_FLASHNEXT_SHARED_SIDE=0` loses every cell, -0.5 to -1.5 percent, the shipped overlap standing (`verdict 4`).
 
 ## What this document does not cover
