@@ -339,8 +339,9 @@ idles for its whole loop and reports nothing. Each driver's own vocabulary is ta
   (`818 row(s) checked, 0 problem(s)`). Run it whenever a receipt is added or edited - the index is what a
   fresh clone cites instead of the gitignored `work/` sources.
 - `check-launcher-sync.py --check-local | --check-box` and `check-launcher-contract.py` - the repo, index and HEAD
-  copies of each launcher are one file and the box copies match the repo and the recorded recipe line (`5 checks,
-  0 drifted`), and every promoted `dev.env` row is in a documented state with an explicit off arm for all 80
+  copies of each launcher are one file and the box copies match the repo and the recorded recipe line
+  (`2 launcher(s), 6 pair(s), 0 drifted`), and every promoted `dev.env` row is in a documented state with an explicit
+  off arm for all 80
   switch names (`0 problem(s)`).
 - `scripts/check-patch-reverts.py SERIES_DIR` - a series patch that silently takes back a base line or an earlier
   patch's line (`undo`, `restore`, `delete` shapes). Run it when a patch is ported to a new base, before the gates.

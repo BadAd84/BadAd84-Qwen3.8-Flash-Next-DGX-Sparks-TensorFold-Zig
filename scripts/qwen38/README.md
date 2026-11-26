@@ -261,9 +261,11 @@ vLLM reference: 64K replay 21,923 tok/s); keeping a state for completion prompts
 - **The register's evidence check.** `python scripts/qwen38/zig/target/env/check-register-evidence.py` proves one
   verdict a row for every `dev.env` name, opens every path a verdict cites, reads each `path:line` it names, and
   fails on a missing path or two verdicts for one name; the coverage gate only matches the evidence as text, so
-  this check is what makes a citation real. Today: `114 dev rows, 153 dev verdicts, 114 rows covered, 0 rows
-  without, 118 prod verdicts`, `193 evidence path(s) opened, 108 cited line(s) read`, `0 problem(s)`. Both
-  failure proofs are in `docs/receipts/RegisterVerdicts/PROOFS.md`.
+  this check is what makes a citation real. Today: `118 dev rows, 155 dev verdicts, 118 rows covered, 0 rows
+  without, 118 prod verdicts`, `208 evidence path(s) opened, 118 cited line(s) read`, `0 problem(s)`. Both
+  failure proofs are in `docs/receipts/RegisterVerdicts/PROOFS.md`. `python scripts/check-receipt-index.py`
+  is its receipts-side twin: `docs/receipts/INDEX.md`'s recorded sha256 must match each tracked file, and
+  every tracked file under `docs/receipts/` must have a row (`818 row(s) checked, 0 problem(s)`).
 
 - **The tier's spelling in the launchers.** `--prompt-cache-disk DIR` is the engine's own spelling of
   `--learn-conversations --learn-dir DIR` (`zig/src/server/cli.zig:465-469`), and the two spellings are refused

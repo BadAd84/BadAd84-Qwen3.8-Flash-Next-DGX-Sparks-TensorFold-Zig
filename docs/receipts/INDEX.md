@@ -12,8 +12,10 @@ tables and logs (12.5 including the index); the source trees and build output ar
 deliberately untracked. The nine files of the 2026-11-25 windows (DecodeGapScreen, DecodeLeversAB,
 DecodeProfile/D-NSYS, PrefillKernelPort/RESULTS, PrefillKsArm/BUILD-FAILURE) join this index on 2026-11-26,
 after the 2026-11-23 snapshot. On 2026-11-26 (OTS-36) every recorded hash was re-verified against the
-tracked file and 41 stale rows corrected — files updated in later windows kept their copy-time hash — plus
-`SharedGuFork/README.md`, tracked but never listed. `scripts/check-receipt-index.py` now gates this index:
+tracked file and 39 stale rows corrected — files updated in later windows kept their copy-time hash —
+plus the three rows for the files this pass itself edited (`RegisterVerdicts/PROOFS.md` and the two
+fixtures, rewritten alongside) and `SharedGuFork/README.md`, tracked but never listed.
+`scripts/check-receipt-index.py` now gates this index:
 a row whose hash no longer matches its file, or a tracked receipt with no row, fails.
 
 | tracked copy | source in the working tree | sha256 (first 16) | cited by |
