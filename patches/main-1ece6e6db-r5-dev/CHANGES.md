@@ -5,7 +5,7 @@ numbering and text, which collisions it resolved, and what it does not carry.
 
 ## 1. The series and its numbering
 
-One directory of 47 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
+One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
 
 | range | content | source |
 |---|---|---|
@@ -30,6 +30,7 @@ One directory of 47 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0045 | the three serving-pin rows 0042 and 0043 moved | this package (regenerated from the merged bytes, section 3) |
 | 0046 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 11) |
 | 0047 | the serving-pin rows 0046 moved | this package (regenerated from the merged bytes, section 3) |
+| 0048 | the shared expert's stitched [gate; up] weight and early side-stream fork | this package (section 12) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -39,14 +40,15 @@ pair, which touches `cuda_mtp.zig` after the INT4 port's line there; then the co
 commits, which are the only patches that add the `int4-contract` verb; then the pins, last, because they hash the
 merged tree; then the source-test corrections the gates forced (0034-0039); and last the pin rows those corrections
 moved (0040), for the same reason 0033 is late. The OTS-34 levers follow 0041 as 0042 and 0043, then 0041's own gate
-finding (0044) and the three pin rows the levers moved (0045), again last for the same reason.
+finding (0044) and the three pin rows the levers moved (0045), again last for the same reason. OTS-38's direct int4
+draft head and its five pin rows follow as 0046-0047, and OTS-39's shared-expert stitch and early fork is 0048.
 
-`REVERTS.allow` records the series' 234 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
+`REVERTS.allow` records the series' 242 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
 levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them), 25 to
 0021-0040 (the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that
 records it), 2 to 0041, 82 to 0042's removal of the zero-slice module, its test and its bookkeeping (section 10),
-and 25 to 0046's direct int4 draft head and loader rewrite (section 11).
-The checker reads `234 findings, 234 allowed, 0 open, 0 stale`.
+25 to 0046's direct int4 draft head and loader rewrite (section 11), and 8 to 0048's shared-expert stitch and early
+fork (section 12). The checker reads `242 findings, 242 allowed, 0 open, 0 stale`.
 
 ## 2. Collision 1: `zig/build/cuda.zig`'s test-step block
 
@@ -443,7 +445,7 @@ The lean pair on the 47-patch tree reads `lean: 192 problems, 168 on the base, 2
 own (0041's five among them) and 0046 adds none. Each new test fails as planted and passes on the patch (`RECORD.md`,
 Checks).
 
-`check-patch-reverts.py` reads `47 patches, 234 findings, 234 allowed, 0 open, 0 stale`: 0046's 25 findings are its
+`check-patch-reverts.py` reads `48 patches, 242 findings, 242 allowed, 0 open, 0 stale`: 0046's 25 findings are its
 rewrite of 0021's expert loop and matrix line, 0007's reader line and 0021's and 0027's two step registrations, each
 with its reason in `REVERTS.allow`.
 
@@ -456,3 +458,17 @@ and the pad column never reaches a draft; `affine4` and `bf16` gather the same i
 byte. The regression tests are the production-shaped pair in section 11's file list: a 79,591-id list's padding and
 logical count, and a 23-id list packing whole tiles and decoding to the checkpoint's rows; both fail on the first
 cut's gather (no padding: `error.BadSlice`) and pass now.
+
+## 12. OTS-39: the shared expert's stitched gate/up and early fork (0048)
+
+0048 stitches the shared expert's `[gate; up]` weights into one `2W×2560` weight at load, so each MoE layer uses one
+`qmmf<3>` GEMM and one `s.mixed` read fewer. The K slices and per-element sums are unchanged. The patch also adds
+`TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0): on one GPU and in a decode window of at most the configured rows, the
+native prefix clears y and forks the shared expert onto its side stream after the `keep.moe_x` copy and before
+`routerMany`. The recording host test drives the real `moeBlockKeep` and proves both the 0 and 6 launch orders. The
+FP8G fused-split and prompt-tile eligibility is OTS-35's separate work and is not claimed here.
+
+The composition rebase preserves OTS-34's tagged `tiles.Result` and profiler and OTS-38's padded direct-int4 lane:
+the removed zero-slice import is not reintroduced, the padded lane returns `.rows`, and the environment valid-case
+lists and serving-pin rows are regenerated from the merged bytes. The new kernel's device record remains the pending
+pattern; fatbin, device exactness and the control-first A/B are OTS-57's GPU work, not host-verified claims.
