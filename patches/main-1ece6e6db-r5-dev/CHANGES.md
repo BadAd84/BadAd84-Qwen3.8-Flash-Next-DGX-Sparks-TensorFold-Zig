@@ -31,7 +31,7 @@ One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0046 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 11) |
 | 0047 | the serving-pin rows 0046 moved | this package (regenerated from the merged bytes, section 3) |
 | 0048 | the shared expert's stitched [gate; up] weight and early side-stream fork | this package (section 12) |
-| 0049 | the int4 prompt forms' live-stream gate, `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, 0 = no limit) | this package (section 13) |
+| 0049 | the int4 prompt forms' admitted-streams gate, `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, 0 = no limit) | this package (section 13) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5

@@ -1,5 +1,5 @@
 diff --git a/docs/environment.md b/docs/environment.md
-index 554a2615a..9aac53f27 100644
+index 554a261..9aac53f 100644
 --- a/docs/environment.md
 +++ b/docs/environment.md
 @@ -169,6 +169,7 @@ stops the start with the variable, the supplied text and the accepted forms.
@@ -8,10 +8,10 @@ index 554a2615a..9aac53f27 100644
  | `TF_FLASHNEXT_INT4_PROMPT_DOWN` | Exactly `0` or `1`; default on. `0` never takes the prompt down, so its calls run `int4_kernel` |
 +| `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` | Whole admitted-stream count (every lane the batch holds, filling or decoding); the int4 prompt forms are taken at or under it, `0` takes them at any width; default 6 |
  | `TF_FLASHNEXT_HEAD_ROW_TILES` | `1` (16-row items) or `2` (32-row items for calls past 16 rows, the head's weights read once for 32 rows); default 1 |
-
+ 
  An on-by-default switch keeps the same kernels and bits as off; only the launch count changes.
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 7191b18cc..b664b9fa6 100644
+index 7191b18..b664b9f 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -379,9 +379,9 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
@@ -28,7 +28,7 @@ index 7191b18cc..b664b9fa6 100644
      const selected = b.option([]const u8, "modelopt-host-filter", "One portable ModelOpt regression") orelse "modelopt host:";
      const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index b8f34d867..5824914f4 100644
+index b8f34d8..5824914 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -112,6 +112,11 @@ pub fn Pass(comptime Tri: type) type {
@@ -44,7 +44,7 @@ index b8f34d867..5824914f4 100644
          /// The MoE write-back the next layer (or the head) applies first, and the layer it came from.
          pending: ?usize = null,
 diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
-index 2dff5b570..179a23166 100644
+index 2dff5b5..179a231 100644
 --- a/zig/src/families/flashnext/cuda_batch_state.zig
 +++ b/zig/src/families/flashnext/cuda_batch_state.zig
 @@ -153,6 +153,9 @@ pub const Hooks = struct {
@@ -55,16 +55,16 @@ index 2dff5b570..179a23166 100644
 +    /// TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS gates the int4 prompt forms on; 0 when the caller does not state it.
 +    admitted_streams: usize = 0,
  };
-
+ 
  /// Rows a layer's pending-row log holds, and the pending count past which a chain stores its state in place.
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
-index 36b410fa9..c8f4a46e4 100644
+index 36b410f..f4f9d65 100644
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
 @@ -412,10 +412,24 @@ pub fn formOf(pairs: usize) Form {
      return if (pairs >= prompt_pairs) .prompt else .decode;
  }
-
+ 
 -/// The routed gate/up's form: `gateUpPrompt` from `prompt_pairs` pairs when the device took it and the call fits it,
 -/// else `gateUp` on 16-pair items (fail-closed: an unfit prompt call keeps a kernel that runs).
 -pub fn gateUpForm(pairs: usize, ready: bool, fits: bool) Form {
@@ -72,7 +72,7 @@ index 36b410fa9..c8f4a46e4 100644
 +/// TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS: the admitted streams past which the prompt forms are not eligible (0: no limit).
 +pub const prompt_max_streams: usize = 6;
 +
-+/// The setting's value: 6 when unset or unreadable, the value OTS-42's ungated run stands for.
++/// The setting's value: 6 when unset or unreadable. Not OTS-42's run's value — that ran ungated, i.e. `0`, no limit.
 +pub fn promptMaxStreams() usize {
 +    return @import("sys").environment.read(usize, "TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS", prompt_max_streams) catch prompt_max_streams;
 +}
@@ -88,12 +88,12 @@ index 36b410fa9..c8f4a46e4 100644
 +pub fn gateUpForm(pairs: usize, streams: usize, max: usize, ready: bool, fits: bool) Form {
 +    return if (ready and fits and promptAllowed(streams, max) and formOf(pairs) == .prompt) .prompt else .decode;
  }
-
+ 
  /// Whether `downPrompt`'s block form takes a call on `ex`: whole 128-column tiles, groups that divide the width,
 @@ -429,14 +443,15 @@ pub fn promptDownOn() bool {
      return @import("sys").environment.read(bool, "TF_FLASHNEXT_INT4_PROMPT_DOWN", true) catch true;
  }
-
+ 
 -/// The routed down's form: `downPrompt` from `prompt_pairs` pairs when the switch allows it and the call fits it.
 -pub fn downForm(pairs: usize, enabled: bool, fits: bool) Form {
 -    return if (enabled and fits and formOf(pairs) == .prompt) .prompt else .decode;
@@ -102,29 +102,29 @@ index 36b410fa9..c8f4a46e4 100644
 +pub fn downForm(pairs: usize, streams: usize, max: usize, enabled: bool, fits: bool) Form {
 +    return if (enabled and fits and promptAllowed(streams, max) and formOf(pairs) == .prompt) .prompt else .decode;
  }
-
+ 
  /// Whether a prompt call of `pairs` routed pairs takes `downPrompt` (TF_FLASHNEXT_INT4_PROMPT_DOWN=0: never).
 -pub fn promptDown(pairs: usize) bool {
 -    return downForm(pairs, promptDownOn(), true) == .prompt;
 +pub fn promptDown(pairs: usize, streams: usize, max: usize) bool {
 +    return downForm(pairs, streams, max, promptDownOn(), true) == .prompt;
  }
-
+ 
  /// The routed gate/up of a prompt call (prompt_gu): `gateUp`'s outputs, byte for byte, from at most 64-pair items.
 @@ -469,8 +484,8 @@ pub fn gateUpPrompt(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize,
  }
-
+ 
  /// Whether a prompt call of `pairs` routed pairs takes `gateUpPrompt`; else int4_kernel on 16-pair items, same bits.
 -pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride: usize, out: u64) bool {
 -    return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
 +pub fn promptGu(k: *const Kernels, pairs: usize, streams: usize, max: usize, ex: Experts, x: u64, x_stride: usize, out: u64) bool {
 +    return gateUpForm(pairs, streams, max, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
  }
-
+ 
  /// The row tiles of a dense call: 1 up to 16 rows or when the head keeps 16-row items, else 2.
 @@ -548,17 +563,17 @@ test "symmetric zero points and the kernel symbols" {
  }
-
+ 
  test "a routed int4 call takes the prompt forms from prompt_pairs pairs" {
 -    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs - 1, true, true));
 -    try std.testing.expectEqual(Form.prompt, gateUpForm(prompt_pairs, true, true));
@@ -151,7 +151,7 @@ index 36b410fa9..c8f4a46e4 100644
 @@ -567,6 +582,26 @@ test "a routed int4 call takes the prompt forms from prompt_pairs pairs" {
      try std.testing.expect(!downPromptFits(ex, 0x1008, ex.width, 0x2000));
  }
-
+ 
 +test "the int4 prompt forms are gated on the batch's admitted streams" {
 +    // the served default, 6: six admitted streams keep the prompt forms, seven fall back to the decode items
 +    try std.testing.expectEqual(@as(usize, 6), prompt_max_streams);
@@ -176,7 +176,7 @@ index 36b410fa9..c8f4a46e4 100644
      // TF_FLASHNEXT_INT4_TILE=16 (the served default): a prompt gate/up routes the plan at the prompt tile
      try std.testing.expectEqual(prompt_tile, planTile(prompt_pairs, true, plan_tile));
 diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
-index c6d574db3..64181431d 100644
+index c6d574d..7a45db8 100644
 --- a/zig/src/families/flashnext/cuda_lanes.zig
 +++ b/zig/src/families/flashnext/cuda_lanes.zig
 @@ -21,6 +21,20 @@ const be = lanes.backend;
@@ -205,7 +205,7 @@ index c6d574db3..64181431d 100644
                  ple_cache.warmNext(&self.engine.ngram, ids, cut.stop, @min(ids.len, cut.stop + rows));
                  if (self.engine.ngram.cache == null) self.engine.ngram.warmAhead(ids, cut.stop, @min(ids.len, cut.stop + rows));
 +                // one count and one hooks value for the whole chunk, on every branch (the drafted path included)
-+                const hooks = try chunkHooks(last, marks, try chunkStreams(self.lanes.count()));
++                const hooks = try chunkHooks(last, marks, self.lanes.count());
                  if (l.draft) |*d| {
 -                    try self.ops().prefillChunk(&l.seq, d, ids, at, cut.stop, marks);
 +                    try self.ops().prefillChunk(&l.seq, d, ids, at, cut.stop, hooks);
@@ -235,7 +235,7 @@ index c6d574db3..64181431d 100644
 +    try std.testing.expectError(error.NoAdmittedStreams, chunkHooks(false, .{ .{}, .{} }, 0));
 +}
 diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
-index f6cb7f2e8..856e1fdd7 100644
+index f6cb7f2..856e1fd 100644
 --- a/zig/src/families/flashnext/cuda_moe_native.zig
 +++ b/zig/src/families/flashnext/cuda_moe_native.zig
 @@ -38,11 +38,13 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
@@ -256,12 +256,12 @@ index f6cb7f2e8..856e1fdd7 100644
          try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
          if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile);
 diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
-index 26abef4a9..910f5be2b 100644
+index 26abef4..910f5be 100644
 --- a/zig/src/families/flashnext/cuda_mtp_ops.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
 @@ -102,12 +102,12 @@ pub fn Ops(comptime Tri: type) type {
          }
-
+ 
          /// Prompt rows [at, stop): the pass (keeping `marks` on its way) and its streams, then the head over the rows.
 -        pub fn prefillChunk(o: Self, seq: *prompt.Seq, d: *Draft, ids: []const u32, at: usize, stop: usize, marks: [parts.max_marks]parts.Mark) !void {
 +        pub fn prefillChunk(o: Self, seq: *prompt.Seq, d: *Draft, ids: []const u32, at: usize, stop: usize, hooks: batch.Hooks) !void {
@@ -284,13 +284,13 @@ index 26abef4a9..910f5be2b 100644
              }
          }
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 2b5320b3b..0aee9126a 100644
+index 2b5320b..8f45f3d 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -414,6 +414,15 @@ pub const Engine = struct {
          return &e.batch_s.?;
      }
-
+ 
 +    /// The admitted streams a pass states: a prompt pass carries its hooks' count, a round's are its lanes. A zero is
 +    /// refused — the int4 gate reads `promptAllowed(0, max) == true` at every max, so a pass that lost its count would
 +    /// disable TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS silently instead of failing.
@@ -303,16 +303,17 @@ index 2b5320b3b..0aee9126a 100644
      /// The batched pass over `ids` from `seq.fed` in chunks of at most `chunk` rows; a window's hooks take one chunk.
      pub fn forward(e: *Engine, comptime Tri: type, tri: Tri, seq: *Seq, ids: []const u32, hooks: batch.Hooks) !void {
          if (ids.len == 0 or seq.fed + ids.len > seq.cap) return error.UnexpectedTensor;
-@@ -430,6 +439,8 @@ pub const Engine = struct {
+@@ -430,6 +439,9 @@ pub const Engine = struct {
              .m = if (seq.untaught) e.shipped() else e.model(),
              .seq = seq.view(scores),
              .hooks = hooks,
-+            .admitted_streams = try passStreams(hooks, 0),
++            // forward is a single-sequence pass: a non-prompt caller's lane count is 1, not a refused zero
++            .admitted_streams = try passStreams(hooks, 1),
 +            .prompt_max_streams = @import("cuda_int4.zig").promptMaxStreams(),
              .prof = if (e.prof) |*p| p else null,
          };
          if (e.prof == null and try @import("cuda_prompt_windows.zig").forwardGraph(e, Tri, &p, seq, ids, hooks)) return;
-@@ -487,13 +498,15 @@ pub const Engine = struct {
+@@ -487,13 +499,15 @@ pub const Engine = struct {
              .seq = rows[0].seq,
              .lanes = rows,
              .hooks = .{ .logits = .all, .logits_out = out },
@@ -325,11 +326,11 @@ index 2b5320b3b..0aee9126a 100644
          } else false;
          if (e.prof == null and e.collective != null and round_graph.enabled() and !has_media and e.layers[0].dense_cut == null) {
 -            const key = try round_graph.Key.init(seqs, s.ids, scores, out);
-+            const key = try round_graph.Key.init(seqs, s.ids, scores, out, @import("cuda_int4.zig").promptAllowed(p.admitted_streams, @import("cuda_int4.zig").promptMaxStreams()));
++            const key = try round_graph.Key.init(seqs, s.ids, scores, out, @import("cuda_int4.zig").promptAllowed(p.admitted_streams, p.prompt_max_streams.?));
              try e.round_graph.run(key, &p, ids);
          } else try p.chunk(ids, 0, null);
          try e.complete();
-@@ -619,3 +632,14 @@ test {
+@@ -619,3 +633,18 @@ test {
      _ = sizes;
      _ = kv_format;
  }
@@ -343,9 +344,13 @@ index 2b5320b3b..0aee9126a 100644
 +    // a zero is refused on both paths: the int4 gate would read it as "unlimited"
 +    try std.testing.expectError(error.NoAdmittedStreams, Engine.passStreams(.{ .prompt = true }, 0));
 +    try std.testing.expectError(error.NoAdmittedStreams, Engine.passStreams(.{}, 0));
++    // what Engine.forward states: its non-prompt passes are a single sequence, so a lone caller gets 1...
++    try std.testing.expectEqual(@as(usize, 1), try Engine.passStreams(.{}, 1));
++    // ...and a prompt pass that lost its count is still refused even though the call's lanes default to 1
++    try std.testing.expectError(error.NoAdmittedStreams, Engine.passStreams(.{ .prompt = true }, 1));
 +}
 diff --git a/zig/src/families/flashnext/cuda_prompt_windows.zig b/zig/src/families/flashnext/cuda_prompt_windows.zig
-index 601bfbd45..1405c85a0 100644
+index 601bfbd..1edac5c 100644
 --- a/zig/src/families/flashnext/cuda_prompt_windows.zig
 +++ b/zig/src/families/flashnext/cuda_prompt_windows.zig
 @@ -6,6 +6,7 @@ const batch = prompt.batch;
@@ -355,13 +360,13 @@ index 601bfbd45..1405c85a0 100644
 +const int4 = @import("cuda_int4.zig");
  const Engine = prompt.Engine;
  const Seq = prompt.Seq;
-
+ 
 @@ -13,7 +14,7 @@ const Seq = prompt.Seq;
  pub fn forwardGraph(e: *Engine, comptime Tri: type, p: *batch.Pass(Tri), seq: *Seq, ids: []const u32, hooks: batch.Hooks) !bool {
      if (!window_graph.enabled() or hooks.logits != .all or hooks.host_logits or hooks.moe_add != null) return false;
      if (ids.len > @import("cuda_mtp.zig").max_rows or ids.len > p.s.cap or e.collective != null or seq.media != null or p.m.pocket != null) return false;
 -    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks);
-+    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks, int4.promptAllowed(p.admitted_streams, int4.promptMaxStreams()));
++    const key = window_graph.Key.init(seq, seq.fed, ids.len, p.s, p.seq.scores, @intFromPtr(p.m.layers.ptr), hooks, int4.promptAllowed(p.admitted_streams, p.prompt_max_streams.?));
      try window_graph.stageWindow(p, ids, seq.fed);
      try e.graphs.window.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = p, .ids = ids, .pos0 = seq.fed });
      seq.fed += ids.len;
@@ -369,7 +374,7 @@ index 601bfbd45..1405c85a0 100644
          .seq = lanes[0].seq,
          .lanes = lanes,
          .hooks = .{ .logits = .all, .logits_out = out },
-+        .admitted_streams = wins.len,
++        .admitted_streams = try Engine.passStreams(.{}, wins.len),
 +        .prompt_max_streams = @import("cuda_int4.zig").promptMaxStreams(),
      };
      const media = for (wins) |w| {
@@ -379,12 +384,12 @@ index 601bfbd45..1405c85a0 100644
          // on one GPU: staged, then the pass as a graph keyed by every lane's buffers
          const attn = @import("cuda_batch_lanes.zig").useAttn(&p, ids.len);
 -        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn);
-+        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn, int4.promptAllowed(p.admitted_streams, int4.promptMaxStreams()));
++        const key = window_graph.SharedKey.init(lanes, s, scores, @intFromPtr(p.m.layers.ptr), out, attn, int4.promptAllowed(p.admitted_streams, p.prompt_max_streams.?));
          try window_graph.stageWindow(&p, ids, 0);
          try e.graphs.shared.run(e.gpa, e.stream.*, key, window_graph.Chunk(batch.Pass(Tri)){ .p = &p, .ids = ids, .pos0 = 0 });
      } else try p.chunk(ids, 0, null);
 diff --git a/zig/src/families/flashnext/cuda_round_graph.zig b/zig/src/families/flashnext/cuda_round_graph.zig
-index fdb1cc991..b3a3bb662 100644
+index fdb1cc9..b3a3bb6 100644
 --- a/zig/src/families/flashnext/cuda_round_graph.zig
 +++ b/zig/src/families/flashnext/cuda_round_graph.zig
 @@ -16,10 +16,13 @@ pub const Key = struct {
@@ -394,7 +399,7 @@ index fdb1cc991..b3a3bb662 100644
 +    /// The int4 prompt forms' stream gate for this round: the form decides which kernels launch, so a captured round is
 +    /// held under it (cuda_int4.promptAllowed).
 +    int4_prompt: bool = false,
-
+ 
 -    pub fn init(seqs: anytype, scratch: u64, scores: u64, output: u64) !Key {
 +    pub fn init(seqs: anytype, scratch: u64, scores: u64, output: u64, int4_prompt: bool) !Key {
          if (seqs.len == 0 or seqs.len > 32) return error.UnexpectedTensor;
@@ -439,13 +444,13 @@ index fdb1cc991..b3a3bb662 100644
 +    try std.testing.expect(!std.meta.eql(open, gated));
  }
 diff --git a/zig/src/families/flashnext/cuda_window_graph.zig b/zig/src/families/flashnext/cuda_window_graph.zig
-index 3e11f1a73..f13889fbd 100644
+index 3e11f1a..f13889f 100644
 --- a/zig/src/families/flashnext/cuda_window_graph.zig
 +++ b/zig/src/families/flashnext/cuda_window_graph.zig
 @@ -109,10 +109,13 @@ pub const Key = struct {
      shape: u64,
      moving: u64,
-
+ 
 -    pub fn init(seq: anytype, pos0: usize, rows: usize, s: *const parts.Scratch, scores: u64, model: u64, hooks: parts.Hooks) Key {
 +    /// `int4_prompt`: whether the int4 prompt forms are eligible for this pass (its stream gate). The form decides which
 +    /// kernels launch, so it is part of the shape a graph is held under.
@@ -460,7 +465,7 @@ index 3e11f1a73..f13889fbd 100644
 @@ -143,7 +146,8 @@ pub const SharedKey = struct {
      shape: u64,
      moving: u64,
-
+ 
 -    pub fn init(lanes: []const parts.Lane, s: *const parts.Scratch, scores: u64, model: u64, out: u64, attn: bool) SharedKey {
 +    /// `int4_prompt`: whether the int4 prompt forms are eligible for this pass (its stream gate), part of the shape.
 +    pub fn init(lanes: []const parts.Lane, s: *const parts.Scratch, scores: u64, model: u64, out: u64, attn: bool, int4_prompt: bool) SharedKey {
@@ -476,7 +481,7 @@ index 3e11f1a73..f13889fbd 100644
      }
  };
 diff --git a/zig/src/families/flashnext/cuda_window_graph_test.zig b/zig/src/families/flashnext/cuda_window_graph_test.zig
-index cdfb06c4d..2fd437f2f 100644
+index cdfb06c..2fd437f 100644
 --- a/zig/src/families/flashnext/cuda_window_graph_test.zig
 +++ b/zig/src/families/flashnext/cuda_window_graph_test.zig
 @@ -143,7 +143,7 @@ fn windowKey(seq: Seq, pos0: usize, rows: usize, hooks: parts.Hooks) wg.Key {
@@ -486,7 +491,7 @@ index cdfb06c4d..2fd437f2f 100644
 -    return .init(seq, pos0, rows, &s, 0x5000, 0x4000, hooks);
 +    return .init(seq, pos0, rows, &s, 0x5000, 0x4000, hooks, true);
  }
-
+ 
  test "window graph keys: a length, a request or a lane moves in place; the score grid and outputs are slots" {
 @@ -236,7 +236,7 @@ fn sharedKey(lanes: []const parts.Lane) wg.SharedKey {
      var s: parts.Scratch = undefined;
@@ -495,7 +500,7 @@ index cdfb06c4d..2fd437f2f 100644
 -    return .init(lanes, &s, 0x5000, 0x4000, 0x6000, false);
 +    return .init(lanes, &s, 0x5000, 0x4000, 0x6000, false, true);
  }
-
+ 
  test "shared window keys: any lane's layer at a new address is a new key on the same slot; equal tables equal keys" {
 @@ -261,3 +261,23 @@ test "shared window keys: any lane's layer at a new address is a new key on the
      }
@@ -522,7 +527,7 @@ index cdfb06c4d..2fd437f2f 100644
 +    try t.expect(!std.meta.eql(wg.slotOf(shared_open), wg.slotOf(shared_gated)));
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 896d937b6..fdc6d2fca 100644
+index 896d937..fdc6d2f 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -86,6 +86,7 @@ pub const rules = [_]Rule{
@@ -534,13 +539,13 @@ index 896d937b6..fdc6d2fca 100644
      // Qwen 3.5 CUDA and HIP settings, read through this table:
      .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
 diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
-index cbcd62942..87d2d8aba 100644
+index cbcd629..87d2d8a 100644
 --- a/zig/src/platform/environment_flashnext_test.zig
 +++ b/zig/src/platform/environment_flashnext_test.zig
 @@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
      try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
  }
-
+ 
 -test "Flash Next strict env: the table holds all 39 settings: 25 switches, 12 integers, 1 real, 1 structured" {
 +test "Flash Next strict env: the table holds all 40 settings: 25 switches, 13 integers, 1 real, 1 structured" {
      var counts: [4]usize = @splat(0);
@@ -551,5 +556,56 @@ index cbcd62942..87d2d8aba 100644
 -    try t.expectEqual([4]usize{ 25, 12, 1, 1 }, counts);
 +    try t.expectEqual([4]usize{ 25, 13, 1, 1 }, counts);
  }
-
+ 
  test "Flash Next strict env: unset and blank settings both read as the caller's default" {
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+index edf9ac2..a636773 100644
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -116,8 +116,8 @@ zig/src/cuda/tp_watch.zig	19ed1d12bc56f804b5d207d04226e9f6131a517aaf7aec4c4b2d0b
+ zig/src/cuda/triton.zig	256323865c6a4676b8b75aae9e32d2d9732cf2623efedb9462cf6f95302c3e83	raw
+ zig/src/cuda/vit.zig	72c4301251f50d0f25907f0d8ad03a943281b234c506a455e413627a3ffe09c0	raw
+ zig/src/families/flashnext/cuda_attn.zig	99dfe79f919a8599490f1cdba0bec20d6e73ccbeafe26d5848419a465fdfa0d0	raw
+-zig/src/families/flashnext/cuda_batch.zig	db3afdded88ca73221c5edf26fcbf51cd339adab8197b06dcc1a3ba1c96779fe	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset)
+-zig/src/families/flashnext/cuda_batch_state.zig	ecab1f9bf09c30eccbc724b12ed4151d51c4d73f445d63ad265b29772dfcd0c9	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows
++zig/src/families/flashnext/cuda_batch.zig	e1ba8e19493eb1e964b80c16445b2d4f49fc175069c0c4dc3d75ed48573fba4c	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset)
++zig/src/families/flashnext/cuda_batch_state.zig	8fa7c19cfbb6b9f922e36df50b9a1a9a03d999a8f4ef4adad4a34e51adca5692	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows
+ zig/src/families/flashnext/cuda_collective.zig	bf475ffb46b3440fcad280f46e34de25cd22b79ed96a0b587d0869e7451d3519	raw	adds sumBlock, the in-place FP32 reduce-scatter with sum's peer check, deadline and abort; no served change on its own
+ zig/src/families/flashnext/cuda_compare_main.zig	ade014dfec88f0b386076cdc093ea20710d7bf36c33ff566ca2caf472064695b	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
+ zig/src/families/flashnext/cuda_config.zig	b512b6ccb57047d8de8eb00f3b86805c79be6208c250d5da36fe53be7845c0ca	raw
+@@ -130,7 +130,7 @@ zig/src/families/flashnext/cuda_hc.zig	01f897ac65d6edd2cd6ac76d97cb4d96619c25ffa
+ zig/src/families/flashnext/cuda_head.zig	734cc1ccea8e99ce9a061273a2dd3042f32e4848b622b5de616aa4b6f546bdd4	raw	#3749: TF_FLASHNEXT_SHARD_HEAD read through platform/environment.zig, blank as unset
+ zig/src/families/flashnext/cuda_images.zig	7827669815a60fb2df75b9ec623032d9291a0ff5bb82caa87aaa305b5cfee595	raw
+ zig/src/families/flashnext/cuda_images_test.zig	3ad90949f697a5c4ec26fd6c7da81ef5d1e8fa345601ba5ef49052a0c036d364	raw
+-zig/src/families/flashnext/cuda_lanes.zig	e5d3185d73bb4b68ee76caa236a72a047d736c00f54deb51a53a73d0cccc7a50	raw	main 4f6017ced (marks inside the pass), fbca90714 (shared solo-chunk rule, #2391), 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), #1953: the ladder's values through snap_intermediate, #3308 (loader host test updates the named startup-refusal expectations; no runtime edit to this pinned file); #3135 (kept_disk renamed kept_view for the shared kept image; no served change), this change (the page pool opens with the load's device and io, for its arena mapped as pages are used; a new paged stream's first prompt step waits while the arena's thread maps its pieces; paging off: unchanged), #2917: one launch description and rank flags change this source
++zig/src/families/flashnext/cuda_lanes.zig	85a0ac0dfc16bb08f4203531f53f66077755687de6d561353e50d086e500a010	raw	main 4f6017ced (marks inside the pass), fbca90714 (shared solo-chunk rule, #2391), 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), #1953: the ladder's values through snap_intermediate, #3308 (loader host test updates the named startup-refusal expectations; no runtime edit to this pinned file); #3135 (kept_disk renamed kept_view for the shared kept image; no served change), this change (the page pool opens with the load's device and io, for its arena mapped as pages are used; a new paged stream's first prompt step waits while the arena's thread maps its pieces; paging off: unchanged), #2917: one launch description and rank flags change this source
+ zig/src/families/flashnext/cuda_lanes_admission_test.zig	3f34c402c7f231d088f6b1c876b48265e128b70d4202c8644fbee455f7c5df97	raw
+ zig/src/families/flashnext/cuda_lanes_load.zig	473a725be4928d310d13677dee2742a230a92dc02a204c8b8f7eec85cdf11f62	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), #3467: after load a shard drops its page cache except the n-gram ranges, and the sweep reaches nested shards; tensors and replies are unchanged, this change (the load's device and io handed to the page pool's arena; paging off: unchanged)
+ zig/src/families/flashnext/cuda_lanes_restore_test.zig	76bafbf4f0cb145e02dbc278c86bce762a9d7c24eacf56cf0f03a1778ed8fc05	raw
+@@ -146,7 +146,7 @@ zig/src/families/flashnext/cuda_mtp.zig	0017856d0533d338fea38bf6b9c781129f6dadf1
+ zig/src/families/flashnext/cuda_mtp_check.zig	41687d959488276d2bde2cc9dd764b8a06fcbf3dd980be903fed02654d5a6cb5	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+ zig/src/families/flashnext/cuda_mtp_draft.zig	962cc40ba3d7737f3dec3711b24e6e2db07df336b3ba4da550a4ff8e7022c011	raw	main 80e0fd72c (#2753: non-finite draft rows refused by name; finite rows unchanged), dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning), 52479d3036 (#2585: a test of the blank TF_FLASHNEXT_KEEP_LATE reader)
+ zig/src/families/flashnext/cuda_mtp_load.zig	36d2dd962038e3c5cf1d115c434badefe9a90aabacf19eab44738898f1e23792	raw
+-zig/src/families/flashnext/cuda_mtp_ops.zig	c28c14f1ce8d63532bcf70e2aa6ba1951f0e178e33f0930ec888cc8b86947e9b	raw	main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927
++zig/src/families/flashnext/cuda_mtp_ops.zig	d75fa5d93763e02f6d7179af7a57db03a1f39edc6b9ded0b93074291a98fde66	raw	main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927
+ zig/src/families/flashnext/cuda_norms.zig	c6ca7f9c1a9049c0f9d512fe2a38c2672a2e96b5c060d6cec2bca0d39e34bad0	raw
+ zig/src/families/flashnext/cuda_ple.zig	5d11b5a7de4846186de1f15c342d7c7f0ae2d991907c7e36b01f5b58eb0c01b0	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+ zig/src/families/flashnext/cuda_ple_check.zig	e8b7cac1e0d3718f106482f6cff7375c0063e1757c46814bd40da435c83ba8ed	raw
+@@ -154,7 +154,7 @@ zig/src/families/flashnext/cuda_ple_nvfp4_test.zig	8010c5a68719dc3f939c7db3a33cf
+ zig/src/families/flashnext/cuda_projection.zig	0144cabdab9d89eb6f2c381b9daae5b6359a0f9f903c2424239ea51beadccdcf	raw
+ zig/src/families/flashnext/cuda_projection_load.zig	32e39526ba30d3d119a6d2ea12c09d76ddad5e1272f88ed3182b7f1c1b9fe52d	raw
+ zig/src/families/flashnext/cuda_projection_load_test.zig	bcbd6ed2753c863916a2163d1cf72544429c776365702e860f52cd22449354a1	raw
+-zig/src/families/flashnext/cuda_prompt.zig	63c71404ed14be67382e8d6e0b57a5eecdce3c3f214e26a2b08461bf3fbc0d42	raw
++zig/src/families/flashnext/cuda_prompt.zig	be92caae4b199d2f12c8eb474f32afd63d37deac67efb23988231f2b1b6d4be3	raw
+ zig/src/families/flashnext/cuda_prompt_load.zig	5132fa42058a021bf495b6cc879c31643e6f25d6e0bfd02068ffb01d1d3ef675	raw
+ zig/src/families/flashnext/cuda_prompt_main.zig	2543cd166dc80cd97b1ca1ce930a6150f9d36b52ee231744606f83bf54f0669d	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
+ zig/src/families/flashnext/cuda_prompt_step.zig	df47388a65fd1b79d91418cde75857cc00bde38dd543e82689eabd71a72368fa	raw
+@@ -164,7 +164,7 @@ zig/src/families/flashnext/cuda_rank_engine.zig	df6a83bcf80edfd94ac4474dbbc2e738
+ zig/src/families/flashnext/cuda_rank_media.zig	e5c268c8cf257934bb49fe401ba6213ea8b108258bbfd4d06edb990d568c3c2b	raw
+ zig/src/families/flashnext/cuda_rank_memory.zig	cf521ec6d5a7ca6d1bb083244cf29ede49bf39aac298d933fe3d663f4a63e2be	raw
+ zig/src/families/flashnext/cuda_rank_wire.zig	ee1ea4202cb6b383e03a3c909d002fbdefb8fee469cae1440714e51291aa30a4	raw
+-zig/src/families/flashnext/cuda_round_graph.zig	7fa3a54e93c81de36cf3962d0a68eb72a7dd81b8869f47b6d9ed8b9a6cc325cd	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
++zig/src/families/flashnext/cuda_round_graph.zig	bed9c5666e59188785b80de182f5096b38d02aa032aa98db4de06a2240f67350	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+ zig/src/families/flashnext/cuda_rows.zig	735fc8915036e47d09f533f4e5948e5fc4b61556172ebe2c6bfdaad3e0373216	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+ zig/src/families/flashnext/cuda_select_main.zig	5c012c2d59fa6dd573424fce7b6d8b162a06cb9f6103530a0fc0b03dbdb17bd3	raw
+ zig/src/families/flashnext/cuda_snap.zig	fc89ce6e3743fdcddac14c6d81a806aed17fdfdc1c105eca40e4b06d9faed9f4	raw	main 4f6017ced (prompt cache marks kept inside the pass), #1953: the prompt cache ladder's values
