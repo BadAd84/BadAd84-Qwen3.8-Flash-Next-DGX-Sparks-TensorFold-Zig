@@ -3,11 +3,12 @@
 The composition of every measured candidate on the r5 base: the twenty core levers, the INT4 port with its serving
 pins, the persistent KV tier with the pool's cache refusal and the whole-ask budget, the bf16 draft-head fix, the
 int4 contract suite with the tolerance branch's allowance, controls and gate-4 margin, the asked-cache split the
-composed gate forced, the prompt K-slice tile, the direct int4 draft head with the loader's packers, and the shared
-expert's stitched gate/up with its early fork. One directory,
+composed gate forced, the prompt K-slice tile, the OTS-34 pair, the single-slice native lane and the per-part
+round profiler, with 0041's gate finding and their serving-pin rows, and the direct int4 draft head with the
+loader's packers and its pins. One directory,
 one series, unique numbers, and the tree a device build reads when it applies a patch directory in glob order.
 
-    ./apply.sh --check TREE     # all 48 apply in order, nothing written
+    ./apply.sh --check TREE     # all 47 apply in order, nothing written
     ./apply.sh TREE             # apply them on a pristine checkout at 1ece6e6d
 
 Base: upstream TensorFold `main` `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`. An image of this series serves
