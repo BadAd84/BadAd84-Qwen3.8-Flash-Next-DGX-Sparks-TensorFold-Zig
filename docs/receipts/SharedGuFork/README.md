@@ -41,12 +41,12 @@ Two changes to the Flash Next dev engine, authored as
 
 `zig fmt --check` clean; `pincheck files 170 failing 0`; `test-gradient-serving` green; `test-environment-host`
 29/29; `test-cuda-host` 440/440 steps succeeded, 0 failed; `test-kernel-contract` green;
-`test-flashnext-shared-gu-host` 22/22; `compile-config-server -Dtarget=aarch64-linux-gnu` and
+`test-flashnext-shared-gu-host` 30/30 (incl. the call-order test); `compile-config-server -Dtarget=aarch64-linux-gnu` and
 `compile-cuda-tests -Dtarget=aarch64-linux-gnu` (and native) clean; `check-patch-packages` CLEAN;
 `check-patch-reverts 42 patches, 135 findings, 135 allowed, 0 open, 0 stale`; `check-python` CLEAN; lean pair
-`193 problems, 192 on the base, 1 new` (`cuda_batch_state.zig` joins the over-600 files at 604 — the pass scratch
-grows by the early-fork row cap; a split would move device state mid-series). The composition applies in order on a
-pristine `1ece6e6d` checkout and reproduces the worked tree file for file.
+`192 problems, 192 on the base, 0 new` (`cuda_batch_state.zig` is back under the 600-line cap: `SeqState` moved whole
+to `zig/src/families/flashnext/cuda_batch_seq_state.zig` and is re-exported, so no reader changes). The composition
+applies in order on a pristine `1ece6e6d` checkout and reproduces the worked tree file for file.
 
 ## What is still owed (box work)
 
