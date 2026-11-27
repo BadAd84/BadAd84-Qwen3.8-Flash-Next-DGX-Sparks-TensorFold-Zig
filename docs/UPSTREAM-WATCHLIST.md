@@ -29,7 +29,7 @@ next re-seat.
 
 | change | upstream commit | our candidate patch | note |
 |---|---|---|---|
-| `TF_FLASHNEXT_READOUT_FUSED` defaults on | `9edf2f89` (#4799) | 0018-readout-fuse | our own commit; the name check decides at the re-seat whether the fusion code matches or only the default line retires |
+| `TF_FLASHNEXT_READOUT_FUSED` defaults on | `9edf2f89` (#4799) | none | **does not retire 0018** (corrected 2026-11-27, OTS-185): #4799 only flipped #3413's prompt read-out default; 0018's `TF_FLASHNEXT_READOUT_FUSE` (decode read-out reduce and mix in its products) is in no upstream commit |
 | the MTP head's `fc_h` lane sized for its own `part` rows | `cb440a08` (#4801) | 0008-shared-direct-head-piece | 0008's own text states the `part` sizing and carries its part-rows test; retire that piece if the merged code is the same |
 
 ## 2026-11-26: #4075 and #3523 landed
@@ -44,8 +44,8 @@ our own patches carry the same fixes, so they retire with it:
 | a lone stream's copy window takes the width the boot check proves | `1b3798b4f` (#4075) | 0001-rows | confirmed: `patches/main-1ece6e6db-r5/README.md:30-31` records 0001 carrying PR #4075's own shape; the name check stands |
 | config-driven top-k and shared expert width | `6811c379d` (#3523) | 0035-int4-config-shared-width | by name only: 0035 is the composition's shared-width fix; the name check at the re-seat decides whether its text retires |
 
-With #4799/#4801 above, the re-seat retires eight units in all (0007, 0011, 0017+0019, 0004's gather-early half,
-0018, 0008's part piece, 0001, 0035); `patches/main-1ece6e6db-r5/RETIRED.md` carries the records.
+With #4799/#4801 above, the re-seat retires seven units in all (0007, 0011, 0017+0019, 0004's gather-early half,
+0008's part piece, 0001, 0035; 0018 is not among them); `patches/main-1ece6e6db-r5/RETIRED.md` carries the records.
 
 ## 2026-10-25
 
