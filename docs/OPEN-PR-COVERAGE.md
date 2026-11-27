@@ -43,9 +43,11 @@ section of `docs/UPSTREAM-WATCHLIST.md`; nothing is open on it.
 
 ## Our series
 
-The dev engine is the single composition `patches/main-1ece6e6db-r5-dev`: 41 patches on upstream main `1ece6e6db` —
+The dev engine is the single composition `patches/main-1ece6e6db-r5-dev`: 48 patches on upstream main `1ece6e6db` —
 the twenty core levers of `patches/main-1ece6e6db-r5` with the INT4 port, the KV tier, the draft-head fix, the int4
-contract suite, the gate corrections and 0041 appended, built as `tensorfold-qwen38:ks41n`. The granular packages
+contract suite, the gate corrections, 0041 and the OTS-34 pair (0042-0045), and the re-landed int4 draft head with
+its five pin rows (0046-0047) appended; the 41-patch state of 2026-11-25 was built as `tensorfold-qwen38:ks41n`.
+The granular packages
 (`main-1ece6e6db-r5` plus `-r5-int4` and `-r5-kvtier` on top, and the 13-patch `patches/1.2.6` and 19-patch
 `patches/1.2.7` series cut against v1.2.6 `6e9af9302` and v1.2.7 `93a2e93ec`) stay in the tree as provenance and as
 the alternatives an arm can choose.

@@ -191,9 +191,9 @@ coverage: 95 settings in scope, set 95, missing 0, absent 1, annotations 2, work
 ```
 
 The 95 are the `flashnext`, `cuda` and `common` rows of `zig/src/platform/environment.zig` in that
-served tree. Counted at the current `dev.env` (2026-11-25, independent of which tree the gate runs
-against): 116 statements, 114 `export` and 2 `unset`; against the served tree 7 of them are not rows
-of its table. Those seven were each checked for a reader and classified, because the gate
+served tree. Counted at the current `dev.env` (2026-11-27, independent of which tree the gate runs
+against): 118 statements, 116 `export` and 2 `unset`; against the served tree 8 of them are not rows
+of its table. Those eight were each checked for a reader and classified, because the gate
 can only list them:
 
 | carried, not a row | reader in the served tree |
@@ -204,6 +204,7 @@ can only list them:
 | `TENSORFOLD_VISION_PYTHONPATH` | none: a vision launcher convention, not an engine setting |
 | `TF_FLASHNEXT_DEPTH`, `TF_FLASHNEXT_WINDOW` | none: production-engine names, carried for parity (`docs/receipts/ProseDraft/POLICY.md`) |
 | `TF_HY4_MEM_FLOOR_GIB` | none: the `hy4_flash` family is not in this tree |
+| `TF_FLASHNEXT_HC_Q12` | read, a raw getenv outside the table (`zig/src/families/flashnext/cuda_hc_q12.zig:17`); stated in `dev.env` by PR #3 (OTS-32) on 2026-11-26 (`c85999629`, merge `9e6950c17`) |
 
 ## Stated is delivered
 

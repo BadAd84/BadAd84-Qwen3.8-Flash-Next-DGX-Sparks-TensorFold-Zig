@@ -58,13 +58,13 @@ block, six are the recipe's own served values (`GATHER_READ=pread`, `DRAFT_AHEAD
 `HEAD_PIECE=1536`, `PREFILL_TAIL=512`, `PROMPT_GEMM2=1`), and eleven are the engine's own default written out.
 None is on the worklist: each switch's record already settles it.
 
-Section of `dev.env` today: 114 statements, 99 of them rows of the composition's table (13 in the top block and 86
-in `explicit defaults`, the two `unset` lines below the marker), and 15 carried names that no table has. The
+Section of `dev.env` today: 116 `export` statements, 100 of them rows of the composition's table (13 in the top block and 87
+in `explicit defaults`, the two `unset` lines below the marker), and 16 carried names that no table has. The
 top block's 26 statements hold 13 rows; its thirteen non-rows are `TENSORFOLD_IMAGE_TOKENS`, `TENSORFOLD_MAX_IMAGES`,
 `TENSORFOLD_NO_UPDATE_CHECK`, `TENSORFOLD_VISION_PYTHONPATH`, `TENSORFOLD_VISION_WORKSPACE_MIB`, `TF_FLASHNEXT_DEPTH`,
 `TF_FLASHNEXT_HOST_DRAW_THREADS`, `TF_FLASHNEXT_KV_PAGES`, `TF_FLASHNEXT_PRODUCT_STREAMS`,
 `TF_FLASHNEXT_PROMPT_EXPERT_TILE_ROWS`, `TF_FLASHNEXT_PROMPT_HC2`, `TF_FLASHNEXT_SAMPLE_CAND` and
-`TF_FLASHNEXT_WINDOW`, and the two bottom non-rows are `TENSORFOLD_PARALLEL` and `TF_HY4_MEM_FLOOR_GIB`.
+`TF_FLASHNEXT_WINDOW`, and the two bottom non-rows are `TENSORFOLD_PARALLEL` and `TF_HY4_MEM_FLOOR_GIB`; `TF_FLASHNEXT_HC_Q12`, a raw getenv added 2026-11-26 by PR #3 (OTS-32), is the sixteenth carried name.
 `TF_FLASHNEXT_DEPTH` and `TF_FLASHNEXT_WINDOW` have no reader in this tree, `TENSORFOLD_PARALLEL` has no occurrence
 anywhere in `zig/src`, `TENSORFOLD_VISION_PYTHONPATH` is carried for parity with a dev serve that runs `VISION=0`, the
 eight config.sh names (`SAMPLE_CAND`, `HOST_DRAW_THREADS`, `PROMPT_HC2`, `PROMPT_EXPERT_TILE_ROWS`, `PRODUCT_STREAMS`,

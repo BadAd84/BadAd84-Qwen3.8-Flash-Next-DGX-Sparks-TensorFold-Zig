@@ -27,8 +27,9 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   replacement and `production` is retired. Measured 2026-11-24 on the forty-patch build `r5dev40` it does not yet:
   0.922 geometric mean decode against
   production, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
-  (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`). The current build is `ks41n`, whose 2026-11-25 windows
-  carry the gap attribution (`docs/receipts/DecodeProfile/`), so production stays as the serve while the re-seat and
+  (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`). The latest image is `ks41n` (built from the 41-patch
+  state; the composition is 48 patches today), whose 2026-11-25 windows carry the gap attribution
+  (`docs/receipts/DecodeProfile/`), so production stays as the serve while the re-seat and
   the dedicated-box GPU work carry the chase (`HANDOVER-2026-11-25.md`).
 
 ## Layout
@@ -44,9 +45,10 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   one verdict a row in the register with its evidence, and a measured winner promoted into the launcher and
   every forwarding driver in the commit that carries its cells. `docs/PROMOTION-COMPLIANCE.md` holds the
   measured state: `prod.env` holds all 118 rows of the production set (54 launcher values, 63 pinned defaults,
-  1 never compared) and `dev.env` has a cited verdict for all 114 of its rows; of the 118 production rows
-  `dev.env` omits 96 (the ones the dev engine does not read are `retired` on the dev side rather than copied),
-  and 92 dev rows are additions with no production counterpart; the two rows the dev file overturns
+  1 never compared) and `dev.env` has a cited verdict for all 118 of its rows (116 exports + 2 unsets); of the 118
+  production rows `dev.env` omits 95 (the ones the dev engine does not read are `retired` on the dev side rather
+  than copied),
+  and 94 dev rows are additions with no production counterpart; the two rows the dev file overturns
   (`TENSORFOLD_CUDA_KERNELS`, `TF_FLASHNEXT_PRODUCT_STREAMS`) are resolved per engine; the launcher sync and
   contract gates exist (`check-launcher-sync.py`, `check-launcher-contract.py`). A knob a patch adds
   and we know improves the serve enters the env and launcher in the same commit as the patch; when upstream accepts
