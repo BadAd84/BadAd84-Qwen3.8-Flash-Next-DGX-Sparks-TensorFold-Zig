@@ -77,7 +77,7 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    engine's own default; its off-arm `0` lost all four cells, `-0.5` to `-1.5 percent`
    (`docs/receipts/DecodeGapScreen/RESULTS.md` verdict 4), and the five-level DecodeLeversAB window inherited
    1 for every arm from `dev.env` (`docs/receipts/DecodeLeversAB/driver/window.sh` sources it at line 75,
-   `dev.env:243` exports it) — that window's `ARMCHECK` covered only `DECODE_GRAPH` and `ATTN_LANES`, so it
+   `dev.env:241` exports it) — that window's `ARMCHECK` covered only `DECODE_GRAPH` and `ATTN_LANES`, so it
    states no value of its own. Checklist item 1 is met at those two levels, not the five it asks for; item 2
    is a trade, not a sweep — `bf16` wins the `C=8` code cell by `0.6` percent against that `0.1` percent
    spread — so this record confirms the launcher default as it stands and claims no promotion. No default
