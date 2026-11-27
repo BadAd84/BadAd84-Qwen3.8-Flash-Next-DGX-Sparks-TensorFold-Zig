@@ -443,7 +443,7 @@ The lean pair on the 47-patch tree reads `lean: 192 problems, 168 on the base, 2
 own (0041's five among them) and 0046 adds none. Each new test fails as planted and passes on the patch (`RECORD.md`,
 Checks).
 
-`check-patch-reverts.py` reads `48 patches, 242 findings, 242 allowed, 0 open, 0 stale`: 0046's 25 findings are its
+`check-patch-reverts.py` reads `47 patches, 233 findings, 233 allowed, 0 open, 0 stale`: 0046's 24 findings are its
 rewrite of 0021's expert loop and matrix line, 0007's reader line and 0021's and 0027's two step registrations, each
 with its reason in `REVERTS.allow`.
 
