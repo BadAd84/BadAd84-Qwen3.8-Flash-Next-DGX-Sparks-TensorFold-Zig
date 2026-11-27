@@ -2,7 +2,7 @@
 
 Read on 2026-11-23 with `gh pr view` and `gh api repos/ashhart/TensorFold/commits/<sha>` for each landing commit,
 and refreshed 2026-11-26 for the four landings and the three still-open PRs' states. A "landed" sha is the commit on
-main whose message names the pull request.
+main whose message names the pull request. Refreshed 2026-11-27: #4183 merged (see the Merged table), two PRs stay open.
 
 ## Merged
 
@@ -20,6 +20,7 @@ main whose message names the pull request.
 | #4801 | Flash Next: the MTP head's `fc_h` lane sizes to its own `part` rows | 2026-11-24T15:15Z | `cb440a086f42590d4e22190fc1dabe1e0d7f3890` |
 | #4075 | a lone stream's copy window takes the width the boot check proves | after 2026-11-24T18:37Z, read 2026-11-26 | `1b3798b4f` |
 | #3523 | config-driven top-k and shared expert width | after 2026-11-24T18:37Z, read 2026-11-26 | `6811c379d` |
+| #4183 | an int4 W4A16 kernel for GPTQ group-128 routed experts and the LM head (kernel, host module, contract suite, runner verb, allowances, controls) | 2026-11-27T12:21:24Z | merge `b25ea98de72b708746501b2082a0c77d6932c1eb` (upstream `main` HEAD at merge), PR head `b077ac4a0241ba93036c560f2d4effde84981589`; retirement rows in `patches/main-1ece6e6db-r5/RETIRED.md` |
 
 Each absorbed lever is retired from our series at the next re-seat; `patches/main-1ece6e6db-r5/RETIRED.md` carries the
 hunk-level record and the instruction, so nothing is re-added.
@@ -29,7 +30,6 @@ hunk-level record and the instruction, so nothing is re-added.
 | PR | what it carries | state at 2026-11-26 |
 |---|---|---|
 | #3218 `flashnext-mtp-weights` | `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears | head `6e53e2f4c`, untouched since 2026-11-23; upstream's device check is the open item, and upstream settles the `CHANGELOG.md` hunk at landing (the maintainer, 2026-11-19) |
-| #4183 `cuda-int4-kernel-m` | an int4 W4A16 kernel for GPTQ group-128 routed experts and the LM head | head `b868abd4c`; the maintainer answered 2026-11-26T00:38Z — the earlier asks are closed and one loader issue remains (`zig/src/cuda/int4.zig:224-229`); full state in `docs/INT4-PORT.md` |
 | #4449 `flashnext-block-fp8-projections-up2` | block-FP8 projections load on the FP8G lane | open draft, head `2b647063c`, last pushed 2026-11-23T18:37Z and untouched since 2026-11-23; its parent #3523 has landed (`6811c379d`), so the draft re-cuts onto that tree |
 
 #3218 has moved under upstream's main since its head was refreshed, so GitHub reads it as conflicting; it needs no
@@ -51,5 +51,5 @@ contract suite, the gate corrections and 0041 appended, built as `tensorfold-qwe
 the alternatives an arm can choose.
 
 The recipe's 17 patches (`docs/RECIPE-PATCHES-VS-UPSTREAM.md`) are a porting backlog for the recipe's own 1.1.4 line
-only: our levers are the composition above plus the twelve merged pull requests and the three open ones in the
+only: our levers are the composition above plus the thirteen merged pull requests and the two open ones in the
 tables. The recipe's features are not part of that series.
