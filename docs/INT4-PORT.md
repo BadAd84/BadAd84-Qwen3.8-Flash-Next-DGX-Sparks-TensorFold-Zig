@@ -16,7 +16,7 @@ A green table for one step is evidence INSIDE that step, never the port. The ste
 |---|---|---|---|
 | 2 | block-FP8 projections, upstream draft #4449 | OPEN | the #4449 draft (head `2b647063c`, last pushed 2026-11-23T18:37Z, last comment 2026-11-23T21:19Z — untouched since 2026-11-23); its parent #3523 landed as `6811c379d`, so the five commits re-cut onto that tree |
 | 3 | core-gptq-reader, upstream #3611 | DONE | merged 2026-11-19T03:33Z: changelog `0f8e35a1a`, code `51a108030`, an ancestor of the series base |
-| 4 | the int4 W4A16 kernel, upstream #4183 | DONE pending their review | head `b868abd4c`, posted 2026-11-25T22:39Z (the `984556bf` on `7bd7081e0` of the 2026-11-23 record is superseded); host table PASS, `184/184 steps`; device `SUMMARY int4: 10 kernels, 10 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted, 0 missed`; gate 3 bit-equal on the bf16, fp32 and gate/up prompt forms (`docs/receipts/Int4Device/RESULT.md`); the full registry run stopped part way (2,452 PASS lines, no real kernel failure) and its trailing suites are unrun, see "PR #4183, state"; the maintainer answered 2026-11-26T00:38Z — the earlier asks are closed and one loader issue remains (`zig/src/cuda/int4.zig:224-229`) |
+| 4 | the int4 W4A16 kernel, upstream #4183 | DONE (merged 2026-11-27) | merged by the maintainer 2026-11-27T12:21:23Z as merge commit `b25ea98de72b708746501b2082a0c77d6932c1eb`, signed head `582994e2291711e861068d3d123be8b8a6979c1e`, 27 files; the merge also carries the contract suite, the `int4-contract` verb, the tightened gate/up allowance and the three planted controls (commits `9b3165e7df`, `522d4cf25e`, `59c8eead1a`, `09abf041bd`, `535f3f8ff8`, `ed39d049d7`, `7c06ea10e4`, `5b69e6d5e2`, `c5ea895045`, `7a4e9481d9`), so r5-dev patches 0029-0032 and the kernel half of 0021 are absorbed — retirement instructions in `patches/main-1ece6e6db-r5/RETIRED.md`, name check at the next re-seat. The last pre-merge state and receipts are under "PR #4183, state" |
 | 5 | admission and loading as stored | OPEN, admission measured | image `int4s5` booted at 8 x 131072 with bf16 KV (it refuses fp8), the int4 contract printed 8 kernels with 2 controls red as planted inside that boot, and five exactness cells read EQ at 64 and 20 ids; the arm ran drafts off, so drafter-versus-plain at this shape is not measured (`docs/receipts/Int4Step5Dev/RESULT.md`) |
 | 6 | as-stored MTP | HOLD | needs a new design, not a port |
 | promotion | production serving this stack | OPEN | production still runs its own engine; the int4 plus KV-tier image is not promoted |
@@ -331,7 +331,18 @@ by 0.5.
 
 ## PR #4183, state
 
-Read 2026-11-23 (`gh pr view 4183`): OPEN against `main`, head `5aced6d3e8ea1e5d704958653c4254a9b48f30ff`, 20 files,
+**MERGED 2026-11-27T12:21:23Z** by the maintainer: merge commit `b25ea98de72b708746501b2082a0c77d6932c1eb` on
+upstream `main` (the changelog bullet landed in the merge's own tail commit, as the maintainer's practice is). The
+merged head is `582994e2291711e861068d3d123be8b8a6979c1e` (signed), 27 files: the 20-file kernel/contract diff plus
+the follow-ups the merge carried — the `int4-contract` runner verb (`59c8eead1a`), the gate/up allowance without the
+sums' second count (`09abf041bd`), its epilogue-implied form and gate 4's proof (`535f3f8ff8`), the three planted
+controls and scalar model (`ed39d049d7`), the run file's rename and the launches' compiler usage (`7c06ea10e4`,
+`5b69e6d5e2`, `c5ea895045`), the kernel's shared-primitive switch (`522d4cf25e`) and one maintainer follow-up
+(`7a4e9481d9`, cuda/int4 sizes from the active context's device). Nothing below this paragraph is pre-merge state;
+it is kept because the device receipts and the partial-registry record are still the evidence of record for what
+the merged code passed, and the loader note (`zig/src/cuda/int4.zig:224-229`) is what `7a4e9481d9` settled.
+
+Pre-merge record, 2026-11-23 (`gh pr view 4183`): OPEN against `main`, head `5aced6d3e8ea1e5d704958653c4254a9b48f30ff`, 20 files,
 +2,018 / -3, four commits. The maintainer's four asks of 2026-11-21 are answered on that work
 (`docs/receipts/Int4Respond/RESULT.md`):
 
