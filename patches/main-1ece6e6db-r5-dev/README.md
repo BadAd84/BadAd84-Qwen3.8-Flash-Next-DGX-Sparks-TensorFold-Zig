@@ -85,20 +85,21 @@ KV tier on its own budget, and the INT4 drafter arm the int4 package measured (`
 `--prompt-cache-gib 6 --prompt-cache-disk <root> --learn-conversations --learn-gib 60 --learn-daily-gib 200
 --learn-min-free-gib 20`.
 
-The coverage gate against this tree is **green**: the four settings 0021 reads are `dev.env` rows now, each with its
+The coverage gate against this tree is **green**: the five settings the int4 patches read are `dev.env` rows now, each with its
 read site in the register:
 
     python scripts/qwen38/zig/target/env/check-env-coverage.py --table <this tree>/zig/src/platform/environment.zig \
       --dev scripts/qwen38/zig/target/env/dev.env --register scripts/qwen38/zig/target/env/register.env \
       --scopes flashnext,cuda,common
-    coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0, passage-lost off
+    coverage: 103 settings in scope, set 103, missing 0, absent 2, annotations 103, worklist markers 0, passage-lost off
 
 | setting | value | read site |
 |---|---|---|
-| `TF_FLASHNEXT_HEAD_ROW_TILES` | 2 (the engine's default is 1) | `cuda_int4.zig:294` |
-| `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | 1 | `cuda_int4.zig:292` |
-| `TF_FLASHNEXT_INT4_TILE` | 16 (`plan_tile`) | `cuda_int4.zig:156` |
-| `TF_FLASHNEXT_INT4_PROMPT_DOWN` | 1 | `cuda_int4.zig:426` |
+| `TF_FLASHNEXT_HEAD_ROW_TILES` | 2 (the engine's default is 1) | `cuda_int4.zig:297` |
+| `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | 1 | `cuda_int4.zig:295` |
+| `TF_FLASHNEXT_INT4_TILE` | 16 (`plan_tile`) | `cuda_int4.zig:159` |
+| `TF_FLASHNEXT_INT4_PROMPT_DOWN` | 1 | `cuda_int4.zig:443` |
+| `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` | 6, the stream gate 0049 adds (0 = no limit; unmeasured, not in the launcher) | `cuda_int4.zig:420` |
 
 The register's two `retired` marks for `TF_FLASHNEXT_HEAD_ROW_TILES` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` are gone,
 and `dev.env`'s own citations pass (`dev-env: 0 setting(s) without a citation`).

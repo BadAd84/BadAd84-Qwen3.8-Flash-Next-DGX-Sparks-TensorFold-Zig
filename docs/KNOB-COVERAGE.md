@@ -26,7 +26,9 @@ scopes: 0021 adds four `flashnext` rows (`environment.zig:84-87`), and all four 
 `TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's defaults (debt). The gate on that applied tree prints
 `coverage: 99 settings in scope, set 99, missing 0, absent 2, annotations 6, worklist markers 0, passage-lost off`
 (`work/DevEnvComp/READERS.md`). The per-row tables below are classified against the fp4 tree named above, not that
-composition.
+composition. The stream gate added 2026-11-26 (0049) is a fifth `flashnext` row,
+`TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, 0 = no limit): stated in `dev.env` and unmeasured, since OTS-42
+ran the lever ungated.
 
 ## Counts
 
