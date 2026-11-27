@@ -25,7 +25,7 @@ two rows above say otherwise (`RECORD.md` has the per-patch verdict), and `git l
 
 ## Absorbed on main after this base: retire at the next re-seat, do not re-add
 
-Eight more units landed upstream through 2026-11-26 — four through 2026-11-21 and four since, the #4799/#4801
+Seven more units landed upstream through 2026-11-26 — four through 2026-11-21 and three since, the #4801
 and #4075/#3523 landings recorded in `docs/UPSTREAM-WATCHLIST.md` — and the int4 kernel merge of 2026-11-27 added
 five more rows below them. Each is still a patch of this series because the
 base predates its merge; the next re-seat onto a base that contains the commit retires it.
@@ -36,7 +36,6 @@ base predates its merge; the next re-seat onto a base that contains the commit r
 | 0011 | vision tower linears decoded at load, image rows up to 16,384 | `174cfff34` (2026-11-20) | #3727 | Retire 0011 at the next re-seat onto a base that contains `174cfff34`. Do not re-add it. |
 | 0017 and its contract 0019 | lane calls split over K on a cluster run on the fused form, and the kernel contract that gates it | `308d5e1fd` (2026-11-21) | #3475 | Retire both at the next re-seat onto a base that contains `308d5e1fd`. Do not re-add them. |
 | 0004, the gather-early half only | one pooled n-gram gather for every row a shared pass needs | `69e4d0f04` (2026-11-21) | #4009 | Retire the gather-early half at the next re-seat onto a base that contains `69e4d0f04`, keeping the rest of 0004: its row cache and draft-ahead are in no upstream commit, so 0004 is NOT absorbed as a whole. Do not re-add the half. |
-| 0018 | the prompt read-out fusion code and its environment row, defaulting on | `9edf2f89d` (2026-11-24, merged as `9edf2f89d45b3620c9b65195e802530250a6f09e`) | #4799 | Our own commit landed; the name check at the re-seat onto a base containing `9edf2f89d` decides whether the fusion code matches (retire 0018 whole) or only its default line retires. Do not re-add what the name check retires. |
 | 0008, the `part`-sizing piece only | the MTP head's `fc_h` lane sized for its own `part` rows, with its part-rows test | `cb440a086` (2026-11-24T15:15Z, merged as `cb440a086f42590d4e22190fc1dabe1e0d7f3890`) | #4801 | Retire the `part`-sizing piece at the re-seat onto a base containing `cb440a086`, if the merged code matches it. The shared-direct write-back and `TF_FLASHNEXT_HEAD_PIECE` stay — no upstream commit carries either, so 0008 is NOT retired whole. Do not re-add the piece. |
 | 0001, the copy-window piece | a lone stream's copy window takes the width the boot check proves | `1b3798b4f` (read 2026-11-26; merged after 2026-11-24T18:37Z) | #4075 | 0001 already carries PR #4075's own shape (`README.md:30-31`); the name check at the re-seat onto a base containing `1b3798b4f` retires that piece. Do not assume whole-patch absorption before the check. |
 | 0035 | config-driven top-k and shared expert width | `6811c379d` (read 2026-11-26; merged after 2026-11-24T18:37Z) | #3523 | By name only: 0035 is the composition's shared-width fix. The name check at the re-seat onto a base containing `6811c379d` decides whether its text retires; if it does not, keep 0035. Do not assume whole-patch absorption before the check. |
@@ -45,3 +44,12 @@ base predates its merge; the next re-seat onto a base that contains the commit r
 | 0031 (`int4-gateup-allowance`) | the gate/up allowance without the sums' second count, and the epilogue-implied form with gate 4's proof | `09abf041bd` and `535f3f8ff8` inside the same merge | #4183 | Retire 0031 at the same re-seat after the name check confirms `int4_ref.zig`'s merged text is the tightened derivation. Do not re-add it. |
 | 0032 (`int4-controls-allowances`) | the epilogue's scalar model, the three planted controls on the gate/up form, and `docs/int4-contract-allowances.md` | `ed39d049d7` inside the same merge | #4183 | Retire 0032 at the same re-seat; the merge adds `zig/tests/cuda/int4_controls.zig` and upstream's own `docs/int4-contract-allowances.md`, so our copy of that doc drops with the patch. Do not re-add it. |
 | 0021 (`int4-autoround`), the kernel half only | `zig/kernels/cuda/fn_int4.cu` and its registrations (`zig/build/cuda_kernels.zig`, `zig/build/cuda.zig`, `zig/src/cuda/kernels.zig` rows) | `9b3165e7df` and `522d4cf25e` inside the same merge, plus the maintainer's `7a4e9481d9` (device from the active context) | #4183 | Retire only the kernel-and-registration hunks at the same re-seat. 0021 is NOT absorbed as a whole: the family caller, `zig/src/families/flashnext/cuda_int4.zig` and its four settings stay ours — upstream's merged `zig/src/cuda/int4.zig` reads no setting (`TF_FLASHNEXT_INT4_TILE`, `TF_FLASHNEXT_INT4_PROMPT_GATE_UP`, `TF_FLASHNEXT_HEAD_ROW_TILES` were dropped upstream, not routed), so the `dev.env` rows stay live while the caller survives. The 0022/0033/0040/0045 pin rows the merge re-pinned regenerate at the re-seat as usual. Do not re-add the kernel hunks. |
+
+## Not retired: 0018 (`readout-fuse`) — corrected 2026-11-27 (OTS-185)
+
+An earlier row here said #4799 (`9edf2f89d`) retires 0018. It does not. #4799 only made #3413's
+`TF_FLASHNEXT_READOUT_FUSED` the default (the prompt pass's BF16 read-out on two fused tiles, `flashnext_hcn.cuh`).
+0018 is a different lever: `TF_FLASHNEXT_READOUT_FUSE` folds the decode read-out's reduce and mix into its two products
+(`tf_qmmf_hcact_*` and the up-mix epilogue in `qmmf.cu`/`qmmf_body.cuh`). `upstream/main` `d5263b9af` has no
+`READOUT_FUSE`, `hcact` or `TF_QMMF_HCACT` anywhere, so 0018 stays a patch of this series until it is upstreamed
+(the maintainer asked for it on #3413). Do not drop it at a re-seat.
