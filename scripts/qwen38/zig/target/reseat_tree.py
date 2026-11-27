@@ -36,8 +36,17 @@ def main():
         R.git(tree, "update-index", "--cacheinfo", f"100644,{cl_blob},CHANGELOG.md", env=env2)  # the changelog is reseat.py's, not a merge
         chain.append(R.git(tree, "write-tree", env=env2).strip())
     prev = R.git(tree, "rev-parse", "HEAD^{tree}").strip()
+    skips = {}  # skip.txt in the resolvers dir: "NNNN reason" a patch upstream absorbed whole (or a hold); it is not carried
+    sk = os.path.join(resolvers, "skip.txt")
+    if os.path.exists(sk):
+        for line in open(sk):
+            if line.strip() and not line.startswith("#"): skips[line.split()[0]] = line.strip()
+    skipped_bullets = set()
     for n, p in enumerate(patches, 1):
         name = os.path.basename(p)
+        if name[:4] in skips:
+            skipped_bullets |= set(R.our_bullets(R.old_changelog(tree, old, patches, n - 1), R.old_changelog(tree, old, patches, n)))
+            print(f"{name}: SKIPPED ({skips[name[:4]][5:90]})"); continue
         mt = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", "-z", f"--merge-base={chain[n-1]}", prev, chain[n]],
                             cwd=tree, capture_output=True)
         parts = mt.stdout.split(b"\0")
@@ -57,7 +66,7 @@ def main():
             if os.path.exists(fp) and "<<<<<<< " in open(fp, encoding="utf-8", errors="replace").read(): left.append(f)
         if left:
             print(f"{name}: STOPS on {head[:9]}: conflicts left in {' '.join(left)}"); return 3
-        R.write_changelog(tree, new_cl, R.our_bullets(old_cl, R.old_changelog(tree, old, patches, n)))
+        R.write_changelog(tree, new_cl, [b for b in R.our_bullets(old_cl, R.old_changelog(tree, old, patches, n)) if b not in skipped_bullets])
         others = [f for f in R.git(tree, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if f]
         if others: R.git(tree, "add", "--", *others)
         R.git(tree, "add", "-A")
