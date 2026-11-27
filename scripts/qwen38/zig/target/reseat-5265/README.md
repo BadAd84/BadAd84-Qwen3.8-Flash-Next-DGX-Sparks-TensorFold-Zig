@@ -16,3 +16,9 @@ Status: 0001-0003 seated. Resolution notes:
 - 0003: upstream moved the attention cache writes to `cuda_batch_cache.zig`; the fp8 branch is ported there and
   `cuda_batch.zig` keeps only `const fp8`.
 Audit invariant (shared_stop / sharedRule() / busy() absent from cuda_lanes_draft.zig) is checked at the end.
+
+## Hold: 0046 draft-head-int4 and 0047 draft-head-int4-pins are NOT carried (EM, from the OTS-114 REJECT receipt)
+They break the native build (two zig 0.17.0 type defects) and exactness (0/6 on every draft-head arm; isolated to 0046's
+chunked expert staging). Being dropped from `main` under OTS-128; a fixed 0046 returns later as a fresh package.
+The re-seated series skips both; 0048/0049 must be checked for dependence on them when seated, and the drop is
+recorded in the new composition's RECORD.md.
