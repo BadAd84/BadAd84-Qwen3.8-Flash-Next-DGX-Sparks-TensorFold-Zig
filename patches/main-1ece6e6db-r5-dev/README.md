@@ -73,6 +73,8 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0043 | `round-prof` | a per-part stream-clock profiler (input, attn, readout, moe, head) per pass, behind `TF_FLASHNEXT_PROFILE`, default off |
 | 0044 | `env-prompt-ks-cases` | 0041's two `.cuda` rules' `valid` cases in the environment test (0041's own gate finding) |
 | 0045 | `serving-pins` | the three serving-pin rows 0042 and 0043 moved, regenerated from the merged bytes |
+| 0046 | `draft-head-int4` | the draft head's rows gathered straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafted on `fn_int4.cu`'s dense kernels (`TF_FLASHNEXT_DRAFT_HEAD=int4`; `affine4` stays the default, `bf16` the exact rows), and the INT4 experts packed on a worker pool a staged chunk at a time |
+| 0047 | `draft-head-int4-pins` | 0046's five `gradient-serving.tsv` rows (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), regenerated from the merged bytes |
 
 ## The serve shape, and the env and launcher that carry it
 
