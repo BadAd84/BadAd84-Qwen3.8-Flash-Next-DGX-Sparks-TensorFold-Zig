@@ -20,7 +20,7 @@ main whose message names the pull request. Refreshed 2026-11-27: #4183 merged (s
 | #4801 | Flash Next: the MTP head's `fc_h` lane sizes to its own `part` rows | 2026-11-24T15:15Z | `cb440a086f42590d4e22190fc1dabe1e0d7f3890` |
 | #4075 | a lone stream's copy window takes the width the boot check proves | after 2026-11-24T18:37Z, read 2026-11-26 | `1b3798b4f` |
 | #3523 | config-driven top-k and shared expert width | after 2026-11-24T18:37Z, read 2026-11-26 | `6811c379d` |
-| #4183 | an int4 W4A16 kernel for GPTQ group-128 routed experts and the LM head (kernel, host module, contract suite, runner verb, allowances, controls) | 2026-11-27T12:21:23Z | merge `b25ea98de72b708746501b2082a0c77d6932c1eb` (upstream `main` HEAD at merge), head `582994e22917`; retirement rows in `patches/main-1ece6e6db-r5/RETIRED.md` |
+| #4183 | an int4 W4A16 kernel for GPTQ group-128 routed experts and the LM head (kernel, host module, contract suite, runner verb, allowances, controls) | 2026-11-27T12:21:24Z | merge `b25ea98de72b708746501b2082a0c77d6932c1eb` (upstream `main` HEAD at merge), PR head `b077ac4a0241ba93036c560f2d4effde84981589`; retirement rows in `patches/main-1ece6e6db-r5/RETIRED.md` |
 
 Each absorbed lever is retired from our series at the next re-seat; `patches/main-1ece6e6db-r5/RETIRED.md` carries the
 hunk-level record and the instruction, so nothing is re-added.
@@ -51,5 +51,5 @@ contract suite, the gate corrections and 0041 appended, built as `tensorfold-qwe
 the alternatives an arm can choose.
 
 The recipe's 17 patches (`docs/RECIPE-PATCHES-VS-UPSTREAM.md`) are a porting backlog for the recipe's own 1.1.4 line
-only: our levers are the composition above plus the twelve merged pull requests and the three open ones in the
+only: our levers are the composition above plus the thirteen merged pull requests and the two open ones in the
 tables. The recipe's features are not part of that series.
