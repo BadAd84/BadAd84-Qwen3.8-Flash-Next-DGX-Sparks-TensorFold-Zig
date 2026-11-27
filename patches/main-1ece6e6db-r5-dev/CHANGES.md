@@ -5,7 +5,7 @@ numbering and text, which collisions it resolved, and what it does not carry.
 
 ## 1. The series and its numbering
 
-One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
+One directory of 45 patches, applied in filename order to `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`:
 
 | range | content | source |
 |---|---|---|
@@ -28,10 +28,6 @@ One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0043 | the per-part round profiler behind `TF_FLASHNEXT_PROFILE`, default off | this package (section 10) |
 | 0044 | the prompt-ks rules' valid forms in the environment test | this package (0041's gate finding, section 10) |
 | 0045 | the three serving-pin rows 0042 and 0043 moved | this package (regenerated from the merged bytes, section 3) |
-| 0046 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 11) |
-| 0047 | the serving-pin rows 0046 moved | this package (regenerated from the merged bytes, section 3) |
-| 0048 | the shared expert's stitched [gate; up] weight and early side-stream fork | this package (section 12) |
-| 0049 | the int4 prompt forms' admitted-streams gate, `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, 0 = no limit) | this package (section 13) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -41,15 +37,13 @@ pair, which touches `cuda_mtp.zig` after the INT4 port's line there; then the co
 commits, which are the only patches that add the `int4-contract` verb; then the pins, last, because they hash the
 merged tree; then the source-test corrections the gates forced (0034-0039); and last the pin rows those corrections
 moved (0040), for the same reason 0033 is late. The OTS-34 levers follow 0041 as 0042 and 0043, then 0041's own gate
-finding (0044) and the three pin rows the levers moved (0045), again last for the same reason. OTS-38's direct int4
-draft head and its five pin rows follow as 0046-0047, and OTS-39's shared-expert stitch and early fork is 0048.
+finding (0044) and the three pin rows the levers moved (0045), again last for the same reason.
 
-`REVERTS.allow` records the series' 242 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
-levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them), 25 to
+`REVERTS.allow` records the series' 209 reviewed `check-patch-reverts.py` findings: 102 belong to 0001-0020 (the r5
+levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS.allow` gave them), 23 to
 0021-0040 (the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that
-records it), 2 to 0041, 82 to 0042's removal of the zero-slice module, its test and its bookkeeping (section 10),
-25 to 0046's direct int4 draft head and loader rewrite (section 11), and 8 to 0048's shared-expert stitch and early
-fork (section 12). The checker reads `242 findings, 242 allowed, 0 open, 0 stale`.
+records it), 2 to 0041, and 82 to 0042's removal of the zero-slice module, its test and its bookkeeping (section 10).
+The checker reads `209 findings, 209 allowed, 0 open, 0 stale`.
 
 ## 2. Collision 1: `zig/build/cuda.zig`'s test-step block
 
@@ -424,109 +418,3 @@ untouched.
 open. `cuda_single_slice_test.zig` reuses the emulation scaffolding of the upstream test it replaces
 (`cuda_zero_slice_test.zig`, a file of this tree) with its assertions rewritten for the one-slice contract; nothing
 comes from another project. `docs/PROVENANCE.md` is unaffected.
-
-## 11. 0046-0047: the draft head's int4 coding and the loader's packers
-
-0046 is new content of this package's own: `cuda_int4_gather.zig` (a new file) plus edits to `cuda_mtp_load.zig` (a
-third `Mode`, a pure `modeOf`, the int4 branch and the refusal), `cuda_int4_load.zig` (the `headGather` entry and the
-staged chunk loader), `cuda_int4.zig` (`denseTiles` factored out of `dense`, and the tile test), `cuda_mtp_draft.zig`
-(the coding test), `zig/build/cuda.zig` (the two test steps' filters), `CHANGELOG.md` and `environment_test.zig`'s
-valid list.
-
-The environment test's two entries are the composition's debt rather than 0041's lever: 0041 adds
-`TF_FLASHNEXT_PROMPT_KS_N` and `TF_FLASHNEXT_PROMPT_KS_GROUP` with `scope = .cuda`, and the test's coverage loop skips
-only `dsv41`, `glm` and `flashnext`, so the 41-patch tree failed `test-environment-host` (28 pass, 1 fail) before 0046.
-With the two rows in the list the suite is green; the engine's table and the lever are untouched.
-
-0047 is the pin pair: `cuda_mtp_load.zig` and `cuda_mtp_draft.zig` are rows of
-`zig/tests/fixtures/gradient-serving.tsv`, both regenerated from the merged bytes (mode `raw`, the sha256 of the file's
-bytes).
-
-The lean pair on the 47-patch tree reads `lean: 192 problems, 168 on the base, 24 new`: the 24 are the composition's
-own (0041's five among them) and 0046 adds none. Each new test fails as planted and passes on the patch (`RECORD.md`,
-Checks).
-
-`check-patch-reverts.py` reads `48 patches, 242 findings, 242 allowed, 0 open, 0 stale`: 0046's 25 findings are its
-rewrite of 0021's expert loop and matrix line, 0007's reader line and 0021's and 0027's two step registrations, each
-with its reason in `REVERTS.allow`.
-
-The review gate's finding, and the rework it forced: the checkpoint's draft table is 79,591 ids (79,591 % 8 == 7), not
-the 79,592 the action plan carried, and `fn_int4.cu` reads and writes eight-column tiles, so the first cut's gather
-refused the real list by name at load. 0046 now pads the column list to whole n8 tiles (the last id repeated), keeps
-the matrix's `n` at the logical 79,591, runs the kernel over the padded tiles into a staging buffer sized by the load's
-window and copies the logical columns out (`cuda_batch.zig`'s int4 lane), so the draft rows keep their 79,591 stride
-and the pad column never reaches a draft; `affine4` and `bf16` gather the same ids through the same code, byte for
-byte. The regression tests are the production-shaped pair in section 11's file list: a 79,591-id list's padding and
-logical count, and a 23-id list packing whole tiles and decoding to the checkpoint's rows; both fail on the first
-cut's gather (no padding: `error.BadSlice`) and pass now.
-
-## 12. OTS-39: the shared expert's stitched gate/up and early fork (0048)
-
-0048 stitches the shared expert's `[gate; up]` weights into one `2W×2560` weight at load, so each MoE layer uses one
-`qmmf<3>` GEMM and one `s.mixed` read fewer. The K slices and per-element sums are unchanged. The patch also adds
-`TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0): on one GPU and in a decode window of at most the configured rows, the
-native prefix clears y and forks the shared expert onto its side stream after the `keep.moe_x` copy and before
-`routerMany`. The recording host test drives the real `moeBlockKeep` and proves both the 0 and 6 launch orders. The
-FP8G fused-split and prompt-tile eligibility is OTS-35's separate work and is not claimed here.
-
-The composition rebase preserves OTS-34's tagged `tiles.Result` and profiler and OTS-38's padded direct-int4 lane:
-the removed zero-slice import is not reintroduced, the padded lane returns `.rows`, and the environment valid-case
-lists and serving-pin rows are regenerated from the merged bytes. The new kernel's device record remains the pending
-pattern; fatbin, device exactness and the control-first A/B are OTS-57's GPU work, not host-verified claims.
-
-## 13. OTS-32's follow-on: the int4 prompt forms' admitted-stream gate (0049, 2026-11-26)
-
-OTS-42 qualified 0021's lever on spark6: cold TTFT 8k **+4.72%** / 32k **+4.28%** (thinking off; +5.01% / +4.32% on),
-prefill tok/s +4.89% / +4.57%, RigMark prefill 8K +6.2% / 32K +5.1% / 64K +4.8%, exactness golden 6/6 on 24/24 boots
-and identical decode hashes — with one flag: **C=8 prose decode −1.9%** on both boots. The cause is not understood
-(the E1 window's kernel census is the open question), and the prompt kernels run only in prefill passes, so a stream
-gate cannot be claimed to remove a decode regression. It is the cheap, reversible mitigation the owner asked for: it
-bounds the lever to the regime where the wins were measured clean.
-
-`TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` (default 6, `0` = no limit) is read once per pass (into
-`Pass.prompt_max_streams`) and gates both forms through `promptAllowed(streams, max)`: `gateUpForm` and `downForm`
-take the batch's admitted-stream count as their first argument and fall back to the decode kernels above it. The plan
-and re-plan logic is untouched — a gated call is simply `decode`.
-
-**The count is the batch's admitted lanes, not the MoE pass's `slots`.** `slots` in `cuda_moe_native.run` is the
-constant 6 (top-5 plus the shared expert, `pairs = rows × 6`); a `slots > max` test would never fire at the default and
-would be a disguised global off switch at `max = 5`. The count travels as `Hooks.admitted_streams` →
-`Pass.admitted_streams`:
-
-- `cuda_lanes.zig`'s prompt step counts once, before its three branches: `chunkHooks(last, marks, try
-  chunkStreams(self.lanes.count()))`, and the same hooks value goes to the drafted (`prefillChunk`), rank and
-  single-GPU paths. The drafted path is the production one — `cuda_mtp_ops.prefillChunk` now takes those hooks, so a
-  drafted lane's chunk carries the count instead of the hooks' default 0, which `promptAllowed` reads as "unlimited";
-- `Engine.forward` copies it into `Pass.admitted_streams`; `Engine.round` and `windows` state their lane count;
-- `chunkStreams` and `passStreams` refuse a zero (`error.NoAdmittedStreams`): an unstated count would disable the gate
-  silently, so it fails loudly instead.
-
-**Graph-captured passes.** The form decides which kernels launch, so the eligibility bit is part of the shape a graph is
-held under: `window_graph.Key`, `SharedKey` and `round_graph.Key` each hash it (`int4_prompt`), so a capture recorded at
-one width is never replayed at another. Captured passes are verify windows and decode rounds — lanes times the draft
-depth — so in practice they sit below `prompt_pairs` either way; the bit makes that independent of the bound.
-
-**Registration.** The engine's table (`environment.zig`, `.size`), `docs/environment.md`, `dev.env` (the explicit
-default 6, with its read site) and `register.env` (`debt`: unmeasured, because OTS-42 ran ungated). The live launcher
-does not set it. The strict-env counts move to 40 settings, 13 integers, and 0049's three-line paragraph in
-`docs/KNOB-COVERAGE.md` shifts that file's later citations by +2, which the register carries.
-
-**Tests.** `test-flashnext-int4-prompt-host` runs 31/31:
-- `the int4 prompt forms are gated on the batch's admitted streams` — six admitted streams keep the prompt forms and
-  seven fall back for both gate/up and down; a call four times the prompt threshold at seven streams is still decode
-  (the gate reads streams, not rows); `0` reproduces the ungated decision over the whole pairs table (0, 1, 2,047,
-  2,048, 8,192); below `prompt_pairs` a batch within the gate is decode;
-- `a prompt chunk states its admitted streams and refuses a zero` — `chunkStreams` and the chunk hooks every branch
-  takes; a zero is refused;
-- `a pass states its admitted streams: hooks on a prompt pass, lanes on a round, and never a zero` — `passStreams` on
-  both paths, a zero refused on both;
-- the two graph-key tests, the plan/re-plan test and the original form test.
-
-Mutants killed at their own lines: the gate ignoring the count (`expected error.NoAdmittedStreams, found 0`), the chunk
-hooks dropping it (`expected 7, found 0`), the pass builder ignoring a round's lanes (`expect`), the gate ignoring `0`,
-and the forms ignoring the gate (`expected .decode, found .prompt`). The one device-only line — `run` reading
-`self.admitted_streams` — is not host-reachable; the E1 window's kernel census has to show `int4_prompt_kernel`
-instances at 0 for C=7 with max 6.
-
-**Why a new patch rather than a 0021 edit.** Five later patches (0041, 0042, 0043, 0046, 0048) edit the same files, so
-re-cutting 0021 would cascade their hunks; the gate lands as 0049 and every one of them still applies unchanged.
