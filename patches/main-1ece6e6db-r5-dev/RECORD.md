@@ -2,16 +2,15 @@
 
 ## What this is
 
-Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 45 patches in filename order: the r5
+Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 47 patches in filename order: the r5
 core levers (0001-0020), the INT4 and KV-tier six (0021-0026), the bf16 draft-head pair (0027-0028), the int4
 contract suite with the tolerance branch's three commits (0029-0032), the merged serving pins (0033), the composed-gate
 corrections (0034-0039), the pin rows those corrections moved (0040), the prefill-gap prompt tile (0041), the OTS-34
-levers with 0041's gate finding (0042-0044) and their pins (0045). It is the dev
+levers with 0041's gate finding (0042-0044) and their pins (0045), the direct int4 draft head with the loader's packers and its pins (0046-0047). It is the dev
 engine: the one directory a device build applies, and the one stack whose gates decide whether the dev arm is good.
-The OTS-38/39/32 trio of patches 0046-0049 (`draft-head-int4`, its pins, `shared-gu-fork`, the int4 prompt stream
-gate) came out on 2026-11-27: PR #10's draft-head content broke exactness (OTS-114's spark6 receipt, golden 0/6 on
-every arm) and 0048/0049 were cut on top of it, so all four leave with this drop. Their levers' records stand on
-OTS-39/OTS-32; they re-land through the normal gate when the fixed 0046 returns.
+Patches 0046-0049 came out on 2026-11-27 (OTS-128): PR #10's draft-head content broke exactness (OTS-114's spark6
+receipt, golden 0/6 on every arm). 0046 and 0047 return here repaired (OTS-127: the loader's `chunkLen`, see CHANGES.md
+section 11); 0048 (OTS-39) and 0049 (OTS-32) re-land after it through the normal gate.
 
 Every row of the table below names the source, whether this package edited the text, the measured benefit and the
 evidence file. The source packages and branches are **not deleted**; they stay as provenance and alternatives. Once
@@ -67,6 +66,8 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0043 | this package (OTS-34, the plan's Rank 5) | new file content, the profiler is this package's own | per-part stream-clock attribution (input, attn, readout, moe, head) per pass, behind `TF_FLASHNEXT_PROFILE`, default off; it unlocks symmetric D-vs-P decode and prompt attribution for the next GPU window | `cuda_round_prof_test.zig` (host), this package's gate |
 | 0044 | this package (0041's gate finding) | the test's `valid` cases | 0041 added two `.cuda` rules without a `valid` case, so `test-environment-host` failed on the rule that had none (`environment_test.zig:231`); four cases added, the engine untouched | this package's gate |
 | 0045 | this package (regenerated from the merged bytes) | yes: three pin rows | 0042 and 0043 edit `cuda_batch.zig`, `cuda_batch_state.zig` and `cuda_prompt.zig`, so `pincheck.py` read `files 170 failing 3`; after `work/DevComp/repin.py` (mode `raw`), `files 170 failing 0` and `test-gradient-serving` passes | `zig/tests/fixtures/gradient-serving.tsv`, this package's gate |
+| 0046 | this package (the direct int4 draft head and the loader's packers) | new file content, the lever is this package's own | not measured on a box yet: the draft head's rows are the checkpoint's own GPTQ codes gathered by id list (`TF_FLASHNEXT_DRAFT_HEAD=int4`, default `affine4`, `bf16` exact), padded to whole n8 tiles over a staging buffer so the 79,591 draft rows keep their logical stride, and drafted on `fn_int4.cu`'s dense kernels; the INT4 experts pack on a worker pool a staged chunk at a time with the same bytes; the host gates are green (`~/work/Ots38/out/gate44.log`) and the device A/B is the next window, against the action plan's `+1.5-3.0%` decode at 4-8 streams and `150 s -> ~85 s` boot | `README.md` ("0046"), `work/Ots38/gate44.sh`, `work/Ots38/out/gate44.log` |
+| 0047 | this package (regenerated from the merged bytes) | yes: five pin rows | 0046 edits five pinned serving files (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), so the pin check named them until all five rows were regenerated from the merged bytes; `pincheck.py` then reads `files 170 failing 0` | `README.md` (Gates), `work/Ots38/out/gate44.log` |
 
 ## The tolerance port's outcome
 

@@ -2,7 +2,8 @@
 # apply.sh [--check] TREE - the r5-dev composition, in filename order onto a pristine TensorFold checkout at the base.
 # It is self-contained: 0001-0020 are the r5 series' patches byte for byte, the INT4 and KV-tier six and the bf16
 # draft-head pair follow, then the int4 contract and tolerance patches and the merged serving pins, the prefill tile,
-# and the OTS-34 single-slice and profiler pair with 0041's gate finding and their pins.
+# the OTS-34 single-slice and profiler pair with 0041's gate finding and their pins, and the direct int4 draft head
+# with the loader's packers and its pins.
 # --check proves every patch applies and writes nothing to TREE's files or index: it uses a scratch index.
 set -euo pipefail
 BASE=1ece6e6dbbc073582d50738ce8e73e3c3261a73b
