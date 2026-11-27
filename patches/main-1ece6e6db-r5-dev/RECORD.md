@@ -2,15 +2,17 @@
 
 ## What this is
 
-Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 47 patches in filename order: the r5
+Upstream TensorFold `main` at `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`, then 48 patches in filename order: the r5
 core levers (0001-0020), the INT4 and KV-tier six (0021-0026), the bf16 draft-head pair (0027-0028), the int4
 contract suite with the tolerance branch's three commits (0029-0032), the merged serving pins (0033), the composed-gate
 corrections (0034-0039), the pin rows those corrections moved (0040), the prefill-gap prompt tile (0041), the OTS-34
-levers with 0041's gate finding (0042-0044) and their pins (0045), the direct int4 draft head with the loader's packers and its pins (0046-0047). It is the dev
+levers with 0041's gate finding (0042-0044) and their pins (0045), the direct int4 draft head with the loader's
+packers and its pins (0046-0047), and the shared-expert stitch with its early fork (0048). It is the dev
 engine: the one directory a device build applies, and the one stack whose gates decide whether the dev arm is good.
 Patches 0046-0049 came out on 2026-11-27 (OTS-128): PR #10's draft-head content broke exactness (OTS-114's spark6
-receipt, golden 0/6 on every arm). 0046 and 0047 return here repaired (OTS-127: the loader's `chunkLen`, see CHANGES.md
-section 11); 0048 (OTS-39) and 0049 (OTS-32) re-land after it through the normal gate.
+receipt, golden 0/6 on every arm). 0046 and 0047 returned repaired (OTS-127: the loader's `chunkLen`, see CHANGES.md
+section 11) and 0048 is re-seated onto them as the same 19-file delta (CHANGES.md section 12); 0049 (OTS-32) re-lands
+after it through the normal gate.
 
 Every row of the table below names the source, whether this package edited the text, the measured benefit and the
 evidence file. The source packages and branches are **not deleted**; they stay as provenance and alternatives. Once
@@ -68,6 +70,7 @@ this package is accepted, deleting any of them loses nothing that is not here: t
 | 0045 | this package (regenerated from the merged bytes) | yes: three pin rows | 0042 and 0043 edit `cuda_batch.zig`, `cuda_batch_state.zig` and `cuda_prompt.zig`, so `pincheck.py` read `files 170 failing 3`; after `work/DevComp/repin.py` (mode `raw`), `files 170 failing 0` and `test-gradient-serving` passes | `zig/tests/fixtures/gradient-serving.tsv`, this package's gate |
 | 0046 | this package (the direct int4 draft head and the loader's packers) | new file content, the lever is this package's own | not measured on a box yet: the draft head's rows are the checkpoint's own GPTQ codes gathered by id list (`TF_FLASHNEXT_DRAFT_HEAD=int4`, default `affine4`, `bf16` exact), padded to whole n8 tiles over a staging buffer so the 79,591 draft rows keep their logical stride, and drafted on `fn_int4.cu`'s dense kernels; the INT4 experts pack on a worker pool a staged chunk at a time with the same bytes; the host gates are green (`~/work/Ots38/out/gate44.log`) and the device A/B is the next window, against the action plan's `+1.5-3.0%` decode at 4-8 streams and `150 s -> ~85 s` boot | `README.md` ("0046"), `work/Ots38/gate44.sh`, `work/Ots38/out/gate44.log` |
 | 0047 | this package (regenerated from the merged bytes) | yes: five pin rows | 0046 edits five pinned serving files (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), so the pin check named them until all five rows were regenerated from the merged bytes; `pincheck.py` then reads `files 170 failing 0` | `README.md` (Gates), `work/Ots38/out/gate44.log` |
+| 0048 | this package (OTS-39, the shared-expert stitch and early fork; re-seated onto the repaired 0046/0047) | new file content, the lever is this package's own | the shared expert's `[gate; up]` stitched into one `2W×2560` weight at load (unconditional, output-neutral): 48 `qmmf<3>` launches and half the `s.mixed` reads a round fewer, double the N-tiles; the same K slices and per-element sums as the two weights (`splitK(2W,2560) == splitK(W,2560)` host test) and the device `flashnext-shared` arm holds the act rows and y slot byte-equal at the MXFP8 stage shapes (a layout proof, not the FP8G receipt — the fused N ≥ 2048's further eligibility is OTS-35's qmmf work, not credited here); `TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0, not promoted) forks the shared expert onto its side stream in moeBlock's native prefix BEFORE the router in decode windows of at most N rows on one GPU, proven by the host call-order test (0 and 6 orderings launch-for-launch) | cold-tree host gates (no GPU): `zig fmt --check`, `test-gradient-serving`, `test-environment-host`, `test-kernel-contract`, `test-flashnext-shared-gu-host` 32/32 (incl. the call-order test), `test-cuda-host` 442/442 steps / 7858 of 7903 tests / 45 skipped / 0 failed (the OTS-127 chunked==serial tests among them), `compile-config-server`/`compile-cuda-tests` native and aarch64, env coverage 102/102, `check-launcher-contract`, lean `0 new` against the 47-patch tree; `apply.sh --check` and `apply.sh` 48 patches in order on pristine `1ece6e6d`, applied tree equal to the worked tree file for file; the device receipt (fatbin rebuild, kernel-contract-limits for the pending `fn_shared_swiglu_gu` record, golden 6/6, the A/B) is OTS-57's box work | `zig/tests/cuda/flashnext_shared_tests.zig` (the stitched arm), `zig/src/families/flashnext/cuda_split_lane_test.zig` (the call-order test), `zig/src/families/flashnext/cuda_mixed_experts.zig` (the splitK test), `zig/src/core/contract/flashnext_shared_pending.zig` (the pending record), `docs/receipts/SharedGuFork/README.md`, OTS-39 |
 
 ## The tolerance port's outcome
 

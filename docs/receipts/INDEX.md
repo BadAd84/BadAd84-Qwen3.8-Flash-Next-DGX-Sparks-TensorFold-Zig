@@ -837,7 +837,7 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/SharedDraftsMain/sd_report.py` | `work/SharedDraftsMain/sd_report.py` | `0e06ae544119556d` | (index only) |
 | `docs/receipts/SharedDraftsMain/sd_score.py` | `work/SharedDraftsMain/sd_score.py` | `4c8182888c2750e3` | (index only) |
 | `docs/receipts/SharedDraftsMain/sd_tables.py` | `work/SharedDraftsMain/sd_tables.py` | `ea76e329995aa378` | (index only) |
-| `docs/receipts/SharedGuFork/README.md` | (authored here) | `1de3f6f73bfa0a3d` | `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/SharedGuFork/README.md` | (authored here) | `423d4675054464fc` | `scripts/qwen38/zig/target/env/register.env` |
 
 ## Already tracked elsewhere
 

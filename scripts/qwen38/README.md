@@ -87,14 +87,15 @@ The setting-by-setting verdicts and the ranked worklist are in `docs/KNOB-COVERA
 `zig/target/env/check-dev-env.py` fails on a missing setting, on a value carried only by a note in `register.env`, and
 on a worklist line; `update-env-register.py --defaults-from-tree` builds the worklist.
 
-The composition `patches/main-1ece6e6db-r5-dev` adds four rows to that table, and all four
+The composition `patches/main-1ece6e6db-r5-dev` adds five rows to that table, and all five
 are now stated in `dev.env`: `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's
 served values (read at `zig/src/families/flashnext/cuda_int4.zig:297`/`:504` and `:295`/`:487-488`; every exactness cell
-was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), and `TF_FLASHNEXT_INT4_TILE=16` and
+was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), `TF_FLASHNEXT_INT4_TILE=16` and
 `TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:159`/`:164` and `:443-444`), both still
-unmeasured here. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
-are now `measured`. On the applied composition at this revision (1ece6e6d + 0001-0045) the gate reads
-`coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0,
+unmeasured here, and 0048's `TF_FLASHNEXT_SHARED_EARLY_ROWS=0` (`cuda_batch_state.zig:498`), the early side-stream
+fork, unmeasured and off until its A/B. The register's two old `retired` marks for the first pair were wrong - 0021
+gives both a reader - and are now `measured`. On the applied composition at this revision (1ece6e6d + 0001-0048) the
+gate reads `coverage: 102 settings in scope, set 102, missing 0, absent 2, annotations 102, worklist markers 0,
 passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `work/DevEnvComp/READERS.md`), and
 `check-dev-env.py` reads `dev-env: 0 setting(s) without a citation`.
 

@@ -19,13 +19,16 @@ windows, the prose cells, the tier windows, the int4 windows, the audit), `docs/
 `patches/main-1ece6e6db-r5*` READMEs, `docs/receipts/SpeedAudit/REPORT-kimi.md` and
 `docs/receipts/upsubmit/Triage/`, then reads each setting's own read site in the served tree.
 
-The composition's tree (`patches/main-1ece6e6db-r5-dev` applied to `1ece6e6d`) carries **99** rows in those three
-scopes: 0021 adds four `flashnext` rows (`environment.zig:84-87`), and all four are stated in `dev.env` -
-`TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's served values (measured:
-`docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`) and `TF_FLASHNEXT_INT4_TILE=16` and
-`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's defaults (debt). The gate on that applied tree prints
-`coverage: 99 settings in scope, set 99, missing 0, absent 2, annotations 6, worklist markers 0, passage-lost off`
-(`work/DevEnvComp/READERS.md`). The per-row tables below are classified against the fp4 tree named above, not that
+The composition's tree (`patches/main-1ece6e6db-r5-dev` applied to `1ece6e6d`) carries **102** rows in those three
+scopes: 0021 adds four `flashnext` rows (`environment.zig:84-87`), 0041 adds `TF_FLASHNEXT_PROMPT_KS_N` and
+`TF_FLASHNEXT_PROMPT_KS_GROUP`, and 0048 adds `TF_FLASHNEXT_SHARED_EARLY_ROWS`, and all of them are stated in
+`dev.env` - `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's served values
+(measured: `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), `TF_FLASHNEXT_INT4_TILE=16` and
+`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's defaults (debt), 0041's two at its off defaults
+(`docs/receipts/PrefillKernelPort/MECHANISM.md`), and 0048's at 0, the engine's default (debt,
+`docs/receipts/SharedGuFork/README.md`). The gate on that applied tree prints
+`coverage: 102 settings in scope, set 102, missing 0, absent 2, annotations 102, worklist markers 0, passage-lost off`
+(2026-11-27, forge). The per-row tables below are classified against the fp4 tree named above, not that
 composition.
 
 ## Counts
