@@ -2,7 +2,12 @@
 
 `0001-kv-tier-full-ask.patch` is one commit on `ashhart/TensorFold` main `edb66d7e6d86c5f9de3792d21e72681d8609fda7` (`git am`). It is not posted anywhere. Upstream commit author and signature are set at the Approval Packet step, not here.
 
-Scope: a family that declares no `snap_slots` gets its whole prompt-cache ask as copied rows. One lever, default behaviour unchanged for families that declare slots. Sha256 of the patch: `c9c5834d60b5d9f444fb281e624cba28ff07463cf90a546962cae48218cb13cc`.
+Scope: a family that declares no `snap_slots` gets its whole prompt-cache ask as copied rows. One lever. For a family that declares slots, `split()` keeps its existing split only when at least one slot fits and the named count is positive (`snaps > 0`). When zero slots fit, or zero is named, `split()` now returns the whole cache as copied rows, so that case changes for slot-declaring families too. Sha256 of the patch: `c9c5834d60b5d9f444fb281e624cba28ff07463cf90a546962cae48218cb13cc`.
+
+## Package
+- `0001-kv-tier-full-ask.patch`: the patch.
+- `SHA256SUMS`: `sha256sum` lines for the patch.
+- `apply.sh [--check] TREE`: applies the patch to TREE at `edb66d7e6d86c5f9de3792d21e72681d8609fda7`. `--check` proves it applies and writes nothing to TREE (scratch index). Verifies `SHA256SUMS` first.
 
 ## What the patch changes
 - `zig/src/core/kv_pool.zig`: `split()` returns the whole cache as copied rows when no slot fits or none is declared (it returned `copied = 0`). `Budget.snaps` doc comment.
