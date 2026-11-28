@@ -35,13 +35,13 @@ index 000000000..cb3d69996
 --- /dev/null
 +++ b/zig/src/core/contract/flashnext_shared_pending.zig
 @@ -0,0 +1,13 @@
-+//! The stitched shared expert's SwiGLU: binding-derived launch, compiled usage pending a CUDA receipt.
++//! The stitched shared expert's SwiGLU: binding-derived launch, compiled usage read with cuobjdump -res-usage (nvcc 13.3).
 +const std = @import("std");
 +const registry = @import("registry.zig");
 +
-+/// fn_shared_swiglu_gu's compiled usage is pending a box receipt; visible to device limits meanwhile.
++/// fn_shared_swiglu_gu: sm_80/86/89/120/121 in -Dsm order; sm_121 measured on spark6, the rest by forge's compile (OTS-57).
 +pub const records = [_]registry.CudaRecord{
-+    .{ .launch = .{ .name = "flashnext_hc fn_shared_swiglu_gu", .symbol = "fn_shared_swiglu_gu", .image = "flashnext_hc", .threads = 256 }, .usage = registry.none },
++    .{ .launch = .{ .name = "flashnext_hc fn_shared_swiglu_gu", .symbol = "fn_shared_swiglu_gu", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 } } },
 +};
 +
 +test "the stitched SwiGLU's pending record names its launch" {

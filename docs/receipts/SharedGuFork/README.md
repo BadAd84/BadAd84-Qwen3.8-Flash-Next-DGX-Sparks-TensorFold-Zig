@@ -39,7 +39,10 @@ Two changes to the Flash Next dev engine, authored as
   the row; the engine's own default applies, and the A/B sets it via the env (`PROMOTION-RULES.md`).
 - The new kernel's gate-5 record is the composition's pending pattern
   (`zig/src/core/contract/flashnext_shared_pending.zig`, joined in `registry_joins.zig`'s `cuda_pending`): visible
-  to device limits, compiled usage pending a box receipt via `tf-cuda-test kernel-contract-limits`.
+  to device limits. Its compiled usage is filled (OTS-57): `cuobjdump -res-usage` of `flashnext_hc` built with nvcc 13.3
+  and the `flashnext_hc` fatbin flags for sm_80/86/89/120/121 gives 22/23/23/20/20 regs, 0 static, 0 bound (the same
+  build gives `fn_shared_swiglu` 17/18/18/18/18, equal to its measured record); sm_121's 20 is the spark6 receipt. The
+  box-side `tf-cuda-test kernel-contract-limits` rerun on the exact head is still the device receipt.
 
 ## Host gates run for 0048 (forge, x86-64, Zig 0.17.0, no GPU/nvcc)
 

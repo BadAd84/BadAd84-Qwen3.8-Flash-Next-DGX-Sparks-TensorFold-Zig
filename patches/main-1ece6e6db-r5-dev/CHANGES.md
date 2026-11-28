@@ -488,5 +488,7 @@ apply in order on the repaired base and the resulting tree differs from the pre-
 OTS-127 repair (three files, `cuda.zig`, `cuda_int4_gather.zig`, `cuda_int4_load.zig`) and nothing else. The
 composition rebase preserves OTS-34's tagged `tiles.Result` and profiler and OTS-38's padded direct-int4 lane: the
 removed zero-slice import is not reintroduced, the padded lane returns `.rows`, and the environment valid-case lists
-and serving-pin rows are regenerated from the merged bytes. The new kernel's device record remains the pending
-pattern; fatbin, device exactness and the control-first A/B are OTS-57's GPU work, not host-verified claims.
+and serving-pin rows are regenerated from the merged bytes. The new kernel's device record stays in the pending
+file but now holds its compiled usage (22/23/23/20/20 regs on sm_80/86/89/120/121, 0 static, 0 bound; forge nvcc 13.3
+`cuobjdump -res-usage`, sm_121 equal to the spark6 receipt); the box-side contract rerun, fatbin, device exactness and
+the control-first A/B are OTS-57's GPU work, not host-verified claims.
