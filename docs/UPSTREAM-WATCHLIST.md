@@ -47,6 +47,32 @@ our own patches carry the same fixes, so they retire with it:
 With #4799/#4801 above, the re-seat retires seven units in all (0007, 0011, 0017+0019, 0004's gather-early half,
 0008's part piece, 0001, 0035; 0018 is not among them); `patches/main-1ece6e6db-r5/RETIRED.md` carries the records.
 
+## 2026-11-27: retirements recorded, and ours-only classifications (OTS-211)
+
+Retirements are recorded in `patches/main-1ece6e6db-r5-dev/RETIRED.md`: patch 0039 (upstream `cli_config_test.zig`
+already sets owner-only permissions) and the part-sizing piece of 0008 (#4801, code `1dfcfc6df`, merge `cb440a086`).
+Both drop at the next re-seat.
+
+Ours only, no upstream path (from the OTS-193 classification, checked on upstream main `edb66d7e`):
+
+| patch | why it stays ours |
+|---|---|
+| 0023 kv-tier-fp8 | Upstream has no Flash Next fp8 KV (`cuda_lanes.zig` has no `kv8` option; `cuda_refusal.zig:147` refuses `--kv-cache fp8`), and `CONTRIBUTING.md:130-133` rejects lower-precision caches. Nothing upstream to fix. Revisit only if the format lands upstream. (Senior-confirmed.) |
+| 0046 draft-head-int4 | Upstream draft-head modes are `affine4` (default) and `bf16`; our `int4` keeps the checkpoint's GPTQ codes. No device receipt, so not upstream-ready. |
+
+0036-0038 (INT4 test fixtures), checked on upstream main `51fee3ca7` (2026-11-28):
+
+| patch | verdict | why |
+|---|---|---|
+| 0036 int4-test-fixtures | Ours | Its `cuda_batch.zig` hunk guards our `w.int4` dispatch by group size; upstream's `lane()` (`zig/src/families/flashnext/cuda_batch.zig:127`) has no `int4` or `tail` field on `Q4`, and nothing under `zig/src/families/flashnext/` imports `int4.zig`. Its `cuda_split_lane_test.zig` line (`native.shared_width = wt.moe_w`) is already upstream at the same site, as 0037's is. |
+| 0037 int4-split-fixture-width | Superseded | Its one line is upstream: `dfb333e43` (#3523, 2026-11-25) added `native.shared_width = wt.moe_w` to both `Owned = undefined` fixtures of `cuda_split_lane_test.zig` (lines 285 and 338 on `51fee3ca7`), the second being 0037's hunk. Drop at the re-seat; recorded in `RETIRED.md`. |
+| 0038 int4-lane-fixture-optionals | Ours | It nulls `proj.int4` and `out.int4`, fields only our 0021 adds. |
+
+#4183 (`b25ea98de`, 2026-11-27) merged the kernel `zig/src/cuda/int4.zig` with its contract tests, but no family
+caller: `int4_test.zig` and `cuda/root.zig` are its only importers, and `TF_FLASHNEXT_DRAFT_HEAD` still takes
+`bf16` or `affine4` only. It retires 0029-0032 (`patches/main-1ece6e6db-r5/RETIRED.md` carries those rows) and
+touches none of 0036-0038's premise.
+
 ## 2026-10-25
 
 - Upstream re-tested #34 (`TF_FLASHNEXT_CONFIDENCE=-0.15`) on current main `656879f` / the NVFP4 checkpoint: no
