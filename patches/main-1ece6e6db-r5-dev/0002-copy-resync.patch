@@ -1,5 +1,5 @@
 diff --git a/zig/src/core/lane_host.zig b/zig/src/core/lane_host.zig
-index c0cf7231390f4d994f28fd10520f2eceb4f68c4f..13c0f11604723c813f38679c73bd018c1e723877 100644
+index c0cf723..13c0f11 100644
 --- a/zig/src/core/lane_host.zig
 +++ b/zig/src/core/lane_host.zig
 @@ -38,6 +38,8 @@ pub const LaneHost = struct {
@@ -12,7 +12,7 @@ index c0cf7231390f4d994f28fd10520f2eceb4f68c4f..13c0f11604723c813f38679c73bd018c
      proposers: ?Proposers = null,
      mutex: std.Io.Mutex = .init,
 diff --git a/zig/src/core/lane_stream.zig b/zig/src/core/lane_stream.zig
-index 0c4896dd628cfce333d86e73bce6c59f34632ad0..1f8153969b6981af10474b557b8a9436c87c3598 100644
+index 0c4896d..1f81539 100644
 --- a/zig/src/core/lane_stream.zig
 +++ b/zig/src/core/lane_stream.zig
 @@ -33,7 +33,12 @@ pub fn open(h: *LaneHost, job: *Job) bool {
@@ -30,7 +30,7 @@ index 0c4896dd628cfce333d86e73bce6c59f34632ad0..1f8153969b6981af10474b557b8a9436
      job.stream = lanes.Stream.init(h.gpa, .{
          .id = "request",
 diff --git a/zig/src/core/lanes/config.zig b/zig/src/core/lanes/config.zig
-index 09df22cb2bd86c90db11e2637ad02c3c7d81cd69..b1da154a02ffc73767d8aaedffb43a2599acf90b 100644
+index 09df22c..b1da154 100644
 --- a/zig/src/core/lanes/config.zig
 +++ b/zig/src/core/lanes/config.zig
 @@ -115,8 +115,17 @@ pub const Config = struct {
@@ -63,7 +63,7 @@ index 09df22cb2bd86c90db11e2637ad02c3c7d81cd69..b1da154a02ffc73767d8aaedffb43a25
  
  test "shared cost consumer: lone measured windows stay out of shared MTP prices" {
 diff --git a/zig/src/core/lanes/engine.zig b/zig/src/core/lanes/engine.zig
-index e29b22022c5e195b5dab30c8f9db9b9a07c3ef33..c60924bc739df6462f4482482dc273003e1b1ebb 100644
+index e29b220..c60924b 100644
 --- a/zig/src/core/lanes/engine.zig
 +++ b/zig/src/core/lanes/engine.zig
 @@ -297,10 +297,7 @@ pub const Engine = struct {
@@ -79,7 +79,7 @@ index e29b22022c5e195b5dab30c8f9db9b9a07c3ef33..c60924bc739df6462f4482482dc27300
                      if (p.lanes) |l| if (s.odds != null) s.observeLanes(l, path);
                      const ds = try accept.depths(a, parents);
 diff --git a/zig/src/core/lanes/proposer.zig b/zig/src/core/lanes/proposer.zig
-index 127dbe450e1b3fa396db796fc8aa95beeee92148..3cf52b55dfbe14a4f9375fad7cac3eadbc0c72c1 100644
+index 127dbe4..3cf52b5 100644
 --- a/zig/src/core/lanes/proposer.zig
 +++ b/zig/src/core/lanes/proposer.zig
 @@ -59,6 +59,20 @@ pub const Params = struct {
@@ -349,7 +349,7 @@ index 127dbe450e1b3fa396db796fc8aa95beeee92148..3cf52b55dfbe14a4f9375fad7cac3ead
      const gpa = std.testing.allocator;
      var s = try SuffixLookup.init(gpa, .{ .ngram = 3, .min_match = 4 });
 diff --git a/zig/src/core/lanes/stream.zig b/zig/src/core/lanes/stream.zig
-index 00faf77038f00ee7da12337e74ff2b5cbfe18d42..28a70920f0bd1abc2ce952ced9bc7349c972007d 100644
+index 00faf77..28a7092 100644
 --- a/zig/src/core/lanes/stream.zig
 +++ b/zig/src/core/lanes/stream.zig
 @@ -250,6 +250,7 @@ pub const Stream = struct {
@@ -369,7 +369,7 @@ index 00faf77038f00ee7da12337e74ff2b5cbfe18d42..28a70920f0bd1abc2ce952ced9bc7349
      }
  
 diff --git a/zig/src/core/lanes/windows.zig b/zig/src/core/lanes/windows.zig
-index 7d8bced68be37557ae50fe4ec90bc1cbd526d7b2..127f607b3016d198d1401ae6396b789dca25ade6 100644
+index 7d8bced..3e73e53 100644
 --- a/zig/src/core/lanes/windows.zig
 +++ b/zig/src/core/lanes/windows.zig
 @@ -213,7 +213,8 @@ fn headTrunk(e: *Engine, s: *Stream, p: Plan, levels: usize) !?fill.Trunk {
@@ -382,7 +382,7 @@ index 7d8bced68be37557ae50fe4ec90bc1cbd526d7b2..127f607b3016d198d1401ae6396b789d
      const most = @min(@as(i64, width), s.draftRoom() - 1);
      if (s.proposer) |p| if (!e.alone or e.cfg.lone_copies) {
          // a priced proposer's drafts are as it gives them, its none too: no width, length or match gate, no Recall
-@@ -463,6 +464,21 @@ pub fn observeCopied(e: *const Engine, s: *Stream, recalled: bool, kept: usize,
+@@ -463,6 +464,23 @@ pub fn observeCopied(e: *const Engine, s: *Stream, recalled: bool, kept: usize,
      s.copied_broke[i] = copy_decay * s.copied_broke[i] + @as(f64, @floatFromInt(@intFromBool(kept < offered)));
  }
  
@@ -392,6 +392,8 @@ index 7d8bced68be37557ae50fe4ec90bc1cbd526d7b2..127f607b3016d198d1401ae6396b789d
 +    s.copy_prompt = if (at) |x| x <= s.prompt_len else false;
 +    if (!e.alone and !(e.cfg.copy_shared and s.copy_prompt)) return;
 +    const width = s.copy_width orelse e.cfg.first_copy;
++    // The ramp is the state rule, not a cap: max_copy derives as exact_width - 1, and the lone ramp takes
++    // min(max_copy, 2 * width + 1), held at that boundary by the rampCopy tests below.
 +    s.copy_width = if (kept == offered) switch (e.cfg.copy_ramp) {
 +        .double => @min(e.cfg.max_copy, 2 * width + 1),
 +        .jump => e.cfg.max_copy,
@@ -404,7 +406,7 @@ index 7d8bced68be37557ae50fe4ec90bc1cbd526d7b2..127f607b3016d198d1401ae6396b789d
  /// A context copy's appended rows: each its parent's chance times the stream's copy rate; the drafts keep their own.
  fn planChances(e: *Engine, p: Plan, n: usize) ![]const f64 {
      if (!p.context_copy or p.branch_from == 0 or p.parents == null or n < p.branch_from) return nodeChances(e, p.stream, n);
-@@ -533,6 +549,55 @@ test "a copy is trusted after a long match, or out of the prompt early in the re
+@@ -533,6 +551,55 @@ test "a copy is trusted after a long match, or out of the prompt early in the re
      try std.testing.expect(!trustedCopy(&s)); // out of the prompt, past the reply's first tokens
  }
  
@@ -461,7 +463,7 @@ index 7d8bced68be37557ae50fe4ec90bc1cbd526d7b2..127f607b3016d198d1401ae6396b789d
  pub fn nodeChances(e: *Engine, s: *Stream, n: usize) ![]const f64 {
      const a = e.arena.allocator();
 diff --git a/zig/src/native/cuda_startup_phase.zig b/zig/src/native/cuda_startup_phase.zig
-index 6a680b3efb5fc0b4e05fbc90da97e95d90fdead4..722d186f1fb51ae609c1f2fc0c3257d6e6c1293b 100644
+index 6a680b3..722d186 100644
 --- a/zig/src/native/cuda_startup_phase.zig
 +++ b/zig/src/native/cuda_startup_phase.zig
 @@ -6,8 +6,34 @@ const lanes = @import("lanes");

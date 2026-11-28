@@ -105,7 +105,6 @@ ROWS = [
     ("TENSORFOLD_SEED_SALT", "common", "count", "debt", "0", SRC + "/zig/src/server/serve.zig:106", "seeds are unsalted (the engine's 0 default); production does not salt them"),
     ("TENSORFOLD_VISION_PYTHON", "common", "path", "debt", "python3", SRC + "/zig/src/server/vision.zig:99", "the helper runs the image's python3; the engine default"),
     ("TENSORFOLD_VISION_SELFTEST", "common", "presence", "inert", "", SRC + "/zig/src/server/vision.zig:139", "no self-test hash is demanded at helper start; off by absence"),
-    ("TENSORFOLD_WARM_DELAY_MS", "common", "count", "inert", "200", SRC + "/zig/src/native/cuda.zig:318", "warm turns are off (TENSORFOLD_WARM_TURNS=0), so the delay never acts; 200 ms is the engine default"),
     ("TENSORFOLD_WARM_ROWS", "common", "count", "inert", "4096", SRC + "/zig/src/native/cuda.zig:319", "as above: warm turns off; 4096 rows is the engine default"),
     ("TF_CUDA_DEVICE", "cuda", "count", "absent", "", SRC + "/zig/src/native/cuda.zig:37", "the recipe launcher cannot pass TF_CUDA_* names; the engine's device default is GPU 0"),
     ("TF_FLASHNEXT_ATTN_MULTI", "flashnext", "count", "debt", "5", SRC + "/zig/src/families/flashnext/cuda_engine.zig:691", "from 5 streams the shared rounds' attention runs one launch a kernel (multi_graphs 4 + 1), the engine default; an fp8 KV cache would turn it off, and production runs fp8"),
@@ -156,7 +155,6 @@ ROWS = [
     ("TF_FLASHNEXT_QSA_SPLIT_KEYS", "flashnext", "count", "debt", "65536", SRC + "/zig/src/families/flashnext/cuda_engine.zig:752", "the two-rank split threshold; default 65536"),
     ("TF_FLASHNEXT_QSA_TILES_FROM", "flashnext", "count", "debt", "8192", SRC + "/zig/src/families/flashnext/cuda_engine.zig:749", "the tiles path from 8192 blocks; default 8192"),
     ("TF_FLASHNEXT_ROCE", "flashnext", "bool", "inert", "1", SRC + "/zig/src/families/flashnext/cuda_comm.zig:65", "the RoCE transport for the two-rank comm; this serve is one rank"),
-    ("TF_FLASHNEXT_ROCE_MAX", "flashnext", "count", "inert", "524288", SRC + "/zig/src/families/flashnext/cuda_comm.zig:145", "the RoCE message cap; unused at one rank, 524288 is the default"),
     ("TF_FLASHNEXT_SHARED_SIDE", "flashnext", "bool", "debt", "1", SRC + "/zig/src/families/flashnext/cuda_engine.zig:661", "the shared expert beside the routed experts; default on"),
     ("TF_FLASHNEXT_WB_NORM", "flashnext", "bool", "debt", "1", SRC + "/zig/src/families/flashnext/cuda_engine.zig:739", "the fused write-back norm; default on where the kernel set has it"),
     ("TF_FLASHNEXT_YARN_RAMP_POSITIONS", "flashnext", "text", "absent", "", SRC + "/zig/src/families/flashnext/cuda_rope.zig:127", "the checkpoint's rope supplies the ramp positions; absent is the default (read at cuda_native.zig:333)"),
@@ -214,7 +212,10 @@ def main() -> int:
         return 1
     live = live_values()
     oracle = set((ROOT / EVID / ORACLE).read_text().split())
-    expected = oracle | EXTRA_HELPER
+    # Two strings the binary carries name readers that cannot act in the recorded production shape; they are
+    # held out of the rows, and check-prod-rows.py re-proves each against the copied read site (UNREACHABLE).
+    held_out = {"TENSORFOLD_WARM_DELAY_MS", "TF_FLASHNEXT_ROCE_MAX"}
+    expected = (oracle | EXTRA_HELPER) - held_out
     if set(names) != expected:
         print(f"gen: rows {len(names)} != oracle {len(oracle)} + helper: "
               f"missing {sorted(expected - set(names))} extra {sorted(set(names) - expected)}")
@@ -237,9 +238,12 @@ def main() -> int:
         "# branch tree at 5c3e3e29 file for file (1640 files, 0 differences; docs/receipts/ProdEnvAudit/RESULT.md).",
         "#",
         "# That engine has NO settings table (no zig/src/platform/environment.zig in its 1,743-entry source tar (1,640 files)), so the",
-        "# table is DERIVED from its read sites: docs/receipts/ProdEnvAudit/prod-settings-table.zig holds the 118 names",
-        "# the served binary carries (116 TF_/TENSORFOLD_ strings) plus the vision helper's TENSORFOLD_VIDEO_TOKENS and",
-        "# TENSORFOLD_VISION_WEIGHTS. Section 1 is what the live launcher carries (the 54-name container environment",
+        "# table is DERIVED from its read sites: docs/receipts/ProdEnvAudit/prod-settings-table.zig holds the names",
+        "# the record states. The served binary's 116 TF_/TENSORFOLD_ strings carry two more (TENSORFOLD_WARM_DELAY_MS",
+        "# and TF_FLASHNEXT_ROCE_MAX) whose readers cannot act in the recorded production shape; the proof, and the",
+        "# check that keeps it true, is UNREACHABLE in docs/receipts/ProdEnvAudit/check-prod-rows.py. The vision",
+        "# helper's TENSORFOLD_VIDEO_TOKENS and TENSORFOLD_VISION_WEIGHTS complete the set. Section 1 is what the live",
+        "# launcher carries (the 54-name container environment",
         "# captured 2026-11-24 in docs/receipts/ProdEnvAudit/live-env.txt); section 2 states every other name at its",
         "# own default, taken from the read site cited above each row. Verdicts live in register.env, tagged `prod`.",
         "#",
@@ -256,8 +260,9 @@ def main() -> int:
     table = [
         "// DERIVED settings table for the production engine (tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7).",
         "// The zmerge8 tree has NO zig/src/platform/environment.zig: its settings are raw reads, so this table is",
-        "// derived by docs/receipts/ProdEnvAudit/gen.py from the served binary's own name strings (116, captured by",
-        "// the parity window's phase-0 strings scan) plus the vision helper's TENSORFOLD_VIDEO_TOKENS. Every row's",
+        "// derived by docs/receipts/ProdEnvAudit/gen.py from the served binary's own name strings (captured by",
+        "// the parity window's phase-0 strings scan) plus the vision helper's TENSORFOLD_VIDEO_TOKENS; two strings",
+        "// whose readers are unreachable in the recorded shape are held out, proven in check-prod-rows.py. Every row's",
         "// read site is cited in prod.env and checked by docs/receipts/ProdEnvAudit/check-prod-rows.py. Do not hand",
         "// edit: regenerate with `python docs/receipts/ProdEnvAudit/gen.py`.",
         "",

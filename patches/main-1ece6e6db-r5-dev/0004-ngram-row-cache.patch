@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 2fef61318b0efb2e6e766428e6fa2d7816fdbe6d..6155be4fd3ac200ad150f7b0a716b85a8f610ca5 100644
+index 2fef613..6155be4 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -18,6 +18,10 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
@@ -14,7 +14,7 @@ index 2fef61318b0efb2e6e766428e6fa2d7816fdbe6d..6155be4fd3ac200ad150f7b0a716b85a
  - Web: the LibreChat and AnythingLLM Docker Connect examples keep the configured remote engine URL, with its scheme, hostname, port and proxy prefix; local loopback examples still use the Docker host alias and away examples the Web relay (#3843, fixes #3839). Thanks to @AIFlowML.
  
 diff --git a/docs/recipes/flash-next-cuda.md b/docs/recipes/flash-next-cuda.md
-index c8b9bf8ab78e32846952f09946a41213147d5c02..3e18e9db927b08658eed5d889092e1c81f7ccd73 100644
+index c8b9bf8..3e18e9d 100644
 --- a/docs/recipes/flash-next-cuda.md
 +++ b/docs/recipes/flash-next-cuda.md
 @@ -71,6 +71,15 @@ On Linux these rows use positional reads by default; `TF_FLASHNEXT_PLE_IO=mmap`
@@ -34,7 +34,7 @@ index c8b9bf8ab78e32846952f09946a41213147d5c02..3e18e9db927b08658eed5d889092e1c8
  
  Raw completion prompts of at least 16 tokens gain a kept end mark after they have been served once, when the
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 0c1062119a8842848e2f6fa841594cdfb0879672..707b95d6f7470baddfc0f461557829e9e3e6a21f 100644
+index 85c721b..348fe3b 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -93,6 +93,7 @@ pub const scoreBytes = parts.scoreBytes;
@@ -57,7 +57,7 @@ index 0c1062119a8842848e2f6fa841594cdfb0879672..707b95d6f7470baddfc0f461557829e9
                      if (!self.staged) {
 diff --git a/zig/src/families/flashnext/cuda_batch_gather_log.zig b/zig/src/families/flashnext/cuda_batch_gather_log.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..b806a38e5563b6173d35a4dd28f1550bd4c2a66c
+index 0000000..b806a38
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_batch_gather_log.zig
 @@ -0,0 +1,34 @@
@@ -96,7 +96,7 @@ index 0000000000000000000000000000000000000000..b806a38e5563b6173d35a4dd28f1550b
 +    return null;
 +}
 diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
-index dc9168f6a47a59f021c4c2c7d46e7cbbad7c167f..def247c74a15463e9ed15ce5932eac06a56b2309 100644
+index dc9168f..def247c 100644
 --- a/zig/src/families/flashnext/cuda_batch_state.zig
 +++ b/zig/src/families/flashnext/cuda_batch_state.zig
 @@ -5,6 +5,7 @@ const cuda = @import("cuda");
@@ -116,7 +116,7 @@ index dc9168f6a47a59f021c4c2c7d46e7cbbad7c167f..def247c74a15463e9ed15ce5932eac06
          for (g.lanes) |l| {
              g.ngram.rows(l.seq.history[0..], g.ids[row0..][0..l.rows], g.emb[row0 * dims ..][0 .. l.rows * dims], g.xs[row0 * (dims / 32) ..][0 .. l.rows * (dims / 32)]) catch |err| {
 diff --git a/zig/src/families/flashnext/cuda_chunk.zig b/zig/src/families/flashnext/cuda_chunk.zig
-index c6af34e07f5908c0e952b0888e9d9fb7b6ff6a42..4f20504b7009f107d0e7c3d89ddd29ca747cc58c 100644
+index c6af34e..4f20504 100644
 --- a/zig/src/families/flashnext/cuda_chunk.zig
 +++ b/zig/src/families/flashnext/cuda_chunk.zig
 @@ -2,6 +2,7 @@
@@ -181,7 +181,7 @@ index c6af34e07f5908c0e952b0888e9d9fb7b6ff6a42..4f20504b7009f107d0e7c3d89ddd29ca
 +}
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..d43fb985771cb52a5daaf39768ef36a7d6fa428a
+index 0000000..d43fb98
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -0,0 +1,43 @@
@@ -229,7 +229,7 @@ index 0000000000000000000000000000000000000000..d43fb985771cb52a5daaf39768ef36a7
 +    return sys.environment.read(bool, "TF_FLASHNEXT_GATHER_LOCK_SCALES", false);
 +}
 diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
-index ef371435df74475d62edcec1fb9d88710c73ce28..6560eb21a0855d988b89bb3760e5129020b3015e 100644
+index 48512ba..c68c8cf 100644
 --- a/zig/src/families/flashnext/cuda_lanes.zig
 +++ b/zig/src/families/flashnext/cuda_lanes.zig
 @@ -7,6 +7,7 @@ const weights = @import("cuda_prompt_wt.zig");
@@ -271,7 +271,7 @@ index ef371435df74475d62edcec1fb9d88710c73ce28..6560eb21a0855d988b89bb3760e51290
              }
          }
 diff --git a/zig/src/families/flashnext/cuda_lanes_draft.zig b/zig/src/families/flashnext/cuda_lanes_draft.zig
-index bfe367798b3c1f175dc3de09365a543317360d2b..cff8b4f4b39b6a547e39a775df204d0c833d4354 100644
+index bfe3677..cff8b4f 100644
 --- a/zig/src/families/flashnext/cuda_lanes_draft.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_draft.zig
 @@ -4,6 +4,18 @@ const lanes = @import("lanes");
@@ -323,7 +323,7 @@ index bfe367798b3c1f175dc3de09365a543317360d2b..cff8b4f4b39b6a547e39a775df204d0c
  }
  
 diff --git a/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig b/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
-index f6f05e0d77257bd4c1050d2151d979db205bd241..9188a5a45a138fe4a7151a868aebfcaf95e6f5df 100644
+index f6f05e0..9188a5a 100644
 --- a/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
 @@ -67,7 +67,7 @@ test "Flash Next nonfinite: draftMany drives two lanes through the actual shared
@@ -354,7 +354,7 @@ index f6f05e0d77257bd4c1050d2151d979db205bd241..9188a5a45a138fe4a7151a868aebfcaf
          for (outs) |out| try t.expectEqual(@as(usize, 4), out.n);
          if (side == 1) {
 diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
-index daa897c7d59c5b556265c1cecc19cbcf8b844ac1..f5f9811a1707cfb7075732bfe0533747292f83b6 100644
+index e2b66f8..fe15846 100644
 --- a/zig/src/families/flashnext/cuda_mtp_ops.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
 @@ -13,6 +13,7 @@ const roll = @import("cuda_mtp_roll.zig");
@@ -439,7 +439,7 @@ index daa897c7d59c5b556265c1cecc19cbcf8b844ac1..f5f9811a1707cfb7075732bfe0533747
      }
      _ = n_l;
 diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
-index 5252a4ca95515c89904bfd8fd85c56b72cfe93c1..1f02e2221c7c7ae64584ba173e280d422ac65ad4 100644
+index 5252a4c..1f02e22 100644
 --- a/zig/src/families/flashnext/cuda_ple.zig
 +++ b/zig/src/families/flashnext/cuda_ple.zig
 @@ -6,16 +6,18 @@ const core = @import("core");
@@ -547,10 +547,10 @@ index 5252a4ca95515c89904bfd8fd85c56b72cfe93c1..1f02e2221c7c7ae64584ba173e280d42
  }
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86ab072ae2c
+index 0000000..be8acd3
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,464 @@
 +//! The n-gram table's rows through a direct-mapped cache, the rows of later passes asked for ahead.
 +const std = @import("std");
 +const core = @import("core");
@@ -564,6 +564,7 @@ index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86a
 +/// Set in a slot's tag while its row is being written: the row's id + 1 is the rest.
 +const busy: u64 = 1 << 63;
 +const batch_ring = 16;
++/// The engine's fixed parked-reader maximum (docs/KNOB-COVERAGE.md:168); 0 gathers every row itself.
 +pub const max_workers = 128;
 +/// Most ids a worker claims at once (fewer when a batch is small, so that it spreads over the workers).
 +const claim_ids = 8;
@@ -906,7 +907,12 @@ index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86a
 +}
 +
 +fn workers() !usize {
-+    return @min(try knobs.gatherThreads(), max_workers);
++    const want = try knobs.gatherThreads();
++    if (want > max_workers) {
++        std.log.err("TF_FLASHNEXT_GATHER_THREADS {d} exceeds the {d} parked-reader maximum", .{ want, max_workers });
++        return error.UnexpectedTensor;
++    }
++    return want;
 +}
 +
 +/// Joins the prompt read-ahead and closes the table's row cache: the plain reader serves every row after.
@@ -1011,7 +1017,7 @@ index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86a
 +};
 diff --git a/zig/src/families/flashnext/cuda_ple_cache_test.zig b/zig/src/families/flashnext/cuda_ple_cache_test.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..562f06f64efa8255bbad5b4c49980943ccbba77c
+index 0000000..562f06f
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_ple_cache_test.zig
 @@ -0,0 +1,232 @@
@@ -1249,7 +1255,7 @@ index 0000000000000000000000000000000000000000..562f06f64efa8255bbad5b4c49980943
 +}
 diff --git a/zig/src/families/flashnext/cuda_ple_gather_lanes.zig b/zig/src/families/flashnext/cuda_ple_gather_lanes.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf2ab5027e0937841ac9b37673703e41e3f4c5f6
+index 0000000..bf2ab50
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_ple_gather_lanes.zig
 @@ -0,0 +1,153 @@
@@ -1407,7 +1413,7 @@ index 0000000000000000000000000000000000000000..bf2ab5027e0937841ac9b37673703e41
 +    for (parts, 0..) |q, k| @memcpy(q.history, hists[k][0..q.history.len]);
 +}
 diff --git a/zig/src/families/flashnext/cuda_ple_nvfp4_test.zig b/zig/src/families/flashnext/cuda_ple_nvfp4_test.zig
-index 92efda9719016be508b88b95ccb2d122b967a0f4..f2a66a008bf616bf8037fc25bd7c298a37c29baa 100644
+index 92efda9..f2a66a0 100644
 --- a/zig/src/families/flashnext/cuda_ple_nvfp4_test.zig
 +++ b/zig/src/families/flashnext/cuda_ple_nvfp4_test.zig
 @@ -6,7 +6,7 @@ const a = std.testing.allocator;
@@ -1429,7 +1435,7 @@ index 92efda9719016be508b88b95ccb2d122b967a0f4..f2a66a008bf616bf8037fc25bd7c298a
      var want: [tokens.len * 32]u16 = undefined;
      var got: [tokens.len * 32]u16 = undefined;
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 8ae94fb413f7ad4a5266a77928b1640d9d7e07cd..c132f3a68b5e4f27c7aee0654f3accbeb81ef22b 100644
+index 8ae94fb..c132f3a 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -3,6 +3,7 @@ const std = @import("std");
@@ -1451,7 +1457,7 @@ index 8ae94fb413f7ad4a5266a77928b1640d9d7e07cd..c132f3a68b5e4f27c7aee0654f3accbe
              p.hooks.streams = if (hooks.streams != 0) hooks.streams + at * wide * 2 else 0;
              try p.chunk(ids[at..][0..n], seq.fed + at, if (last and hooks.logits != .none and hooks.host_logits) seq.logits else null);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 5410efdd44c1cab39b6c65edc186b15ef0db5ca9..4a66bde4186a51a38dc2937178f728bd76e7c40f 100644
+index 5410efd..4a66bde 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -62,6 +62,14 @@ pub const rules = [_]Rule{
@@ -1470,7 +1476,7 @@ index 5410efdd44c1cab39b6c65edc186b15ef0db5ca9..4a66bde4186a51a38dc2937178f728bd
      .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
 diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
-index bf6b0053c53c186e84127b02f73ca74131835a07..932ddb3be178599ab2f830dc7441631f615d923d 100644
+index bf6b005..932ddb3 100644
 --- a/zig/src/platform/environment_test.zig
 +++ b/zig/src/platform/environment_test.zig
 @@ -99,7 +99,22 @@ const valid = [_]Case{
@@ -1497,7 +1503,7 @@ index bf6b0053c53c186e84127b02f73ca74131835a07..932ddb3be178599ab2f830dc7441631f
      .{ .name = "TF_PROMPT_INTERMEDIATE", .raw = "0", .n = 0 },
      .{ .name = "TF_PROMPT_INTERMEDIATE", .raw = "1", .n = 1 },
 diff --git a/zig/tests/cuda/flashnext_mtp_parity_tests.zig b/zig/tests/cuda/flashnext_mtp_parity_tests.zig
-index 7566754b431bd2e7e1949996688fc2b7e3f7b397..a5536ea8dab5099a329f0ed2456d10bd6c137ffb 100644
+index 7566754..a5536ea 100644
 --- a/zig/tests/cuda/flashnext_mtp_parity_tests.zig
 +++ b/zig/tests/cuda/flashnext_mtp_parity_tests.zig
 @@ -114,7 +114,7 @@ fn shape(gpu: check.Gpu, e: *prompt.Engine, ops: mtp.Ops(flash.Tri), stream: *cu

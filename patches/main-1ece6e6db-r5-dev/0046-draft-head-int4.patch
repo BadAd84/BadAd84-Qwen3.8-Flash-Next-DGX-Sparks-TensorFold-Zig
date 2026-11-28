@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 09469df2b..ae8a42133 100644
+index 09469df..ae8a421 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -28,6 +28,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
@@ -12,7 +12,7 @@ index 09469df2b..ae8a42133 100644
 
  - Flash Next on CUDA: a shared round can be priced from the environment where nothing is timed at load. `TF_FLASHNEXT_ROUND_MS` names the forward ms by rows (an `a+b` line, or a comma list from rows 1 that the core interpolates and extends), so the core trims a round's drafts to the rows that pay and measures each round's time past the forward as its overhead; `TF_FLASHNEXT_DRAFT_ROW_MS` prices a draft row apart from the streams' rows (a stream's further rows share its experts and cost less). Unset, rounds stay unpriced as before, and no reply changes (#9999).
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 67a68d720..2de102914 100644
+index 67a68d7..2de1029 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -275,8 +275,8 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
@@ -27,7 +27,7 @@ index 67a68d720..2de102914 100644
      const shard_tests = b.createModule(.{ .root_source_file = b.path("zig/src/living_shards_test.zig"), .target = host, .optimize = .debug, .link_libc = true });
      shard_tests.addImport("living", mods.living);
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index a3bd527d2..afc846f17 100644
+index a3bd527..afc846f 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -135,6 +135,13 @@ pub fn Pass(comptime Tri: type) type {
@@ -45,7 +45,7 @@ index a3bd527d2..afc846f17 100644
                      return .rows;
                  }
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
-index ba52760aa..36b410fa9 100644
+index ba52760..2a3b1da 100644
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
 @@ -20,8 +20,11 @@ pub const Experts = struct {
@@ -61,10 +61,11 @@ index ba52760aa..36b410fa9 100644
 
  pub const checkpoint_group = 128;
 
-@@ -470,6 +473,11 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
+@@ -470,6 +473,12 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
      return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
  }
 
++// The 17-row boundary is QInt4's served-16 receipt (docs/receipts/QInt4/RESULT.md, int4 lm_head at 17+ rows).
 +/// The row tiles of a dense call: 1 up to 16 rows or when the head keeps 16-row items, else 2.
 +pub fn denseTiles(head_mt: usize, rows: usize) usize {
 +    return if (rows <= 16 or head_mt == 1) 1 else 2;
@@ -73,7 +74,7 @@ index ba52760aa..36b410fa9 100644
  /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
  pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
      if (rows == 0) return;
-@@ -478,7 +486,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
+@@ -478,7 +487,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
          64 => if (f32_out) 3 else 4,
          else => return error.Invalid,
      };
@@ -82,7 +83,7 @@ index ba52760aa..36b410fa9 100644
      try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
  }
 
-@@ -524,6 +532,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
+@@ -524,6 +533,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
      }
  }
 
@@ -98,7 +99,7 @@ index ba52760aa..36b410fa9 100644
      try std.testing.expect(zerosAreSymmetric(&z));
 diff --git a/zig/src/families/flashnext/cuda_int4_gather.zig b/zig/src/families/flashnext/cuda_int4_gather.zig
 new file mode 100644
-index 000000000..ff75c05d5
+index 0000000..ff75c05
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_int4_gather.zig
 @@ -0,0 +1,192 @@
@@ -295,7 +296,7 @@ index 000000000..ff75c05d5
 +    try std.testing.expectEqual(@as(usize, 8), padded.len);
 +}
 diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/flashnext/cuda_int4_load.zig
-index c20782a61..d98c99f3a 100644
+index c20782a..d98c99f 100644
 --- a/zig/src/families/flashnext/cuda_int4_load.zig
 +++ b/zig/src/families/flashnext/cuda_int4_load.zig
 @@ -4,6 +4,11 @@ const cuda = @import("cuda");
@@ -626,7 +627,7 @@ index c20782a61..d98c99f3a 100644
 +    try std.testing.expectEqual(@as(usize, 48), chunkLen(0) * 3);
 +}
 diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
-index aec22b30a..780b8bac0 100644
+index aec22b3..780b8ba 100644
 --- a/zig/src/families/flashnext/cuda_mtp.zig
 +++ b/zig/src/families/flashnext/cuda_mtp.zig
 @@ -318,7 +318,7 @@ pub const Head = struct {
@@ -639,7 +640,7 @@ index aec22b30a..780b8bac0 100644
          if (!storedRows(&h.draft)) return error.DraftHeadFormat;
          h.module = try cuda.Module.load(driver, cuda.kernels.flashnext_mtp);
 diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
-index c19686dc3..6726760e0 100644
+index c19686d..6726760 100644
 --- a/zig/src/families/flashnext/cuda_mtp_draft.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
 @@ -437,3 +437,16 @@ test "the saved pieces follow one another at the model's heads, and the spares h
@@ -660,7 +661,7 @@ index c19686dc3..6726760e0 100644
 +    _ = @import("cuda_int4_load.zig"); // its gather tests live beside the packers
 +}
 diff --git a/zig/src/families/flashnext/cuda_mtp_load.zig b/zig/src/families/flashnext/cuda_mtp_load.zig
-index 5c412a1a0..d672122fa 100644
+index 5c412a1..d672122 100644
 --- a/zig/src/families/flashnext/cuda_mtp_load.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_load.zig
 @@ -5,21 +5,30 @@ const wt = @import("cuda_prompt_wt.zig");
@@ -703,7 +704,7 @@ index 5c412a1a0..d672122fa 100644
          if (affine) return quantized(a, d, rows, ids.len);
          return projection.dense(a, d, .{ .dtype = .bf16, .rank = 2, .shape = .{ ids.len, wt.dims, 1, 1, 1 }, .bytes = rows });
 diff --git a/zig/src/families/flashnext/cuda_projection.zig b/zig/src/families/flashnext/cuda_projection.zig
-index 7a6952297..ac7234c70 100644
+index 7a69522..ac7234c 100644
 --- a/zig/src/families/flashnext/cuda_projection.zig
 +++ b/zig/src/families/flashnext/cuda_projection.zig
 @@ -12,6 +12,8 @@ pub const Projection = struct {
@@ -724,7 +725,7 @@ index 7a6952297..ac7234c70 100644
 
      pub fn empty(d: *const cuda.Driver) Projection {
 diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
-index 96a27b795..42ae50ef6 100644
+index 96a27b7..42ae50e 100644
 --- a/zig/src/platform/environment_test.zig
 +++ b/zig/src/platform/environment_test.zig
 @@ -209,10 +209,12 @@ const valid = [_]Case{

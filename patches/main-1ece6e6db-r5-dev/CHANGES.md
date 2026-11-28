@@ -467,3 +467,16 @@ length from `chunkLen(x) usize`, runs the chunk through a shared `packChunk`, an
 workers, and the same on the real checkpoint's layer 0 when `TF_OTS127_CKPT` names it (64 experts, 0 differences in
 Debug and ReleaseFast). The two native-build repairs (`const sb` to `var sb` in `cuda_int4_gather.zig`) are in the
 patch's bytes.
+
+## 12. OTS-259: the limits sweep's keep rows (2026-11-28)
+
+The Senior verdicts' keep rows land as source comments, with one behavior change: `0004`'s `workers()` no longer
+silently clamps `TF_FLASHNEXT_GATHER_THREADS` at the 128 parked-reader maximum — it logs and refuses
+(`error.UnexpectedTensor`), the value itself unchanged. `0002`'s `rampCopy` states the lone-ramp derivation
+(`max_copy = exact_width - 1`, ramp `min(max_copy, 2 * width + 1)`) beside the boundary its tests hold; `0008`'s
+`piece_max` names the scratch fit it relies on (`cuda_scratch_sizes.zig`'s `partRows`, the "fc_h lane fits part"
+host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `dev.env` carries
+the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY4_MEM_FLOOR_GIB` left `dev.env`
+(no hy4_flash reader in the served tree), and the two production rows whose readers cannot act
+(`TENSORFOLD_WARM_DELAY_MS`, `TF_FLASHNEXT_ROCE_MAX`) left `prod.env` with the held-out proof in
+`check-prod-rows.py`. The 32 test-first rows stay open on their GPU windows.

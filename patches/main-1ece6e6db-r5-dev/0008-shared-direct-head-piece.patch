@@ -437,7 +437,7 @@ index f3d1f62..a645084 100644
      return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
  }
 diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
-index fe15846..26abef4 100644
+index fe15846..5ba7c82 100644
 --- a/zig/src/families/flashnext/cuda_mtp_ops.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
 @@ -43,7 +43,7 @@ const max_rows = mtp.max_rows;
@@ -458,7 +458,7 @@ index fe15846..26abef4 100644
              if (last) d.prompt_last = d.streams.ptr + (stop - 1 - at) * wide * 2;
          }
  
-@@ -126,14 +126,22 @@ pub fn Ops(comptime Tri: type) type {
+@@ -126,14 +126,23 @@ pub fn Ops(comptime Tri: type) type {
  
          /// The head over `next.len` rows of streams `rows`: cache at d.len, last row in d.out, scores in d.dlogits.
          pub fn forwardHead(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool) !void {
@@ -468,7 +468,8 @@ index fe15846..26abef4 100644
 +        /// forwardHead taking at most `piece_req` rows a pass (the engine's chunk's half at most).
 +        pub fn forwardHeadPieces(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, piece_req: usize) !void {
              const e = o.e;
-+            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head
++            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head;
++            // the fit is cuda_scratch_sizes.zig's partRows, held by the "fc_h lane fits part" host test.
 +            const piece_max = @min(if (piece_req == 0) piece_rows else piece_req, @max(piece_rows, e.chunk / 2));
              const tri = o.tri;
              const h = o.h;

@@ -7,21 +7,24 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 
 | file | rows | what it currently is |
 |---|---:|---|
-| `scripts/qwen38/zig/target/env/dev.env` | 115 exports + 2 unsets | the dev arm, complete against the SERVED DEV tree's table (gate `coverage: 101 settings in scope, set 101, missing 0, absent 2, passage-lost 0`; the tree carries patch 0041's two rows) |
-| `scripts/qwen38/zig/target/env/prod.env` | 118 (101 exports + 17 unsets) | the production engine's complete record: 54 launcher values, 63 pinned engine defaults with read sites, 1 never compared (`TENSORFOLD_API_KEY`); the derived table and its provenance are in `docs/receipts/ProdEnvAudit/` |
+| `scripts/qwen38/zig/target/env/dev.env` | 114 exports + 2 unsets | the dev arm, complete against the SERVED DEV tree's table (gate `coverage: 101 settings in scope, set 101, missing 0, absent 2, passage-lost 0`; the tree carries patch 0041's two rows) |
+| `scripts/qwen38/zig/target/env/prod.env` | 116 (99 exports + 17 unsets) | the production engine's complete record: 54 launcher values, 61 pinned engine defaults with read sites, 1 never compared (`TENSORFOLD_API_KEY`); the derived table and its provenance are in `docs/receipts/ProdEnvAudit/` |
 
 ## The rule's tests, against those files
 
-1. **Every row set in both files.** Met for `prod.env`: 118 rows, read as `coverage: 118 settings in scope, set
-   118, missing 0, absent 17, annotations 118, worklist markers 0, passage-lost 0` against the production table,
-   and `citations: 118/118 resolve; 118/118 cited lines contain the name` (`check-prod-rows.py`). The
+1. **Every row set in both files.** Met for `prod.env`: 116 rows, read as `coverage: 116 settings in scope, set
+   116, missing 0, absent 17, annotations 116, worklist markers 0, passage-lost 0` against the production table,
+   and `citations: 116/116 resolve; 116/116 cited lines contain the name` (`check-prod-rows.py`). The
    production tree carries no settings table (its build source tar has zero `environment.zig`), so the table is
    derived from the served binary's 116 names plus the vision helper's two; the derivation and the source's
-   sha256 are in `docs/receipts/ProdEnvAudit/`.
+   sha256 are in `docs/receipts/ProdEnvAudit/`. (2026-11-28: `TENSORFOLD_WARM_DELAY_MS` and
+   `TF_FLASHNEXT_ROCE_MAX` left the record — their readers cannot act in the recorded production shape; the
+   held-out proof and its live check are `UNREACHABLE` in `docs/receipts/ProdEnvAudit/check-prod-rows.py`,
+   OTS-259 R11.)
 2. **`dev.env` is `prod.env` plus candidates**, applied to names both engines read. Measured by name against
-   the 118-row production set: **23 names both files state**; **95 production rows `dev.env` omits** (the ones
+   the 116-row production set: **23 names both files state**; **93 production rows `dev.env` omits** (the ones
    the dev engine does not read are `retired` on the dev side, with the production engine still setting them);
-   **94 dev rows have no production row**, so they are additions on the dev engine, not candidates waiting on a
+   **93 dev rows have no production row**, so they are additions on the dev engine, not candidates waiting on a
    table that does not exist.
    - **The 2 overturn rows are resolved per engine, with evidence, and are not violations.**
      `TENSORFOLD_CUDA_KERNELS`: the r5 images bake a captured kernel set, and the dev engine refuses a captured set
@@ -32,10 +35,10 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 3. **One verdict a row, in the register, with evidence.** Met for every case where the answer is known.
    `check-env-coverage.py` now accepts the rule's seven kinds alongside the legacy `default-ok` and `unreachable`,
    requires an evidence path on the verdict's own line, and exempts `retired`, `raw`, `launcher` and `absent` from
-   table-row staleness test (those kinds exist for names without a row). The production table is read now: 118
-   `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 19 `inert`, 7 `absent`), all cited, and the 94
-   dev-only names are additions. The dev arm is complete: 117 of 117 `dev.env` rows (115 exports + 2 unsets)
-   carry one verdict (12 `measured`, 58 `inert`, 28 `debt`, 13 `launcher`, 4 `absent`, 2 `raw`), the one legacy
+   table-row staleness test (those kinds exist for names without a row). The production table is read now: 116
+   `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 17 `inert`, 7 `absent`), all cited, and the 93
+   dev-only names are additions. The dev arm is complete: 116 of 116 `dev.env` rows (114 exports + 2 unsets)
+   carry one verdict (12 `measured`, 58 `inert`, 28 `debt`, 13 `launcher`, 3 `absent`, 2 `raw`), the one legacy
    `default-ok` line is
    `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 99`. Two moves since the
    2026-11-26 pass account for the difference from that pass's 116: `TF_FLASHNEXT_HC_Q12=0` joined `dev.env`
