@@ -470,12 +470,17 @@ patch's bytes.
 
 ## 12. OTS-259: the limits sweep's keep rows (2026-11-28)
 
-The Senior verdicts' keep rows land as source comments, with one behavior change: `0004`'s `workers()` no longer
-silently clamps `TF_FLASHNEXT_GATHER_THREADS` at the 128 parked-reader maximum — it logs and refuses
-(`error.UnexpectedTensor`), the value itself unchanged. `0002`'s `rampCopy` states the lone-ramp derivation
-(`max_copy = exact_width - 1`, ramp `min(max_copy, 2 * width + 1)`) beside the boundary its tests hold; `0008`'s
+The Senior verdicts' keep rows land as source comments, with one behavior change: `0004` no longer silently
+clamps `TF_FLASHNEXT_GATHER_THREADS` at the 128 parked-reader maximum — the settings table carries `.max = 128`
+for the name, so `sys.environment.read` refuses above it with the table's own diagnostic
+(`error.InvalidEnvironment`), `workers()` keeps a belt-and-braces refusal at the same error, and `cuda_ple.zig`
+propagates `InvalidEnvironment` from the row cache's open to the boot instead of warning and falling back to the
+plain reader; the kept value (128) and every in-range behavior are unchanged. The same propagation makes a bad
+`TF_FLASHNEXT_GATHER_CACHE_MIB` refuse the boot rather than silently dropping the row cache. `0002`'s `rampCopy`
+states the lone-ramp derivation (with copy drafts `max_copy = exact_width - 1`, 0 without them; ramp
+`min(max_copy, 2 * width + 1)`) beside the boundary its tests hold; `0008`'s
 `piece_max` names the scratch fit it relies on (`cuda_scratch_sizes.zig`'s `partRows`, the "fc_h lane fits part"
-host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `dev.env` carries
+host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `0012`'s two context lines were re-cut for the reworked `0004` (no content change). `dev.env` carries
 the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY4_MEM_FLOOR_GIB` left `dev.env`
 (no hy4_flash reader in the served tree), and the two production rows whose readers cannot act
 (`TENSORFOLD_WARM_DELAY_MS`, `TF_FLASHNEXT_ROCE_MAX`) left `prod.env` with the held-out proof in

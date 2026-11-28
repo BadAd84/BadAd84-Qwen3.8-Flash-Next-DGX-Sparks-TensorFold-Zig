@@ -234,3 +234,4 @@
 0046	zig/src/families/flashnext/cuda_mtp_load.zig	if (@import("cuda_int4_load.zig").headIsInt4(store)) {	the INT4 branch keeps 0021's headIsInt4 gate and takes the int4 gather before the dequantized rows
 0046	zig/src/families/flashnext/cuda_mtp_load.zig	const rows = try @import("cuda_int4_load.zig").headRows(a, store, ids);	0021's dequantized-row path stays for bf16 and affine4, inside the branch that now also takes the gather
 0046	zig/src/families/flashnext/cuda_int4.zig	pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128 };	the draft head's padded tiles add the Mat's own pad field; 0021's matrix line keeps its fields and the kernel's arithmetic
+0004	zig/src/platform/environment_test.zig	.{ "TF_COST_KEY_TRACE", "on" },	the refusal case stays, zig fmt packs the array element onto the same line and the new GATHER_THREADS 129 refusal joins it (OTS-259 P6 rework)

@@ -369,7 +369,7 @@ index 00faf77..28a7092 100644
      }
  
 diff --git a/zig/src/core/lanes/windows.zig b/zig/src/core/lanes/windows.zig
-index 7d8bced..3e73e53 100644
+index 7d8bced..d47084a 100644
 --- a/zig/src/core/lanes/windows.zig
 +++ b/zig/src/core/lanes/windows.zig
 @@ -213,7 +213,8 @@ fn headTrunk(e: *Engine, s: *Stream, p: Plan, levels: usize) !?fill.Trunk {
@@ -392,8 +392,8 @@ index 7d8bced..3e73e53 100644
 +    s.copy_prompt = if (at) |x| x <= s.prompt_len else false;
 +    if (!e.alone and !(e.cfg.copy_shared and s.copy_prompt)) return;
 +    const width = s.copy_width orelse e.cfg.first_copy;
-+    // The ramp is the state rule, not a cap: max_copy derives as exact_width - 1, and the lone ramp takes
-+    // min(max_copy, 2 * width + 1), held at that boundary by the rampCopy tests below.
++    // The ramp is the state rule, not a cap: with copy drafts max_copy derives as exact_width - 1 (0 without
++    // them), and the lone ramp takes min(max_copy, 2 * width + 1), held at that boundary by the rampCopy tests.
 +    s.copy_width = if (kept == offered) switch (e.cfg.copy_ramp) {
 +        .double => @min(e.cfg.max_copy, 2 * width + 1),
 +        .jump => e.cfg.max_copy,

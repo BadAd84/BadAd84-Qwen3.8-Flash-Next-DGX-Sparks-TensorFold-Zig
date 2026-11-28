@@ -60,6 +60,12 @@ def main() -> int:
         body = (EVID / rel).read_text(encoding="utf-8", errors="replace").splitlines()
         if int(at) > len(body) or name not in body[int(at) - 1]:
             rc = fail(f"unreachable proof moved: {name} is not at {rel}:{at}")
+    # the reachability facts live in the boot env too: live-env.txt is the container's complete Config.Env
+    live_lines = [l.strip() for l in LIVE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if "TENSORFOLD_WARM_TURNS=0" not in live_lines:
+        rc = fail("unreachable env moved: live-env.txt no longer carries TENSORFOLD_WARM_TURNS=0")
+    if any(l.startswith("NCCL_IB_HCA=") for l in live_lines):
+        rc = fail("unreachable env moved: live-env.txt now carries NCCL_IB_HCA")
     lines = PROD.read_text(encoding="utf-8").splitlines()
     prod = {}
     at = {}
