@@ -20,7 +20,7 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
 
 ## Our arm (`main`)
 
-- **Series.** The dev engine is `patches/main-1ece6e6db-r5-dev`: one directory of 47 patches on upstream main
+- **Series.** The dev engine is `patches/main-1ece6e6db-r5-dev`: one directory of 48 patches on upstream main
   `1ece6e6db`, the r5 core levers (0001 to 0020), the INT4-AutoRound port and its serving pins (0021, 0022), the NVMe
   KV tier with the pool's cache refusal and the whole-ask budget (0023 to 0026), the bf16 draft-head fix (0027, 0028),
   the int4 contract suite with the tolerance branch's three commits (0029 to 0032), the merged serving pins (0033),
@@ -28,8 +28,9 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   serving pins and the CLI fixture mode (0037 to 0040), 0041, the captured prompt-tile lever — measured
   2026-11-25 and refuted, both of its settings staying 0 (`docs/receipts/PrefillKernelPort/RESULTS.md`) — the
   OTS-34 pair, the single-slice native lane (0042) and the per-part round profiler (0043), with 0041's gate
-  finding (0044) and their three serving-pin rows (0045), and the int4 draft head with the loader's chunked
-  packers (0046) and its five pin rows (0047), re-landed 2026-11-27 (OTS-127).
+  finding (0044) and their three serving-pin rows (0045), the int4 draft head with the loader's chunked
+  packers (0046) and its five pin rows (0047), re-landed 2026-11-27 (OTS-127), and the shared expert's stitched
+  `[gate; up]` weight with its opt-in early side-stream fork (0048, OTS-39).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
   composition, boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
   drafts, `SUMMARY int4: 8 kernels, 8 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted`,
@@ -90,14 +91,15 @@ The setting-by-setting verdicts and the ranked worklist are in `docs/KNOB-COVERA
 `zig/target/env/check-dev-env.py` fails on a missing setting, on a value carried only by a note in `register.env`, and
 on a worklist line; `update-env-register.py --defaults-from-tree` builds the worklist.
 
-The composition `patches/main-1ece6e6db-r5-dev` adds four rows to that table, and all four
+The composition `patches/main-1ece6e6db-r5-dev` adds five rows to that table, and all five
 are now stated in `dev.env`: `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's
 served values (read at `zig/src/families/flashnext/cuda_int4.zig:297`/`:504` and `:295`/`:487-488`; every exactness cell
-was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), and `TF_FLASHNEXT_INT4_TILE=16` and
+was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), `TF_FLASHNEXT_INT4_TILE=16` and
 `TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:159`/`:164` and `:443-444`), both still
-unmeasured here. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
-are now `measured`. On the applied composition at this revision (1ece6e6d + 0001-0045) the gate reads
-`coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0,
+unmeasured here, and 0048's `TF_FLASHNEXT_SHARED_EARLY_ROWS=0` (`cuda_batch_state.zig:498`), the early side-stream
+fork, unmeasured and off until its A/B. The register's two old `retired` marks for the first pair were wrong - 0021
+gives both a reader - and are now `measured`. On the applied composition at this revision (1ece6e6d + 0001-0048) the
+gate reads `coverage: 102 settings in scope, set 102, missing 0, absent 2, annotations 102, worklist markers 0,
 passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `work/DevEnvComp/READERS.md`), and
 `check-dev-env.py` reads `dev-env: 0 setting(s) without a citation`.
 
