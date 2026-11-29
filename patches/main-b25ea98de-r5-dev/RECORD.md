@@ -42,7 +42,7 @@ Empty after the re-seat, so not in the package: **0033** (a serving-pin patch: a
 - Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
 - Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
-## Prefix table (each patch applied on the previous one on `b25ea98de`; logs in `/srv/ssd/scratch/OTS-106/sweep3|4|5|6/` and `gates-final7/`)
+## Prefix table (each patch applied on the previous one on `b25ea98de`; logs in `/srv/ssd/scratch/OTS-106/sweep3|4|5|6|9/`; the 0048 row is the final tree)
 | patch | check-native-cuda-host | compile-cuda-tests | from |
 |---|---|---|---|
 | 0001-rows.patch | rc 0 | rc 0 | sweep3 |
@@ -79,12 +79,13 @@ Empty after the re-seat, so not in the package: **0033** (a serving-pin patch: a
 | 0043-round-prof.patch | rc 0 | rc 0 | sweep6 |
 | 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 | sweep6 |
 | 0045-serving-pins.patch | rc 0 | rc 0 | sweep6 |
-| 0046-draft-head-int4.patch | rc 0 | rc 0 | sweep6 |
-| 0047-draft-head-int4-pins.patch | rc 0 | rc 0 | sweep6 |
-| 0048-shared-gu-fork.patch | rc 0 | rc 0 | gates-final7 (= the final tree) |
+| 0046-draft-head-int4.patch | rc 0 | rc 0 | sweep9 |
+| 0047-draft-head-int4-pins.patch | rc 0 | rc 0 | sweep9 |
+| 0048-shared-gu-fork.patch | rc 0 | rc 0 | sweep9 |
 
-## Whole-tree gates (exact tree `ade28a9801004fe76fa83719427f4c3fd47218c5`, `/srv/ssd/scratch/OTS-106/gates-final7/gates.log`)
+## Whole-tree gates (exact tree `ade28a9801004fe76fa83719427f4c3fd47218c5`, `/srv/ssd/scratch/OTS-106/gates-final8/gates.log`)
 `zig build test-cuda-host` rc 0; `compile-cuda-tests` rc 0; `check-native-cuda-host` rc 0; `test-gradient-serving` rc 0 (0 stale pin rows, as on the base); `zig fmt --check` on every touched file rc 0.
-Mutant: `head_piece_max` 1536 -> 1024 fails exactly `cuda_part_rows_test` ("the MTP head's fc_h lane fits part ...", `/srv/ssd/scratch/OTS-106/mutant-headpiece/log.txt`): the test is imported and runs.
+Mutants (both fail exactly the test named, nothing else): `head_piece_max` 1536 -> 1024 fails `cuda_part_rows_test` (`/srv/ssd/scratch/OTS-106/mutant-headpiece/`); removing the `m4.pad` branch of `Pass.lane` fails `cuda_int4_pad_lane_test` (`/srv/ssd/scratch/OTS-106/mutant-padlane/`, 10119 passed, 1 failed).
+Revert audit (`revert_audit.py`, standing check): prints nothing for this package.
 int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present (`cuobjdump -symbols`).
 env coverage (`check-env-coverage.py --scopes flashnext,cuda,common --strict-carried`): 87 findings against the pristine base table, including every setting this series adds; 41 against this tree, none of them this series' (pre-existing upstream names `dev.env` does not carry, vision/launcher names, and `TF_FLASHNEXT_SHARED_DRAFTS`, the Stage 2 item). `TF_FLASHNEXT_SHARED_EARLY_ROWS` is read by 0048.
