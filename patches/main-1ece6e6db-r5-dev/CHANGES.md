@@ -505,7 +505,7 @@ plain reader; the kept value (128) and every in-range behavior are unchanged. Th
 states the lone-ramp derivation (with copy drafts `max_copy = exact_width - 1`, 0 without them; ramp
 `min(max_copy, 2 * width + 1)`) beside the boundary its tests hold; `0008`'s
 `piece_max` names the scratch fit it relies on (`cuda_scratch_sizes.zig`'s `partRows`, the "fc_h lane fits part"
-host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `0012`'s two context lines were re-cut for the reworked `0004` (no content change). `dev.env` carries
+host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `0012`'s two context lines were re-cut for the reworked `0004` (no content change). `tests/fixtures/gradient-serving.tsv`'s raw pin for `cuda_mtp_ops.zig` (carried by 0020, with context in 0022 and 0047) moved to the new bytes' sha256 `56c828c2...` because 0008's `piece_max` comment changed the file; `test-gradient-serving` found it (the comment-only edit moves a raw pin). `dev.env` carries
 the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY4_MEM_FLOOR_GIB` left `dev.env`
 (no hy4_flash reader in the served tree), and the two production rows whose readers cannot act
 (`TENSORFOLD_WARM_DELAY_MS`, `TF_FLASHNEXT_ROCE_MAX`) left `prod.env` with the held-out proof in
