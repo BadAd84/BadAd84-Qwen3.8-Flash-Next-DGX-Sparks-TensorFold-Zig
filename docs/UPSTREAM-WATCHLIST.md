@@ -3,6 +3,27 @@
 Current state of the upstream recipe and engine against what production runs (spark6 `:8888`, the `production`
 branch). Live config: `scripts/qwen38/README.md`.
 
+## 2026-11-29: Qwen candidate state (OTS-363, from the OTS-179 pipeline)
+
+Read on 2026-11-29 (about 10:20Z) from the Multica issue records, the forge branch heads on this repo (`git ls-remote`),
+and read-only `gh pr view 5584` and `gh pr list --author BadAd84` on `ashhart/TensorFold`. Our `main` is `a2dfb7172`;
+upstream base for the cuts is `edb66d7e6` unless a row says otherwise. "Parked" means the cut is on the needs-credit
+list (doc `3148c609`), so it is not an upstream candidate until Adam decides.
+
+| patch | cut | issue (status) | forge branch @ head | review | receipt | upstream |
+|---|---|---|---|---|---|---|
+| 0026 kv-tier-full-ask | a family with no snapshot slots keeps its whole cache ask | OTS-207 done, OTS-244 done, OTS-252 done, OTS-274 in_review | `ots-207-kv-tier-full-ask` @ `367b4b89f` (on `main` as `77a31bc46`) | Kimi approved the code and package gates (OTS-207); Kimi pre-owner reviews v2/v3 on OTS-244 | spark6 OTS-233 at `367b4b89f`: PROMOTE for the affected config (paged warm-prefix TTFT 1.27 s to 0.066 s), decode NEUTRAL, golden 6/6, arm not null. OTS-252 on the outgoing head `5a5cf6d5c`: PROMOTE, decode NEUTRAL. OTS-274 checklist on `5a5cf6d5c`: no mismatch | **PR #5584 open** on `ashhart/TensorFold`, head `05bc59e6` (signed; tree `54e89ac7`, the same tree as receipted `5a5cf6d5c`). Posted after Adam's "approve to post on github" (OTS-244, 2026-11-28) |
+| 0024 kv-tier-dedup | a disk-recalled state near the rewind is the rewind, with no second copy | OTS-208 in_review | `ots-208-kv-tier-rewind-dedup` @ `b7b45177b` (one commit on `edb66d7e6`) | Senior review requested; no verdict recorded | memory and TTFT receipt not run; waits for a batched spark6 window | none |
+| 0025 kv-tier-pool (generic guard only) | fail fast on `--learn-conversations` with a zero-cache plan | OTS-209 in_review | `ots-209-learn-refusal` @ `c82bfdd2e` (on `568f489a3`; the OTS-209 hand-off names `e775d29cc`, which is an ancestor) | Senior code review routed 08:36Z; no verdict recorded | no-regression and golden leg not run; batched Qwen window | none |
+| 0027 draft-head-format | mxfp8 MTP with a bf16 draft head | OTS-210 cancelled | none | n/a | none | nothing to upstream: upstream has no path that reaches the mismatch (checked on `edb66d7e6`) |
+| 0018 readout-fuse | `TF_FLASHNEXT_READOUT_FUSE`, the decode read-out reduce and mix in its products | OTS-185 cancelled | `ots-185-cut` @ `3f8f25953` (withdrawn, not merged) | Kimi confirmed from raw artifacts | OTS-218 NEUTRAL: 420/420 exact, speed -0.26% to +0.70% | none, withdrawn. #4799 does not retire it (see 2026-11-27) |
+| Lever #5 (OTS-34) | removes the zero-slice memset and adds the round profiler | OTS-176 in_review | `ots-176/memset-single-slice` @ `6f184e16a`; `ots-176/flashnext-round-profiler` @ `4cd5d4560` | Senior review re-routed 08:18Z; the Kimi review run ended 17:06Z on 11-28 with no verdict | the OTS-43 receipt (NEUTRAL, -3.03 GiB memset traffic) is motivation only; fresh GB10 receipt not run | none |
+| Lever #1 (OTS-32; `int4_prompt_kernel`) | wires the existing prompt dispatch | OTS-172 and OTS-173 backlog | `ots-173-int4-slice-r2` on the `tensorfold-fp4port` forge repo (not re-verified here) | none | OTS-174 leg moved to backlog | none. **parked: needs credit** (Qwen 0021 host path shares 153 of 307 non-trivial lines with MiaAI-Lab's `cuda_int4.zig`). Not a candidate |
+
+Nothing in this table is retired by this refresh. `patches/main-1ece6e6db-r5-dev/RETIRED.md` and the r5 `RETIRED.md`
+are unchanged. 0027 stays in the series until patch 0014's mxfp8 recode is gone, because dropping its fix while the
+recode stays brings `FormatMismatch` back under `TF_FLASHNEXT_DRAFT_HEAD=bf16`.
+
 ## 2026-11-23: four merged levers, and where our base stands
 
 Upstream `main` at `7bd4b6815` contains all four changes our series still delivers as its own patches. None of the
