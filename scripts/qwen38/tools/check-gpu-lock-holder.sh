@@ -2,9 +2,12 @@
 # check-gpu-lock-holder.sh - the OTS-374 RUNBOOK check, automated: after a window driver has
 # exited, /proc/locks must show a gpu.lock holder (1) whose lock is the inode of the lock file
 # itself (a ghost copy of the file under another name fails here), (2) whose start time is
-# LATER than the driver's exit, and (3) which is still alive.
+# LATER than the driver's exit, (3) which is still alive, and (4) which is not blocked as a
+# waiter on the same lock (the expected holder seen as a `->` waiter is a self-wait; OTS-392).
 #
 # usage: check-gpu-lock-holder.sh LOCK DRIVER_EXIT_TIME [HOLDER_PID]
+#   HOLDER_PID         optional; the expected holder. Without it the helper's pidfile
+#                      (~/work/gpu-lock-holder-<lock>.pid) is the expected pid for the self-wait check.
 #   LOCK               the lock file, e.g. $HOME/work/gpu.lock or the drytest scratch file
 #   DRIVER_EXIT_TIME   the driver's exit time, anything `date -d` parses: `date -Is` output,
 #                      `ps -o lstart=` output, or an epoch. For a killed driver, the time the
@@ -40,8 +43,18 @@ echo "lock=$LOCK inode=$INODE driver_exit=$EXIT_T (epoch $EXIT_EPOCH)"
 # is printed but never counted as the holder.
 MATCHES=$(awk -v ino=":$INODE " '/FLOCK/ && index($0, ino) && $2 != "->" { print $5 }' /proc/locks)
 WAITERS=$(awk -v ino=":$INODE " '/FLOCK/ && index($0, ino) && $2 == "->" { print $6 }' /proc/locks)
+# OTS-392: the expected holder (the pid passed in, else the helper's pidfile pid) must HOLD the lock.
+# Seen as a waiter it is a self-wait: it was armed to take the lock and is blocked on a lock an
+# inherited fd still holds.
+EXPECT=${WANT_PID:-}
+PIDFILE=$HOME/work/gpu-lock-holder-$(basename "$LOCK").pid
+if [ -z "$EXPECT" ] && [ -f "$PIDFILE" ]; then EXPECT=$(cat "$PIDFILE" 2>/dev/null || true); fi
 for W in $WAITERS; do
   echo "waiter (blocked, not the holder): pid=$W $(ps -o lstart=,args= -p "$W" 2>/dev/null | cut -c1-120)"
+  if [ -n "$EXPECT" ] && [ "$W" = "$EXPECT" ]; then
+    echo "FAIL: expected holder pid $EXPECT is a WAITER on $LOCK, not the holder (self-wait: an inherited fd still holds the lock)"
+    fail=1
+  fi
 done
 
 if [ -z "$MATCHES" ]; then
