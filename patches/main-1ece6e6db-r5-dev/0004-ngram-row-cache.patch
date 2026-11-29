@@ -568,7 +568,7 @@ index 0000000..37cf248
 +/// Set in a slot's tag while its row is being written: the row's id + 1 is the rest.
 +const busy: u64 = 1 << 63;
 +const batch_ring = 16;
-+/// The engine's fixed parked-reader maximum (docs/KNOB-COVERAGE.md:168); 0 gathers every row itself.
++/// The engine's fixed parked-reader maximum (docs/KNOB-COVERAGE.md:171); 0 gathers every row itself.
 +pub const max_workers = 128;
 +/// Most ids a worker claims at once (fewer when a batch is small, so that it spreads over the workers).
 +const claim_ids = 8;

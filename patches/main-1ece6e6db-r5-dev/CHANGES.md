@@ -510,3 +510,7 @@ the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY
 (no hy4_flash reader in the served tree), and the two production rows whose readers cannot act
 (`TENSORFOLD_WARM_DELAY_MS`, `TF_FLASHNEXT_ROCE_MAX`) left `prod.env` with the held-out proof in
 `check-prod-rows.py`. The 32 test-first rows stay open on their GPU windows.
+
+Senior fix after the merge with `main` `1aefaf6d9`: that merge's `docs/KNOB-COVERAGE.md` edit moved every row below
+line 80 down three lines, so the thirteen keep-row citations in `dev.env` and `0004`'s `max_workers` doc comment
+(`:168` -> `:171`) were renumbered to the rows that name their settings; no value or code changed.
