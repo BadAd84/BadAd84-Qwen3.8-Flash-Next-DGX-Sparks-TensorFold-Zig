@@ -1,7 +1,7 @@
 # main-b25ea98de-r5-dev - the r5-dev composition re-seated on upstream b25ea98de
 
 Repository: ashhart/TensorFold. Base: `b25ea98de72b708746501b2082a0c77d6932c1eb` (main after #4183; contains `71bc049d2f8989ab73956e5e1a0183909e89fc32`, #5265, which deleted `shared_stop`, `sharedRule()` and `busy()` from `cuda_lanes_draft.zig`; none of the three appears in this package).
-Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 IN at `origin/main`'s bytes (`14eb3cf92`, OTS-57/OTS-39, landed 11:38Z while this re-cut ran; the EM rule for 0046/0047 applies: the spark6 control is `main` as served, so the only difference between the arms is the base) and 0049 out (its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `5ac7bc28d1ffaf4952a8ef007e7a5f79da58d208`; `apply.sh` on a pristine base reproduces it (37 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
+Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 IN at `origin/main`'s bytes (`14eb3cf92`, OTS-57/OTS-39, landed 11:38Z while this re-cut ran; the EM rule for 0046/0047 applies: the spark6 control is `main` as served, so the only difference between the arms is the base) and 0049 out (its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `be273d322118cbcf4e49e4ffafbd29c4691e5c88`; `apply.sh` on a pristine base reproduces it (37 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
 
 ## Not carried (do not re-add)
 | old patch | why | source |
@@ -80,6 +80,6 @@ Empty after the re-seat (their content is upstream's): 0037 and 0011-class absor
 | 0046-draft-head-int4.patch | rc 0 | rc 0 |
 | 0047-draft-head-int4-pins.patch | as 0046-draft-head-int4.patch | as 0046-draft-head-int4.patch |  (pin-only: no compiled source changes)
 
-## Whole-tree gates (exact tree `5ac7bc28d1ffaf4952a8ef007e7a5f79da58d208`, `/srv/ssd/scratch/OTS-106/gates-final4/gates.log`)
+## Whole-tree gates (exact tree `be273d322118cbcf4e49e4ffafbd29c4691e5c88`, `/srv/ssd/scratch/OTS-106/gates-final4/gates.log`)
 `zig build test-cuda-host` rc 0; `compile-cuda-tests` rc 0; `check-native-cuda-host` rc 0; `test-gradient-serving` rc 0 (0 stale pin rows, as on the base); `zig fmt --check` on every touched file rc 0.
 int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present (`cuobjdump -symbols`).

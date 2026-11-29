@@ -477,7 +477,7 @@ index ca16ae2ace9d51c5e3a685019a222d196c275eac..01f9df19f963cd520e05d7d9c1c4c157
      if (native.split_shared) {
          const c = self.m.collective orelse return error.TensorParallelUnavailable;
 diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
-index d71654a7dc415a62b9668b392b6996d1191ec707..f47d4c5326759d7b227a8c691260157cfc7ebdb9 100644
+index d71654a7dc415a62b9668b392b6996d1191ec707..e5b82492fb0abae2e594c317dda50e2e537a9b46 100644
 --- a/zig/src/families/flashnext/cuda_split_lane_test.zig
 +++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
 @@ -20,12 +20,15 @@ const legacy_id = 0x300;
@@ -567,7 +567,7 @@ index d71654a7dc415a62b9668b392b6996d1191ec707..f47d4c5326759d7b227a8c691260157c
 +    pub fn routerMany(_: OrderTri, _: u64, _: u64, _: u64, _: usize, _: usize) !void {
 +        Rec.push(.{ .kind = .router });
 +    }
-+    pub fn topkMany(_: OrderTri, _: u64, _: u64, _: u64, _: usize) !void {
++    pub fn topkMany(_: OrderTri, _: u64, _: u64, _: u64, _: usize, _: usize) !void {
 +        Rec.push(.{ .kind = .topk });
 +    }
 +};
