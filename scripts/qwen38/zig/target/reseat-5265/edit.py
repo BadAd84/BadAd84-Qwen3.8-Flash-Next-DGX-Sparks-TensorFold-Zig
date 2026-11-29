@@ -39,3 +39,8 @@ def append(t, rel, text):
     if not s.endswith("\n"): s += "\n"
     open(t.path(rel), "w").write(s + text); t.n += 1
 Tree.append = lambda self, rel, text: append(self, rel, text)
+
+def create(t, rel, text):
+    assert not os.path.exists(t.path(rel)), rel
+    open(t.path(rel), "w").write(text); t.n += 1
+Tree.create = lambda self, rel, text: create(self, rel, text)

@@ -62,7 +62,7 @@ index b4903d3c51a0f6cf2a538d053058ed71eb2fd5c8..086636ec541570f7faac075218f783ac
      @import("exl3_prompt_pending.zig").records ++
      @import("nemotron_draw_records.zig").records ++
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 22c1e5321d42182c02d0f3af12ad8687bb09036d..126e776f90d7569d167a0a0a9dfb9c515e4855fd 100644
+index 809a5a7796842ad39970a35b78fcfbe7751e42ca..5c52ae700d73193b02e146de5fbcd5df7be53a96 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -16,6 +16,7 @@ const tiles = @import("cuda_tiles.zig");
@@ -73,25 +73,7 @@ index 22c1e5321d42182c02d0f3af12ad8687bb09036d..126e776f90d7569d167a0a0a9dfb9c51
  const ops = @import("cuda_batch_ops.zig");
  const split_lane = @import("cuda_split_lane.zig");
  
-@@ -129,16 +130,8 @@ pub fn Pass(comptime Tri: type) type {
-         pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !tiles.Result {
-             // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows, for the group sizes the kernel builds
-             if (w.int4) |m4| {
--                if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
--                {
-+                if (m4.gs == 64 or m4.gs == 128) {
-                     if (sk != 1) return error.UnexpectedTensor;
--                    // a padded draft head writes whole tiles into its staging, then copies the logical columns out
--                    if (m4.pad) |p| {
--                        if (m > p.rows) return error.UnexpectedTensor;
--                        try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, .{ .w = m4.w, .s = m4.s, .n = p.n, .k = m4.k, .gs = m4.gs }, p.buf, false, m);
--                        try ops.copyCols(self.k, self.stream, p.buf, p.n, out, m4.n, m4.n, m);
--                        return .rows;
--                    }
-                     try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
-                     return .rows;
-                 }
-@@ -476,14 +469,18 @@ pub fn Pass(comptime Tri: type) type {
+@@ -476,14 +477,18 @@ pub fn Pass(comptime Tri: type) type {
              const s = self.s;
              const n = self.rows;
              const pairs = n * s.slots;
@@ -113,14 +95,6 @@ index 22c1e5321d42182c02d0f3af12ad8687bb09036d..126e776f90d7569d167a0a0a9dfb9c51
  
              if (n >= 64) {
                  // prompt rows on 64-pair factored tiles, expert_rows' bits
-@@ -639,6 +636,6 @@ test {
- 
- test {
-     // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
--    _ = @import("cuda_single_slice_test.zig");
-     _ = @import("cuda_part_rows_test.zig");
-+    _ = @import("cuda_single_slice_test.zig");
- }
 diff --git a/zig/src/families/flashnext/cuda_batch_hc.zig b/zig/src/families/flashnext/cuda_batch_hc.zig
 index c4858898b8eef70229bbe3d71fa0d9523f8a7c88..2dc8b9d7aa94bd9fafb756b15757f55ab7e7df67 100644
 --- a/zig/src/families/flashnext/cuda_batch_hc.zig
@@ -675,7 +649,7 @@ index 2437e0e955d452b95101cc889cb7d93a276e2748..61042992f8338c7fceb5c33e30b1ec80
      .{ .name = "TF_FLASHNEXT_READOUT_FUSED", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
      .{ .name = "TF_FLASHNEXT_KEEP_LATE", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (unset or blank leaves it unset)" },
 diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
-index bfb36befc87d77f08ee25368bf9105032cdfda18..6e673582439f48c201528a6e248c5c09758aa493 100644
+index bfb36befc87d77f08ee25368bf9105032cdfda18..1955e4865c901a7b44775d867a894f79c3e735d6 100644
 --- a/zig/src/platform/environment_flashnext_test.zig
 +++ b/zig/src/platform/environment_flashnext_test.zig
 @@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
@@ -694,24 +668,15 @@ index bfb36befc87d77f08ee25368bf9105032cdfda18..6e673582439f48c201528a6e248c5c09
  }
  
  test "Flash Next strict env: unset reads the caller default and every row keeps its blank contract" {
-@@ -170,7 +170,6 @@ test "Flash Next strict env: the draft head keeps bf16 and affine4 in the reader
-     const name = "TF_FLASHNEXT_DRAFT_HEAD";
-     try check(name, "bf16", true);
-     try check(name, "affine4", true);
--    try check(name, "int4", true);
-     // the words' order is the reader's: bf16 is 0 and affine4 is 1, its default
-     try t.expectEqual(@as(u1, 0), try e.value(u1, name, "bf16", 1));
-     try t.expectEqual(@as(u1, 1), try e.value(u1, name, "affine4", 0));
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index 0b07e9d7bd674c28ed1e6cf6d9c417644e6cf13b..7ca80aec7a7513d77e140835ea152d159b645573 100644
+index 0b07e9d7bd674c28ed1e6cf6d9c417644e6cf13b..a1cf990c44a1df1b745f074361e3a46c7ce354dd 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -445,5 +445,6 @@ pub const valid = [_]Case{
-     .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "64", .n = 64 },
+@@ -446,4 +446,5 @@ pub const valid = [_]Case{
      .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "0", .n = 0 },
      .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
-+    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "2", .n = 2 },
      .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "128", .n = 128 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "2", .n = 2 },
  };
 diff --git a/zig/tests/cuda/flashnext_shared_tests.zig b/zig/tests/cuda/flashnext_shared_tests.zig
 index 1077d0e4dcaf188837b259397d9f902b6d0d088c..38da6419829953dc3bdda194a1c390550c96d0d9 100644
@@ -749,7 +714,7 @@ index 1077d0e4dcaf188837b259397d9f902b6d0d088c..38da6419829953dc3bdda194a1c39055
 +    r.report("MXFP8 shared expert, BF16 projection/activation seams, FP32 down, reserved-slot scatter; rows 1/7/17 equal; the stitched [gate; up] weight's act and y slot byte-equal to the two weights' at the MXFP8 stage shapes (not the FP8G receipt)");
  }
 diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
-index f63fe90632236e2c3e49dcf4026ecbd73cf67054..3f7fb159eb62e69d6e178f23234964b39f772098 100644
+index ee4227613b37c5428b2f1519b349d9601bc9f547..f31c5b955115a890271d8fa1172c581c68e77de0 100644
 --- a/zig/tests/fixtures/gradient-serving.tsv
 +++ b/zig/tests/fixtures/gradient-serving.tsv
 @@ -13,7 +13,7 @@ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f0
@@ -765,9 +730,9 @@ index f63fe90632236e2c3e49dcf4026ecbd73cf67054..3f7fb159eb62e69d6e178f23234964b3
  zig/src/cuda/triton.zig	256323865c6a4676b8b75aae9e32d2d9732cf2623efedb9462cf6f95302c3e83	raw
  zig/src/cuda/vit.zig	222f8151384518297c157e6dd270c04674ae288d8a180e5e1d117a5ce41c86ed	raw	#2239 (convCols, convFlatten and the head-64 full attention for Qwen3-ASR's audio tower; existing paths unchanged); #3790 (GLM-5.3-Flash's image tower uses the shared head-64 full attention); #4127: pointwiseGamma launches tf_vit_pointwise_gamma for Inkling 2's layer scale
  zig/src/families/flashnext/cuda_attn.zig	99dfe79f919a8599490f1cdba0bec20d6e73ccbeafe26d5848419a465fdfa0d0	raw
--zig/src/families/flashnext/cuda_batch.zig	fd0e21ee071aba7431298a59712d54902036bec6be9311b2ecec2d942327b318	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); TF_FLASHNEXT_GDN_CHAIN_TPR's opt-in row dispatch; unset leaves the key unchanged; this change: a one-rank prompt chunk before the last that nothing taps skips its last layer's MLP stream and experts, which head(.none) never reads; outputs unchanged
+-zig/src/families/flashnext/cuda_batch.zig	a3794f821ff1799cd7412235726e808851b4705d0ebcbcd6702811c8e744ea32	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); TF_FLASHNEXT_GDN_CHAIN_TPR's opt-in row dispatch; unset leaves the key unchanged; this change: a one-rank prompt chunk before the last that nothing taps skips its last layer's MLP stream and experts, which head(.none) never reads; outputs unchanged
 -zig/src/families/flashnext/cuda_batch_state.zig	ee35b27af7d9d3dd3cb7f2e3410c218403d338b66873a231478f5453cbcc677e	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; the shared pass takes the pooled n-gram gather first (TF_FLASHNEXT_GATHER_EARLY); replies unchanged; y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; #3368 (the scratch sized by the checkpoint's slot count and shared width; default-shape replies unchanged); y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; the shared pass takes the pooled n-gram gather first (TF_FLASHNEXT_GATHER_EARLY); replies unchanged; D1040 (opt-in TF_FLASHNEXT_GRAPH_TAIL)
-+zig/src/families/flashnext/cuda_batch.zig	eec9f2e0326cebc50addc83b2a6387eca4d2e4af05f85f4f09e31f283c7ec18b	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); TF_FLASHNEXT_GDN_CHAIN_TPR's opt-in row dispatch; unset leaves the key unchanged; this change: a one-rank prompt chunk before the last that nothing taps skips its last layer's MLP stream and experts, which head(.none) never reads; outputs unchanged
++zig/src/families/flashnext/cuda_batch.zig	ca6dce117cefa5fdc1d7a976ceb10eb3808cfe533d3f207f36642c7447de967c	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default, #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); TF_FLASHNEXT_GDN_CHAIN_TPR's opt-in row dispatch; unset leaves the key unchanged; this change: a one-rank prompt chunk before the last that nothing taps skips its last layer's MLP stream and experts, which head(.none) never reads; outputs unchanged
 +zig/src/families/flashnext/cuda_batch_state.zig	1d71b3b524d9f389c91203f51f8aee867f40b40844ead2893341052c0f56f5a9	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; the shared pass takes the pooled n-gram gather first (TF_FLASHNEXT_GATHER_EARLY); replies unchanged; y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; #3368 (the scratch sized by the checkpoint's slot count and shared width; default-shape replies unchanged); y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; the shared pass takes the pooled n-gram gather first (TF_FLASHNEXT_GATHER_EARLY); replies unchanged; D1040 (opt-in TF_FLASHNEXT_GRAPH_TAIL)
  zig/src/families/flashnext/cuda_collective.zig	06e373706605a3929f2bb9d07412200e14a38afa9c58210bd493e9f20d678941	raw	adds sumBlock, the in-place FP32 reduce-scatter with sum's peer check, deadline and abort; no served change on its own; #2974: stage plain round inputs before capture/replay and release its executable before communicator abort
  zig/src/families/flashnext/cuda_compare_main.zig	ade014dfec88f0b386076cdc093ea20710d7bf36c33ff566ca2caf472064695b	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
