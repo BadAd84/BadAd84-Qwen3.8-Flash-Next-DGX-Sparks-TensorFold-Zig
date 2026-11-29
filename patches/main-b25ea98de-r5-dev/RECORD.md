@@ -40,7 +40,7 @@ Empty after the re-seat (their content is upstream's): 0037 and 0011-class absor
 - Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
 - Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
-## Prefix table (`check-native-cuda-host`, `compile-cuda-tests`; each patch applied on the previous one on `b25ea98de`)
+## Prefix table (each patch applied on the previous one on `b25ea98de`; 0001-0018 from sweep3, 0020 onward from sweep4 on the same compiled sources; logs in `/srv/ssd/scratch/OTS-106/sweep3/` and `sweep4/`)
 | patch | check-native-cuda-host | compile-cuda-tests |
 |---|---|---|
 | 0001-rows.patch | rc 0 | rc 0 |
@@ -67,16 +67,19 @@ Empty after the re-seat (their content is upstream's): 0037 and 0011-class absor
 | 0025-kv-tier-pool.patch | rc 0 | rc 0 |
 | 0026-kv-tier-full-ask.patch | rc 0 | rc 0 |
 | 0027-draft-head-format.patch | rc 0 | rc 0 |
+| 0028-draft-head-format-pins.patch | as 0027-draft-head-format.patch | as 0027-draft-head-format.patch |  (pin-only: no compiled source changes)
 | 0034-cache-slots-asked.patch | rc 0 | rc 0 |
 | 0036-int4-test-fixtures.patch | rc 0 | rc 0 |
 | 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 |
+| 0040-serving-pins.patch | as 0038-int4-lane-fixture-optionals.patch | as 0038-int4-lane-fixture-optionals.patch |  (pin-only: no compiled source changes)
 | 0041-prompt-ks-tile.patch | rc 0 | rc 0 |
 | 0042-single-slice.patch | rc 0 | rc 0 |
 | 0043-round-prof.patch | rc 0 | rc 0 |
 | 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 |
+| 0045-serving-pins.patch | as 0044-env-prompt-ks-cases.patch | as 0044-env-prompt-ks-cases.patch |  (pin-only: no compiled source changes)
 | 0046-draft-head-int4.patch | rc 0 | rc 0 |
+| 0047-draft-head-int4-pins.patch | as 0046-draft-head-int4.patch | as 0046-draft-head-int4.patch |  (pin-only: no compiled source changes)
 
-(0001-0018 from sweep3, 0020-0046 from sweep4 for the final series; logs in `/srv/ssd/scratch/OTS-106/sweep3/` and `sweep4/`.)
-
-## Whole-tree gates
-See the Multica issue OTS-106 for the exact head, commands, rc and log excerpts.
+## Whole-tree gates (exact tree `c260d42728744b951a83c0d4a94b925660b7c8d9`, `/srv/ssd/scratch/OTS-106/gates-final4/gates.log`)
+`zig build test-cuda-host` rc 0; `compile-cuda-tests` rc 0; `check-native-cuda-host` rc 0; `test-gradient-serving` rc 0 (0 stale pin rows, as on the base); `zig fmt --check` on every touched file rc 0.
+int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present (`cuobjdump -symbols`).
