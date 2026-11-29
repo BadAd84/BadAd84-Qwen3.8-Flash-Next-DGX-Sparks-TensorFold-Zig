@@ -13,7 +13,7 @@ const experts_n = wt.experts_n;
 /// y's zeros before the routed partials and the shared slot; moeBlock clears before forking the shared expert.
 pub fn clearY(self: anytype, native: *const mixed.Owned, n: usize) !void {
     const s = self.s;
-    const y_bytes = exchange.clearedRows(native.world, n) * slots * dims * 4;
+    const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
     if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
 }
 
@@ -54,11 +54,11 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
         const pdn = int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y)) == .prompt;
         const tile = int4.planTile(pairs, pgu, int4.wantedTile());
         try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
-        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile);
+        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile);
         if (pdn) {
             if (int4.downReplan(tile)) try self.k.router.route(self.stream, picks, pairs, e, int4.prompt_down_tile, plan);
-            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip);
-        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip, tile);
+            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip);
+        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile);
     } else switch (owned.format) {
         .nvfp4 => {
             const pt = nvfp4_tile.size(self.k, n);

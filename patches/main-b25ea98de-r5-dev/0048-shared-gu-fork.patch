@@ -414,7 +414,7 @@ index 01a3e975c5ca7df0cb615a7b1fc0daa5a5bafe1c..3e6ecdacdce48cfe765d3b01e3948181
 +    }
  }
 diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
-index beb84ed2e7e1f3fddd17455932794bcf8703b2bc..c70eef737a017dfc26c5b4dcbc317f8a589cda13 100644
+index beb84ed2e7e1f3fddd17455932794bcf8703b2bc..feb959447c1c3cf300e689af35772bdeb5eb84d2 100644
 --- a/zig/src/families/flashnext/cuda_moe_native.zig
 +++ b/zig/src/families/flashnext/cuda_moe_native.zig
 @@ -10,8 +10,22 @@ const Kernels = @import("cuda_batch_kernels.zig").Kernels;
@@ -426,7 +426,7 @@ index beb84ed2e7e1f3fddd17455932794bcf8703b2bc..c70eef737a017dfc26c5b4dcbc317f8a
 +/// y's zeros before the routed partials and the shared slot; moeBlock clears before forking the shared expert.
 +pub fn clearY(self: anytype, native: *const mixed.Owned, n: usize) !void {
 +    const s = self.s;
-+    const y_bytes = exchange.clearedRows(native.world, n) * slots * dims * 4;
++    const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
 +    if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
 +}
 +
@@ -453,21 +453,6 @@ index beb84ed2e7e1f3fddd17455932794bcf8703b2bc..c70eef737a017dfc26c5b4dcbc317f8a
      if (native.int4) |q| {
          // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
          // forms are decided before the plan is made: a prompt gate/up routes 64-pair items (the prompt down reuses
-@@ -42,11 +54,11 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
-         const pdn = int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y)) == .prompt;
-         const tile = int4.planTile(pairs, pgu, int4.wantedTile());
-         try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
--        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile);
-+        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile);
-         if (pdn) {
-             if (int4.downReplan(tile)) try self.k.router.route(self.stream, picks, pairs, e, int4.prompt_down_tile, plan);
--            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip);
--        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile);
-+            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip);
-+        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip, tile);
-     } else switch (owned.format) {
-         .nvfp4 => {
-             const pt = nvfp4_tile.size(self.k, n);
 diff --git a/zig/src/families/flashnext/cuda_shared_split.zig b/zig/src/families/flashnext/cuda_shared_split.zig
 index ca16ae2ace9d51c5e3a685019a222d196c275eac..01f9df19f963cd520e05d7d9c1c4c1572bb0d0fc 100644
 --- a/zig/src/families/flashnext/cuda_shared_split.zig
@@ -690,9 +675,25 @@ index 2437e0e955d452b95101cc889cb7d93a276e2748..61042992f8338c7fceb5c33e30b1ec80
      .{ .name = "TF_FLASHNEXT_READOUT_FUSED", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
      .{ .name = "TF_FLASHNEXT_KEEP_LATE", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (unset or blank leaves it unset)" },
 diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
-index bfb36befc87d77f08ee25368bf9105032cdfda18..d8b5a745335f035f2973d3e360e8ccf019f58e64 100644
+index bfb36befc87d77f08ee25368bf9105032cdfda18..6e673582439f48c201528a6e248c5c09758aa493 100644
 --- a/zig/src/platform/environment_flashnext_test.zig
 +++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
+     try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
+ }
+ 
+-test "Flash Next strict env: the table holds all 50 settings: 32 switches, 12 integers, 1 real, 5 structured" {
++test "Flash Next strict env: the table holds all 51 settings: 32 switches, 13 integers, 1 real, 5 structured" {
+     var counts: [4]usize = @splat(0);
+     for (e.rules) |r| if (r.scope == .flashnext) {
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_FLASHNEXT_") or std.mem.eql(u8, r.name, "TENSORFOLD_CHECKPOINT_SHA256"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 32, 12, 1, 5 }, counts);
++    try t.expectEqual([4]usize{ 32, 13, 1, 5 }, counts);
+ }
+ 
+ test "Flash Next strict env: unset reads the caller default and every row keeps its blank contract" {
 @@ -170,7 +170,6 @@ test "Flash Next strict env: the draft head keeps bf16 and affine4 in the reader
      const name = "TF_FLASHNEXT_DRAFT_HEAD";
      try check(name, "bf16", true);
@@ -701,19 +702,6 @@ index bfb36befc87d77f08ee25368bf9105032cdfda18..d8b5a745335f035f2973d3e360e8ccf0
      // the words' order is the reader's: bf16 is 0 and affine4 is 1, its default
      try t.expectEqual(@as(u1, 0), try e.value(u1, name, "bf16", 1));
      try t.expectEqual(@as(u1, 1), try e.value(u1, name, "affine4", 0));
-diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
-index 49b6fe47778c059d012d27ededfcb23dee88c848..0e28ea83b2d9cdf503846ce7761b51603fdf860b 100644
---- a/zig/src/platform/environment_test.zig
-+++ b/zig/src/platform/environment_test.zig
-@@ -17,7 +17,7 @@ const Env = struct {
- test "environment: every strict reader refuses bad text before opening a model, naming value and accepted forms" {
-     for (e.rules) |r| {
-         try t.expectEqual(@as(?u64, null), try e.parse(r.name, null));
--        const bad: []const []const u8 = if (r.kind == .path) &.{ "key\nfile", "key\x1b[2Kfile", "\x7f" } else if (r.kind == .text) &.{ "a\tb", "bad\x7f" } else if (r.kind == .names) &.{ "a,b,c", ",", "1\nwrong" } else if (e.isReal(r.kind)) &.{ "typo", "nan", "-inf", "1\nwrong" } else &.{ "typo", "-1", "18446744073709551616", "1\nwrong" };
-+        const bad: []const []const u8 = if (r.kind == .path) &.{ "key\nfile", "key\x1b[2Kfile", "\x7f" } else if (r.kind == .names) &.{ "a,b,c", ",", "1\nwrong" } else if (e.isReal(r.kind)) &.{ "typo", "nan", "-inf", "1\nwrong" } else &.{ "typo", "-1", "18446744073709551616", "1\nwrong" };
-         for (bad) |raw| {
-             try t.expectError(error.InvalidEnvironment, e.parse(r.name, raw));
-             const why = (try e.refusal(a, Env{ .name = r.name, .raw = raw }, all)).?;
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
 index 0b07e9d7bd674c28ed1e6cf6d9c417644e6cf13b..7ca80aec7a7513d77e140835ea152d159b645573 100644
 --- a/zig/src/platform/environment_valid_cases.zig
