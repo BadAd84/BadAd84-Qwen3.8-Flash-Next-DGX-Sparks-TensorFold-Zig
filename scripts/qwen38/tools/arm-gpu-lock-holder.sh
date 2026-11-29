@@ -41,11 +41,27 @@
 # scripts/qwen38/tools/check-gpu-lock-holder.sh.
 set -euo pipefail
 
+# OTS-392: close every fd above 2 this process inherited. The window driver holds gpu.lock on fd 3;
+# a holder or waiter that inherits that fd keeps the flock alive after the driver dies (a ghost
+# lock), and its own `flock` then waits on that same lock (self-wait). Runs before anything else,
+# so the --hold holder (exec flock) and both arm paths start with no driver fd. fd 255 is bash's
+# own script fd; it is close-on-exec, so exec drops it anyway.
+close_inherited_fds() {
+  local d n
+  for d in /proc/$BASHPID/fd/*; do
+    n=${d##*/}
+    if [ "$n" -gt 2 ] && [ "$n" -ne 255 ]; then eval "exec $n>&-"; fi
+  done
+}
+close_inherited_fds
+
 # internal modes first: they must not touch the default-argument parsing below
 case "${1:-}" in
 --hold)
   # unit main process / fallback child: become the flock holder (new process, born now)
   LOCK=${2:?}; CONTAINER=${3:-qwen38-flash-next-tf}
+  # record the holder's own pid: the exec below keeps it, and the RUNBOOK check and the waiter test read it
+  echo $$ > "$HOME/work/gpu-lock-holder-$(basename "$LOCK").pid"
   exec -a qwen6-gpu-lock-holder flock -o "$LOCK" bash -c '
     up() { [ "$(docker inspect -f {{.State.Running}} '"$CONTAINER"' 2>/dev/null)" = true ]; }
     for i in $(seq 1 60); do up && break; sleep 10; done
@@ -117,14 +133,17 @@ if [ "$SYSSTATE" = running ] || [ "$SYSSTATE" = degraded ]; then
 fi
 
 # 2. setsid nohup: one detached waiter that spawns the hold as a fresh child (new pid, born
-#    after the driver's death) and stays on it.
+#    after the driver's death) and stays on it. The waiter has no lock fd (closed at the top).
+#    The hold is a ( ) subshell, NOT the wrapper's last command: bash exec-optimizes a trailing
+#    `bash -c` into the wrapper's own pid, which would be born at arm time and fail the RUNBOOK
+#    start-time check (OTS-392). The subshell forks, so the holder is a fresh process.
 if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK " >/dev/null; then
   echo "gpu-lock-holder: a holder appeared while arming; not double-arming"
   exit 3
 fi
 setsid nohup bash -c '
   [ 0 -eq '"$WAIT_PID"' ] || { until ! kill -0 '"$WAIT_PID"' 2>/dev/null; do sleep 1; done; }
-  bash "'"$SELF"'" --hold "'"$LOCK"'" "'"$CONTAINER"'"
+  ( bash "'"$SELF"'" --hold "'"$LOCK"'" "'"$CONTAINER"'" )
 ' >> "$LOGFILE" 2>&1 < /dev/null &
 PID=$!
 echo "$PID" > "$PIDFILE"

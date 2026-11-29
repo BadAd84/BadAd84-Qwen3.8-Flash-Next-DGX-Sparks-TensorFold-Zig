@@ -32,6 +32,15 @@ The mechanism chosen is printed and logged in `~/work/gpu-lock-holder-<lock>.log
 silently. Between the driver's death and the holder's acquisition there is a short gap in
 which an earlier `flock` waiter wins the lock in FIFO order, which is correct.
 
+**No inherited lock fds (OTS-392).** The helper closes every fd above 2 it inherits, before it
+does anything else, so neither the waiter nor the holder carries the driver's `gpu.lock` fd.
+Before this, a driver that held the lock on fd 3 left a ghost: the holder inherited fd 3 from
+the dead driver, kept the lock alive, and then waited on the same lock through its own `flock`
+(a self-wait). The fallback's holder is a `( )` subshell child, not the waiter's last command,
+because bash exec-optimizes a trailing `bash -c` into the waiter's own pid, which is born at arm
+time and fails the start-time check. The holder writes its own pid to
+`~/work/gpu-lock-holder-<lock>.pid`, so that pidfile names the process that holds the lock.
+
 Call it from the driver BEFORE the restore starts (an EXIT trap is fine, but the arm must
 happen while the driver is still alive - a `SIGKILL`ed driver runs no trap, so the arm has to
 precede the risky phase, not follow it).
@@ -56,18 +65,40 @@ echo $(( $(date -d "$EXIT" +%s) - $(date -d '<holder lstart>' +%s) ))   # (4) mu
 Only a line without `->` is the holder. A `->` line is a process blocked waiting for the
 lock, never the holder, however old it is. If the holder pid on the plain line is not alive,
 the lock is a ghost: the process that took it is gone, but a child that inherited the fd
-still holds it, and every waiter queues behind it.
+still holds it, and every waiter queues behind it. If the expected holder (the pid passed in,
+or the pid in `~/work/gpu-lock-holder-<lock>.pid`) appears as a `->` waiter, it is a self-wait
+and the check FAILs.
 
 Pass means: the `FLOCK` entry's `dev:inode` matches the `stat` inode of `$LOCK` (not a copy
-of the file under another name - that is the ghost-lock case), the holder pid is alive, and
-its `lstart` is strictly after the driver's exit. Any other result means the restore holder
-died with the driver and the next `flock` waiter, not the production serve, owns the lock.
+of the file under another name - that is the ghost-lock case), the holder pid is alive, its
+`lstart` is not before the driver's exit, and the expected holder is not blocked as a waiter.
+Any other result means the restore holder died with the driver and the next `flock` waiter,
+not the production serve, owns the lock.
 
 Automated form (exit 0 pass, 1 fail, one line per failure):
 
 ```bash
 scripts/qwen38/tools/check-gpu-lock-holder.sh "$LOCK" "$EXIT" [expected holder pid]
 ```
+
+**The restore receipt carries the PASS line.** Every window restore records the output of this
+check, which must contain `PASS: <lock> is held by a live holder started after the driver exit`.
+Every window driver arms its holder through the helper (`--after-pid $$`), never with an inline
+`flock`, so the same fd and deferral rules apply to every window.
+
+## Host regression test (no GPU, no docker, no systemd)
+
+`scripts/qwen38/tools/test-arm-gpu-lock-holder.sh [HELPER] [CHECK]` reproduces the ghost-lock
+case on a scratch lock under `$TMPDIR`, with a scratch `HOME` and a stub `systemctl` that
+forces the setsid fallback. It passes only when the holder takes the lock after the driver
+dies. Run it on any Linux host (forge, paperclip) before a helper or check change ships:
+
+```bash
+scripts/qwen38/tools/test-arm-gpu-lock-holder.sh
+```
+
+Run it against the previous helper to see the failure: the ghost holder and the self-waiter
+are both printed, and the test exits 1.
 
 ## The dry-run proof (no GPU window, no production touch)
 
