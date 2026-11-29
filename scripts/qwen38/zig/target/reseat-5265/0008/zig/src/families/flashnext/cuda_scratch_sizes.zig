@@ -18,11 +18,21 @@ pub fn hcPartRows(cap: usize) usize {
     return @max(cap, @max(hc_sk * @min(cap, 63), @as(usize, 8) * @min(cap, 255)));
 }
 
-/// part's rows of dims: an out projection's slice plus its zero slice, or the MTP head's fc_h lane's stream slices.
+/// part's rows of dims: an out projection's two cap-stride slices or a legacy lane tile's out_sk, or the head's lane.
 pub fn partRows(cap: usize) usize {
-    // the lane asks for streams x piece rows at a piece of at most cap / 2, and clears the slice beside its write.
-    return @max(@max(2 * cap, out_sk * @min(cap, 63)), 2 * streams * (cap / 2));
+    return @max(@max(2 * cap, out_sk * @min(cap, 63)), headRows(cap));
 }
+
+/// The head's fc_h lane: streams * rows fp32 plus the zero slice after it, for a pass of at most piece_rows rows.
+fn headRows(cap: usize) usize {
+    // upstream's pieces are mtp.piece_rows; TF_FLASHNEXT_HEAD_PIECE (0008) asks for up to head_piece_max, never past cap / 2
+    return 2 * streams * @max(@min(cap, mtp.piece_rows), @min(cap / 2, head_piece_max));
+}
+
+/// The widest TF_FLASHNEXT_HEAD_PIECE the part scratch holds, refused above it at read (cuda_knobs.zig). 1536 is the served
+/// value (dev.env's TF_FLASHNEXT_HEAD_PIECE, receipt docs/receipts/ProseDraft/out.fetched/out/B0a/env.txt) and half the 3,072-row
+/// prompt chunk the engine runs; the 8,607-token resume it fixed is work/SeriesFix/RESULT.md.
+pub const head_piece_max: usize = 1536;
 
 /// The block scores' row stride for a cache of `cap` tokens: its blocks rounded up to 16 (the captured _scores').
 pub fn scoreStride(cap: usize) usize {

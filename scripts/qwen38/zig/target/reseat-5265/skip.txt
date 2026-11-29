@@ -6,5 +6,5 @@
 0030 absorbed by upstream #4183: 59c8eead1a
 0031 absorbed by upstream #4183: 09abf041bd, 535f3f8ff8
 0032 absorbed by upstream #4183: ed39d049d7 (docs/int4-contract-allowances.md comes from upstream's own copy)
-0046 HOLD (OTS-114 REJECT receipt, EM): breaks the native build (two zig 0.17.0 type defects) and exactness 0/6; dropped from main under OTS-128; a fixed 0046 returns later as a fresh package
-0047 HOLD: pins for 0046
+0037 retired by upstream dfb333e43 (#3523): RETIRED.md of main-1ece6e6db-r5-dev (OTS-211); empty after the re-seat anyway
+0039 retired by upstream d5263b9a (OTS-193): upstream cli_config_test.zig writes serve.toml/big.toml with owner_only; RETIRED.md

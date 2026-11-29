@@ -139,7 +139,7 @@ pub fn Ops(comptime Tri: type) type {
             const last = stop == ids.len;
             try o.forwardMain(seq, ids[at..stop], .{ .logits = if (last) .last else .none, .streams = d.streams.ptr, .prompt = true, .marks = marks });
             const head_to = @min(stop, ids.len - 1);
-            if (head_to > at) try o.forwardHeadImpl(d, ids[at + 1 .. head_to + 1], d.streams.ptr, false, mtp.prefillLean(), knobs.headPiece() catch piece_rows);
+            if (head_to > at) try o.forwardHeadImpl(d, ids[at + 1 .. head_to + 1], d.streams.ptr, false, mtp.prefillLean(), try knobs.headPiece());
             if (last) d.prompt_last = d.streams.ptr + (stop - 1 - at) * wide * 2;
         }
 

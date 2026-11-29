@@ -60,6 +60,11 @@ def main():
             rr = subprocess.run([sys.executable, res, tree], capture_output=True, text=True)
             if rr.returncode: raise SystemExit(f"{name}: resolver failed: {rr.stdout[-800:]}{rr.stderr[-1500:]}")
             resolved = "; " + rr.stdout.strip().split("\n")[-1]
+        post = os.path.join(resolvers, f"post_{name[:4]}.py")  # edits that are not conflict resolutions (a fix this seat needs)
+        if os.path.exists(post):
+            pr = subprocess.run([sys.executable, post, tree], capture_output=True, text=True)
+            if pr.returncode: raise SystemExit(f"{name}: post hook failed: {pr.stdout[-800:]}{pr.stderr[-1500:]}")
+            resolved += "; " + pr.stdout.strip().split("\n")[-1]
         left = []
         for f in conflicted:
             fp = os.path.join(tree, f)

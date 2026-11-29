@@ -58,7 +58,12 @@ pub fn mx128MinN() sys.environment.Error!usize {
 
 /// TF_FLASHNEXT_HEAD_PIECE: the rows a prompt chunk MTP head pass takes at most (256, the decode piece).
 pub fn headPiece() sys.environment.Error!usize {
-    return sys.environment.read(usize, "TF_FLASHNEXT_HEAD_PIECE", 256);
+    const rows = try sys.environment.read(usize, "TF_FLASHNEXT_HEAD_PIECE", 256);
+    if (rows > @import("cuda_scratch_sizes.zig").head_piece_max) {
+        @import("std").log.err("TF_FLASHNEXT_HEAD_PIECE={d}: the part scratch holds head pieces of at most {d} rows", .{ rows, @import("cuda_scratch_sizes.zig").head_piece_max });
+        return error.InvalidEnvironment;
+    }
+    return rows;
 }
 
 /// TF_FLASHNEXT_PROMPT_SHARED_DIRECT=1: the MoE write-back reads the shared expert fp32 output in place.
