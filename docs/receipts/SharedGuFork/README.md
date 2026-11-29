@@ -37,12 +37,10 @@ Two changes to the Flash Next dev engine, authored as
 - dev.env: `TF_FLASHNEXT_SHARED_EARLY_ROWS=0` (explicit default; the value is a hard stop at a re-seat, not a note).
 - register.env: `debt` — default off, carried by 0048, unmeasured until the A/B window. The launcher does not carry
   the row; the engine's own default applies, and the A/B sets it via the env (`PROMOTION-RULES.md`).
-- The new kernel's gate-5 record is the composition's pending pattern
-  (`zig/src/core/contract/flashnext_shared_pending.zig`, joined in `registry_joins.zig`'s `cuda_pending`): visible
-  to device limits. Its compiled usage is filled (OTS-57): `cuobjdump -res-usage` of `flashnext_hc` built with nvcc 13.3
-  and the `flashnext_hc` fatbin flags for sm_80/86/89/120/121 gives 22/23/23/20/20 regs, 0 static, 0 bound (the same
-  build gives `fn_shared_swiglu` 17/18/18/18/18, equal to its measured record); sm_121's 20 is the spark6 receipt. The
-  box-side `tf-cuda-test kernel-contract-limits` rerun on the exact head is still the device receipt.
+- The new kernel's gate-5 record is measured (`zig/src/core/contract/flashnext_shared_pending.zig`, joined in
+  `registry_joins.zig`'s `cuda_pending`): sm_80/86/89/120/121 read 22/23/23/20/20 registers and 0 static shared
+  bytes from the glue-flag image compiled by nvcc 13.3 for all five targets (sm_120/121's 1,024 reserved bytes
+  left out, as the other records do). sm_121 equals the box's live reading of 20 registers / 0 static.
 
 ## Host gates run for 0048 (forge, x86-64, Zig 0.17.0, no GPU/nvcc)
 
@@ -58,11 +56,38 @@ allowed, 0 open, 0 stale`; `check-python` CLEAN; lean pair against the 47-patch 
 composition applies in order on a pristine `1ece6e6d` checkout (48 patches, `apply.sh --check` and `apply.sh`)
 and the applied tree equals the re-seat's worked tree file for file.
 
+## Record fill (host, 2026-11-28, OTS-57)
+
+The gate-5 record is filled from a host compile of the glue-flag image; no GPU was used.
+
+- **Compile:** nvcc 13.3 (V13.3.73) `-fatbin` with `cuda_kernels.zig`'s `torch_flags`, `flashnext_hc`'s `glue`
+  flags and one `-gencode` per target (`compute_80,code=sm_80` through `compute_121,code=sm_121`) over
+  `zig/kernels/cuda/flashnext_hc.cu`.
+- **Rows:** `cuobjdump -res-usage` reads `fn_shared_swiglu_gu` at 22 registers / 0 static on sm_80, 23 / 0 on
+  sm_86, 23 / 0 on sm_89, 20 / 1,024 on sm_120 and 20 / 1,024 on sm_121. The records leave out the 1,024 reserved
+  shared bytes on sm_120 and sm_121 (as `cubin.zig`'s `reserved_shared` does), so the tuple is 22/23/23/20/20 with
+  `.static = 0` and `.bound = 0` (the kernel declares no `__launch_bounds__`).
+- **Control:** `fn_shared_swiglu` in the same fatbin reads 17/18/18/18/18 and 0 static, identical to its own
+  recorded row, so the recipe reproduces the repo's recorded values. sm_121's 20 registers / 0 static equals the
+  box's live `kernel-contract` reading on this head.
+- **Lean:** `tools/pr_check.py --base 1ece6e6d` reads 205 findings on the 47-patch tree and 205 on this 48-patch
+  tree (37 new against the base on each), so the fill adds no finding.
+- **Gates on the applied tree** (forge, x86-64, Zig 0.17.0): `zig fmt --check build.zig zig` clean;
+  `test-kernel-contract` 36/36 steps, 250/250 tests; `test-flashnext-shared-gu-host` 32/32;
+  `test-gradient-serving` and `test-environment-host` 7/7 steps; `test-cuda-host` 442/442 steps succeeded,
+  5546/5586 tests passed (40 skipped), 0 failed; `compile-config-server` and `compile-cuda-tests` clean native and
+  `-Dtarget=aarch64-linux-gnu`; env coverage `102 settings in scope, set 102, missing 0`; `check-launcher-sync
+  --check-local` 0 drifted and `check-launcher-contract` 0 problems; `check-patch-packages` CLEAN;
+  `check-patch-reverts` `48 patches, 241 findings, 241 allowed, 0 open, 0 stale`; `check-python` CLEAN.
+- **Inherited debt, unchanged by this fill:** `check-register-evidence.py` reads 96 problems on this tree and the
+  same 96 at `5ed485591` (citation drift in `docs/KNOB-COVERAGE.md`), so the "0 problems" line above is the
+  re-seat's number, not this head's.
+
 ## What is still owed (box work)
 
-The fatbin rebuild with the new kernel; the kernel-contract-limits receipt that moves
-`fn_shared_swiglu_gu` beside the measured records; golden 6/6 (`~/work/qf_harness.py golden`) for the stitch;
-`flashnext-shared` and `slot-ld` device runs; and the control-first interleaved A/B — decode at 1, 2, 4, 6 and 8
+The fatbin rebuild with the new kernel; the targeted `tf-cuda-test kernel-contract fn_shared_swiglu_gu` rerun on
+the new head that confirms the filled record against the device; golden 6/6 (`~/work/qf_harness.py golden`) for the stitch;
+`flashnext-shared` and `slot-ld` device runs; and the control-first interleaved A/B - decode at 1, 2, 4, 6 and 8
 streams with `TF_FLASHNEXT_SHARED_EARLY_ROWS` 0 against 6 (the production arm's value), TTFT at cold 1k/8k/32k,
 fresh boot per arm per level, sparkDash stopped and `:8888` firewalled per the house rules. These are OTS-57's
 GPU window; no merge happens before that receipt on the reviewed head (Verify Before Merge).

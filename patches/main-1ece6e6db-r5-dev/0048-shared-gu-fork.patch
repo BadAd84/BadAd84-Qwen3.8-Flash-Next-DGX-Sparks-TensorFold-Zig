@@ -31,23 +31,25 @@ index 911e9adc6..3d04ae5be 100644
      const int r = blockIdx.x, j = blockIdx.y * blockDim.x + threadIdx.x;
 diff --git a/zig/src/core/contract/flashnext_shared_pending.zig b/zig/src/core/contract/flashnext_shared_pending.zig
 new file mode 100644
-index 000000000..cb3d69996
+index 000000000..08d82c848
 --- /dev/null
 +++ b/zig/src/core/contract/flashnext_shared_pending.zig
-@@ -0,0 +1,13 @@
-+//! The stitched shared expert's SwiGLU: its binding-derived launch and its compiled usage on the pinned SMs.
+@@ -0,0 +1,14 @@
++//! The stitched shared expert's SwiGLU: binding-derived launch, compiled usage on the five recorded SMs.
 +const std = @import("std");
 +const registry = @import("registry.zig");
 +
-+/// fn_shared_swiglu_gu's registers, static shared bytes and bound, one entry an SM in gpu_builds.sms order.
++/// fn_shared_swiglu_gu's usage, glue image, nvcc 13.3: sm_80..121 in limits.sms order, 1,024 reserved shared left out.
 +pub const records = [_]registry.CudaRecord{
 +    .{ .launch = .{ .name = "flashnext_hc fn_shared_swiglu_gu", .symbol = "fn_shared_swiglu_gu", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 } } },
 +};
 +
-+test "the stitched SwiGLU's pending record names its launch" {
++test "the stitched SwiGLU's record names its launch and carries a measured row for every recorded SM" {
 +    try std.testing.expectEqualStrings("fn_shared_swiglu_gu", records[0].launch.symbol);
 +    try std.testing.expectEqual(@as(u32, 256), records[0].launch.threads);
++    for (records[0].usage) |u| try std.testing.expect(u.regs > 0);
 +}
+
 diff --git a/zig/src/core/contract/registry_joins.zig b/zig/src/core/contract/registry_joins.zig
 index f99ce65cb..fc1410010 100644
 --- a/zig/src/core/contract/registry_joins.zig
