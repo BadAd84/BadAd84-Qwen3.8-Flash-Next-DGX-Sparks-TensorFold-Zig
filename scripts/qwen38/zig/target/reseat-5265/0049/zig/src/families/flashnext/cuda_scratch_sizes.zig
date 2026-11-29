@@ -25,8 +25,12 @@ pub fn partRows(cap: usize) usize {
 
 /// The head's fc_h lane: streams * rows fp32 plus the zero slice after it, for a pass of at most piece_rows rows.
 fn headRows(cap: usize) usize {
-    return 2 * streams * @min(cap, mtp.piece_rows);
+    // the head's pieces are mtp.piece_rows, or up to head_piece_max where TF_FLASHNEXT_HEAD_PIECE asks for more (never past cap / 2)
+    return 2 * streams * @max(@min(cap, mtp.piece_rows), @min(cap / 2, head_piece_max));
 }
+
+/// The widest head piece the part scratch holds: half the engine's 3,072-row prompt chunk.
+pub const head_piece_max: usize = 1536;
 
 /// The block scores' row stride for a cache of `cap` tokens: its blocks rounded up to 16 (the captured _scores').
 pub fn scoreStride(cap: usize) usize {
