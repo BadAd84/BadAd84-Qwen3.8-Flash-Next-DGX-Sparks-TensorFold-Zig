@@ -1217,7 +1217,7 @@ index 0000000000000000000000000000000000000000..562f06f64efa8255bbad5b4c49980943
 +    std.debug.print("pread, 90 rows read ahead: {d:.2} ms\n", .{ms(io, t0)});
 +}
 diff --git a/zig/src/families/flashnext/cuda_ple_gather_lanes.zig b/zig/src/families/flashnext/cuda_ple_gather_lanes.zig
-index da641c2450a7756a805f8c3419fe37dd67a0e369..86bc6f591c152b21268eed6a921605545360e7b3 100644
+index da641c2450a7756a805f8c3419fe37dd67a0e369..43817385186399abd80a3f05ebd88bdc879b5df7 100644
 --- a/zig/src/families/flashnext/cuda_ple_gather_lanes.zig
 +++ b/zig/src/families/flashnext/cuda_ple_gather_lanes.zig
 @@ -5,9 +5,31 @@ const ple = @import("cuda_ple.zig");
@@ -1257,15 +1257,15 @@ index da641c2450a7756a805f8c3419fe37dd67a0e369..86bc6f591c152b21268eed6a92160554
  }
  
 +/// TF_FLASHNEXT_GATHER_LOCK_SCALES=1 (NVFP4): mlock the tables' scale arrays, so a row faults one page, not two.
-+pub fn maybeLockScales(g: *ple.Ngram, io: std.Io) !void {
-+    if (try knobs.gatherLockScales() and g.format == .nvfp4) lockScales(g, io);
++pub fn maybeLockScales(g: *ple.Ngram, load_io: std.Io) !void {
++    if (try knobs.gatherLockScales() and g.format == .nvfp4) lockScales(g, load_io);
 +}
 +
-+fn lockScales(g: *ple.Ngram, io: std.Io) void {
++fn lockScales(g: *ple.Ngram, load_io: std.Io) void {
 +    if (@import("builtin").os.tag != .linux) return;
 +    var total: usize = 0;
 +    var failed = false;
-+    const t0 = std.Io.Clock.awake.now(io).toNanoseconds();
++    const t0 = std.Io.Clock.awake.now(load_io).toNanoseconds();
 +    for (g.tables[0..g.hash.shards]) |t| {
 +        const addr = @intFromPtr(t.scales.ptr);
 +        const lo = addr & ~@as(usize, 4095);
@@ -1273,7 +1273,7 @@ index da641c2450a7756a805f8c3419fe37dd67a0e369..86bc6f591c152b21268eed6a92160554
 +        const rc = std.os.linux.syscall2(.mlock, lo, len);
 +        if (std.os.linux.errno(rc) != .SUCCESS) failed = true else total += len;
 +    }
-+    std.debug.print("info: flashnext: n-gram scale arrays locked in memory: {d:.2} GiB in {d:.1} s{s}\n", .{ @as(f64, @floatFromInt(total)) / (1 << 30), @as(f64, @floatFromInt(std.Io.Clock.awake.now(io).toNanoseconds() - t0)) / 1e9, if (failed) " (some mlock calls failed)" else "" });
++    std.debug.print("info: flashnext: n-gram scale arrays locked in memory: {d:.2} GiB in {d:.1} s{s}\n", .{ @as(f64, @floatFromInt(total)) / (1 << 30), @as(f64, @floatFromInt(std.Io.Clock.awake.now(load_io).toNanoseconds() - t0)) / 1e9, if (failed) " (some mlock calls failed)" else "" });
 +}
 +
  /// `Ngram.rows` over several streams' rows in one pool call; each stream's rows follow the one before it.
@@ -1324,13 +1324,13 @@ index 3b34631bc7770f1a95c5c645e953c0d6b3e61711..d01f0b2c573882fb63c0f7bc2deda9f0
              p.hooks.streams = if (hooks.streams != 0) hooks.streams + at * wide * 2 else 0;
              try p.chunk(ids[at..][0..n], seq.fed + at, if (last and hooks.logits != .none and hooks.host_logits) seq.logits else null);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 4a24430df37918c22e58f1f928d7b4498942b892..589748b373f4716c011c9dbfbdfc721bdb91c379 100644
+index f44a4c7eb0788315da52ab75bf80421f4f208b84..eb25bf644724dd3e087ff4bdba47dc858203ef20 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -83,6 +83,13 @@ const stock_rules = [_]Rule{
+@@ -82,6 +82,13 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
      .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
      .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
-     .{ .name = "TF_FLASHNEXT_WINDOW_CHECK", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 skips the boot copy-window self-check)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size reader count (0 disables read-ahead; capped at 128)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },

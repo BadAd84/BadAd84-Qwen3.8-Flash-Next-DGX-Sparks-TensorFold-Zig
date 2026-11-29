@@ -48,12 +48,12 @@ index 8c0b19f7ab93df3356ef5f1a5202c86ab072ae2c..1107ed98d9e236b62516ee51544db9a8
          }
          const own_shards = try gpa.dupe(Shard, shards);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index d05ceb0de5a6eb5377346aa6df9723052055ad51..2963bc52105bbe41b8c34b7dfdfe7bed23c5eb4d 100644
+index bf4fbe1aa1f0a8a62a64c528b5fa7f672fbb0ac0..50c198dd31cfa91b79d9451246d7e2f72aee70dc 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -86,6 +86,7 @@ const stock_rules = [_]Rule{
+@@ -85,6 +85,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
      .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
-     .{ .name = "TF_FLASHNEXT_WINDOW_CHECK", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 skips the boot copy-window self-check)" },
      .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 reads the n-gram row cache through the page cache instead of O_DIRECT)" },
      .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size reader count (0 disables read-ahead; capped at 128)" },

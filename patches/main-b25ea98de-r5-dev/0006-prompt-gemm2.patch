@@ -196,10 +196,10 @@ index ba341f2598b76168b14d8ddccd4db6e2bf28d2cf..78d193c983db079743aa0ced3ca72bc1
          const chunk = try chunks.soloRows(busy, false);
          const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 1f820886dd58ebfb019bd6da082a877e66593d1e..7e1f8d18630ca663e7f55ba9b475c5ffca55fb59 100644
+index 387e3a05f58a84b8f5183a120e03bfbc3cc7c276..c2a09a20fac02d914e70ccbdc449ef26065f990e 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -92,6 +92,7 @@ const stock_rules = [_]Rule{
+@@ -91,6 +91,7 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_FLASHNEXT_GATHER_LOCK_SCALES", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_PROMPT_SYNC", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size column count (default 0: the exact kernels; N or more takes the relaxed prompt tile)" },

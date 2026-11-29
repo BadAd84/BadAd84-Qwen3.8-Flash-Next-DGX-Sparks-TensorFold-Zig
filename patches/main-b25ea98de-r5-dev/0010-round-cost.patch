@@ -447,7 +447,7 @@ index 0000000000000000000000000000000000000000..af3403f2b96b2959fc4a5a1f2fd88ef5
 +    try std.testing.expectEqual(@as(f64, 0), draftRowMs()); // a split of a table that is not there
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 7e8cf7687be3f9533920489275e211e5491847d7..d05ceb0de5a6eb5377346aa6df9723052055ad51 100644
+index e94371ce051b9f0631b799d8ec53095edd55395c..bf4fbe1aa1f0a8a62a64c528b5fa7f672fbb0ac0 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -4,7 +4,7 @@ const sys = @import("sys.zig");
@@ -468,7 +468,7 @@ index 7e8cf7687be3f9533920489275e211e5491847d7..d05ceb0de5a6eb5377346aa6df972305
      .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
      .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
      .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
-@@ -413,6 +415,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
+@@ -412,6 +414,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
      if (r.kind == .path) return if (for (text) |ch| {
          if (ch < 0x20 or ch == 0x7f) break true;
      } else false) error.InvalidEnvironment else 0;
@@ -479,7 +479,7 @@ index 7e8cf7687be3f9533920489275e211e5491847d7..d05ceb0de5a6eb5377346aa6df972305
      // a real travels as its f64 bits and a range as lo above hi; `value` and `range` decode them
      if (isReal(r.kind)) return @bitCast(try real(r, text));
      if (r.kind == .range) {
-@@ -500,7 +506,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
+@@ -499,7 +505,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
  
  /// One setting in its reader's type: a switch as bool, a real as a float, any other kind as its whole number.
  pub fn value(comptime T: type, name: [:0]const u8, raw: ?[]const u8, default: T) Error!T {
@@ -488,7 +488,7 @@ index 7e8cf7687be3f9533920489275e211e5491847d7..d05ceb0de5a6eb5377346aa6df972305
      return decode(T, (try checked(name, raw)) orelse return default);
  }
  
-@@ -542,6 +548,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
+@@ -541,6 +547,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
      return raw;
  }
  

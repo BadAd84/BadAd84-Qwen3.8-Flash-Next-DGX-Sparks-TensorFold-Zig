@@ -37,7 +37,7 @@ index 20eb28e3918c1bd394ad5525929514b998b78563..27d2e0149cfe4b645d9a62fd72e0f138
      const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
      run.has_side_effects = true;
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index cc26431cd0b439c7f728ffff8e04d77db3e6c7e1..b6513b16d6a57ff37e51669d5a66c4908fb31286 100644
+index bce7a2477e603b0b5ef5b21af47039094fc92637..5dec720aa6f23697e9d47c8b5acf827e37f67cc8 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -127,6 +127,21 @@ pub fn Pass(comptime Tri: type) type {
@@ -285,10 +285,10 @@ index 0c4a0cf944c75669fb1a6cc6200b807653cf6759..92db1fe6b09270f661d39721a9c20ae8
  }
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61ed079f2e8
+index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e9983883883167b7d0
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_int4.zig
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,564 @@
 +//! The checkpoint's GPTQ int4 experts and lm_head packed for fn_int4.cu: 4-bit codes, an fp16 scale a 128 inputs.
 +const std = @import("std");
 +const cuda = @import("cuda");
@@ -423,8 +423,8 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +// ---- the kernels -------------------------------------------------------------------------------------------------
 +
 +const warps = 4;
-+/// [kind: gate/up SwiGLU (gs 128), down fp32 gs 128, down bf16 gs 128, fp32 gs 64, bf16 gs 64][NT: 1, 2, 4]
-+const n_kinds = 5;
++/// [kind: gate/up SwiGLU, down fp32, down bf16; all groups of 128][NT: 1, 2, 4]
++const n_kinds = 3;
 +const nts = [_]usize{ 1, 2, 4 };
 +/// row tiles of 16 a pass: 1 (decode), 2 (prompt items of up to 64 pairs, the head's 32-row items)
 +const mts = [_]usize{ 1, 2 };
@@ -465,7 +465,6 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +
 +const kinds = [n_kinds]struct { gs: usize, mats: usize, epi: usize }{
 +    .{ .gs = 128, .mats = 2, .epi = 2 }, .{ .gs = 128, .mats = 1, .epi = 0 }, .{ .gs = 128, .mats = 1, .epi = 3 },
-+    .{ .gs = 64, .mats = 1, .epi = 0 },  .{ .gs = 64, .mats = 1, .epi = 3 },
 +};
 +
 +pub const symbols = blk: {
@@ -479,16 +478,15 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +/// The routed down of prompt calls (int4_prompt_kernel: a block an (item of up to 64 pairs, 128 columns), 8 warps).
 +pub const prompt_down_tile: usize = 64;
 +const prompt_threads = 256;
-+/// [gs 128, 64][fp32, bf16 out]: stages 2 (128) and 3 (64)
-+const prompt_stages = [2]usize{ 2, 3 };
++/// [gs 128][fp32, bf16 out]: 2 stages
++const prompt_stages = [1]usize{2};
 +
 +fn promptSymbol(comptime gs: usize, comptime epi: usize, comptime st: usize) [:0]const u8 {
 +    return std.fmt.comptimePrint("_ZN10tf_fn_int418int4_prompt_kernelILi{d}ELi1ELi{d}ELi2ELi4ELi2ELi4ELi{d}EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi", .{ gs, epi, st });
 +}
 +
-+pub const prompt_symbols = [2][2][:0]const u8{
++pub const prompt_symbols = [1][2][:0]const u8{
 +    .{ promptSymbol(128, 0, 2), promptSymbol(128, 3, 2) },
-+    .{ promptSymbol(64, 0, 3), promptSymbol(64, 3, 3) },
 +};
 +
 +/// int4_prompt_kernel's dynamic shared memory: stages x (64 rows of a group, 16 n8 tiles' words and scales).
@@ -539,9 +537,9 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +    fns: [n_kinds][nts.len][mts.len]cuda.Function,
 +    /// resident blocks of each function on this GPU (occupancy x SMs)
 +    blocks: [n_kinds][nts.len][mts.len]usize,
-+    /// the prompt down: [gs 128, 64][fp32, bf16] and their resident blocks
-+    pdown: [2][2]cuda.Function,
-+    pdown_blocks: [2][2]usize,
++    /// the prompt down: [gs 128][fp32, bf16] and their resident blocks
++    pdown: [1][2]cuda.Function,
++    pdown_blocks: [1][2]usize,
 +    /// the head's row tiles a pass past 16 rows: 2 (TF_FLASHNEXT_HEAD_ROW_TILES=2) reads the weights once for 32 rows
 +    head_mt: usize = 1,
 +    pgu_fn: cuda.Function,
@@ -565,8 +563,8 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +            k.fns[i][j][q] = try k.module.function(s);
 +            k.blocks[i][j][q] = @as(usize, @max(1, try k.fns[i][j][q].occupancy(warps * 32, 0))) * sms;
 +        };
-+        for (0..2) |g| for (0..2) |o| {
-+            const sm = promptSmem(if (g == 0) 128 else 64, prompt_stages[g]);
++        for (0..1) |g| for (0..2) |o| {
++            const sm = promptSmem(128, prompt_stages[g]);
 +            k.pdown[g][o] = try k.module.function(prompt_symbols[g][o]);
 +            try k.pdown[g][o].allowDynamicShared(sm);
 +            k.pdown_blocks[g][o] = @as(usize, @max(1, try k.pdown[g][o].occupancy(prompt_threads, sm))) * sms;
@@ -652,7 +650,6 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +    const items = grouped.maxItems(rows * plan_slots, plan_experts, tile);
 +    const kind: usize = switch (ex.gs_down) {
 +        128 => if (f32_out) 1 else 2,
-+        64 => if (f32_out) 3 else 4,
 +        else => return error.Invalid,
 +    };
 +    try launch(k, s, kind, items, act, act_stride, 0, ex.down, ex.down_s, ex.width, ex.dims, p, 0, out, ex.dims, skip, null, if (tile > 16) 2 else 1);
@@ -663,7 +660,6 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +    const gs: usize = ex.gs_down;
 +    const g: usize = switch (gs) {
 +        128 => 0,
-+        64 => 1,
 +        else => return error.Invalid,
 +    };
 +    const n: usize = ex.dims;
@@ -766,7 +762,6 @@ index 0000000000000000000000000000000000000000..ba52760aa1b979a22e9aa7278f04c61e
 +    if (rows == 0) return;
 +    const kind: usize = switch (m.gs) {
 +        128 => if (f32_out) 1 else 2,
-+        64 => if (f32_out) 3 else 4,
 +        else => return error.Invalid,
 +    };
 +    const mt: usize = if (rows <= 16 or k.head_mt == 1) 1 else 2;
@@ -1066,7 +1061,7 @@ index 7bae50f6cf97ac3a3b02eb15fb81257d9e3fea48..8bd06cef9ee9f0c1f4c348d6982986aa
      };
  }
 diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
-index 50d549782b47692a5b0d0781667ab7f028140949..cd5473b71e23ca5968ae2d84ec07992a1601d593 100644
+index 50d549782b47692a5b0d0781667ab7f028140949..7741393a799cb34ed65ae43ff4d2ef4c635d8402 100644
 --- a/zig/src/families/flashnext/cuda_moe_native.zig
 +++ b/zig/src/families/flashnext/cuda_moe_native.zig
 @@ -32,7 +32,23 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
@@ -1085,11 +1080,11 @@ index 50d549782b47692a5b0d0781667ab7f028140949..cd5473b71e23ca5968ae2d84ec07992a
 +        const pdn = int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y)) == .prompt;
 +        const tile = int4.planTile(pairs, pgu, int4.wantedTile());
 +        try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
-+        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, slots, e, s.moe_act, n, skip, tile);
++        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile);
 +        if (pdn) {
 +            if (int4.downReplan(tile)) try self.k.router.route(self.stream, picks, pairs, e, int4.prompt_down_tile, plan);
-+            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip);
-+        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, slots, e, s.y, true, n, skip, tile);
++            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip);
++        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile);
 +    } else switch (owned.format) {
          .nvfp4 => {
              const pt = nvfp4_tile.size(self.k, n);
@@ -1352,23 +1347,29 @@ index 3be9dd684d2a72e88ec94d4952f6b3e3316e9a10..85d0da87c767001941d3a9e0cc6612fe
          var value = try readStitched(a, store, prefix, names);
          defer value.deinit(a);
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index de0253954a80f861b4151747ec1ae9030a997d5b..defd3ea4121b76a2d5846817794d275f230ddf6f 100644
+index de0253954a80f861b4151747ec1ae9030a997d5b..ba5f77627221ecd6988445883e997ab4f1332001 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
-@@ -187,8 +187,11 @@ pub const Engine = struct {
+@@ -187,11 +187,16 @@ pub const Engine = struct {
          e.eos = try ple.eosOf(gpa, io, e.model_dir);
          e.mixer = try loadHc(gpa, driver, &e.store, "language_model.model.hyper_connection_mixer", false);
          errdefer e.mixer.free();
 -        const head_tensor = try e.store.tensor("language_model.lm_head.weight");
 -        if (head_tensor.dtype == .bf16) {
-+        if (@import("cuda_int4_load.zig").headIsInt4(&e.store)) {
++        const int4_head = @import("cuda_int4_load.zig").headIsInt4(&e.store);
++        const head_stored = if (int4_head) null else try e.store.tensor("language_model.lm_head.weight");
++        if (int4_head) {
 +            if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
 +            e.head_q = try @import("cuda_int4_load.zig").head(gpa, driver, &e.store);
-+        } else if ((try e.store.tensor("language_model.lm_head.weight")).dtype == .bf16) {
-+            const head_tensor = try e.store.tensor("language_model.lm_head.weight");
++        } else if (head_stored.?.dtype == .bf16) {
++            const head_tensor = head_stored.?;
              if (!head_tensor.is(.bf16, &.{ vocab, dims })) return error.UnexpectedTensor;
              e.head_q = try @import("cuda_projection.zig").dense(gpa, driver, if (try @import("cuda_head.zig").enabled()) try @import("cuda_head.zig").shard(head_tensor, world, rank) else head_tensor);
-         } else if (head_tensor.dtype == .u32 and head_tensor.rank == 2 and head_tensor.dim(1) == dims / 4) {
+-        } else if (head_tensor.dtype == .u32 and head_tensor.rank == 2 and head_tensor.dim(1) == dims / 4) {
++        } else if (head_stored.?.dtype == .u32 and head_stored.?.rank == 2 and head_stored.?.dim(1) == dims / 4) {
+             if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
+             e.head_q = try @import("cuda_tfq3.zig").loadMlx8Dense(gpa, driver, &e.store, "language_model.lm_head", vocab, dims);
+         } else {
 diff --git a/zig/src/families/flashnext/cuda_prompt_load.zig b/zig/src/families/flashnext/cuda_prompt_load.zig
 index 4a37cfd0944dfbc1567223ce1987fa28b4eae32d..55bc85cfe49b654539de719602552240fdf4b3c5 100644
 --- a/zig/src/families/flashnext/cuda_prompt_load.zig
@@ -1383,23 +1384,19 @@ index 4a37cfd0944dfbc1567223ce1987fa28b4eae32d..55bc85cfe49b654539de719602552240
      } else {
          if (world != 1 or rank != 0) return error.UnsupportedQuantization;
 diff --git a/zig/src/families/flashnext/cuda_prompt_wt.zig b/zig/src/families/flashnext/cuda_prompt_wt.zig
-index 53e799248d46625c682b454e0ca606d69c4d799e..7fa4165a4f4abc1d1b2bceacf1b7225c8fe19705 100644
+index 53e799248d46625c682b454e0ca606d69c4d799e..f80d0b91a2a33de083c8c051e64a8814d739285f 100644
 --- a/zig/src/families/flashnext/cuda_prompt_wt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt_wt.zig
-@@ -17,8 +17,11 @@ pub const low: usize = 320;
- pub const eps: f32 = 1e-6;
- pub const vocab: usize = 248320;
+@@ -19,6 +19,8 @@ pub const vocab: usize = 248320;
  pub const experts_n: usize = 512;
--pub const slots: usize = 11;
-+/// INT4-AutoRound's routing: top-5 and the shared slot (this series builds the engine for that checkpoint alone).
-+pub const slots: usize = 6;
+ pub const slots: usize = 11;
  pub const moe_w: usize = 640;
-+/// INT4-AutoRound's main-layer shared expert width (its MTP layer's is moe_w); buffers are sized by it.
-+pub const shared_w: usize = 1280;
++/// The wider shared expert the top-5 INT4-AutoRound shape serves (cuda_widths.zig's second supported shape).
++pub const shared_w: usize = 2 * moe_w;
  pub const block_bytes: usize = 160 * 4;
  pub const tile: usize = 16;
  pub const q_heads: usize = 24;
-@@ -29,6 +32,8 @@ pub const index_dim: usize = 128;
+@@ -29,6 +31,8 @@ pub const index_dim: usize = 128;
  pub const half: usize = 32;
  pub const proj_n: usize = 13952;
  pub const out_k: usize = 6144;
@@ -1422,10 +1419,10 @@ index bad76b127c2e0fc46bdcf3fa3432cf1237cfc847..4cba9ff138efac9fdd0b3f1cd28b1670
          if (e.dtype != .u8 or e.rank != 2 or bytes % (8 * world) != 0) return error.UnexpectedTensor;
          // NVFP4 device blocks hold 128 code words and 16 scale words; a rank's whole experts average bytes / world.
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 34f73269e35876dc894e01a3ce6a10e551a16281..32058a52486891adedee9517c3b80fbe013e2b52 100644
+index 6353d75e877ffc9a9bc435c048d358bf1c5bd3ac..22def17716d5b461feb8d0dfdaeaa6c6b8486551 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -99,6 +99,11 @@ const stock_rules = [_]Rule{
+@@ -98,6 +98,11 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_FLASHNEXT_READOUT_FUSE", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the decode rounds' piece)" },
      .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
@@ -1438,9 +1435,25 @@ index 34f73269e35876dc894e01a3ce6a10e551a16281..32058a52486891adedee9517c3b80fbe
      .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
 diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
-index 49bcea740a71cf25360b5418909746eab30fe660..3dc03be9732803e1ab8d103269f14d4a0b11ad33 100644
+index 49bcea740a71cf25360b5418909746eab30fe660..d8b5a745335f035f2973d3e360e8ccf019f58e64 100644
 --- a/zig/src/platform/environment_flashnext_test.zig
 +++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
+     try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
+ }
+ 
+-test "Flash Next strict env: the table holds all 46 settings: 30 switches, 10 integers, 1 real, 5 structured" {
++test "Flash Next strict env: the table holds all 50 settings: 32 switches, 12 integers, 1 real, 5 structured" {
+     var counts: [4]usize = @splat(0);
+     for (e.rules) |r| if (r.scope == .flashnext) {
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_FLASHNEXT_") or std.mem.eql(u8, r.name, "TENSORFOLD_CHECKPOINT_SHA256"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 30, 10, 1, 5 }, counts);
++    try t.expectEqual([4]usize{ 32, 12, 1, 5 }, counts);
+ }
+ 
+ test "Flash Next strict env: unset reads the caller default and every row keeps its blank contract" {
 @@ -102,12 +102,28 @@ test "Flash Next strict env: the dense split, head shard and fused read-out swit
  test "Flash Next strict env: every count keeps its whole numbers and refuses junk, negatives, overflow" {
      for (e.rules) |r| if (r.scope == .flashnext and group(r) == .integers) {

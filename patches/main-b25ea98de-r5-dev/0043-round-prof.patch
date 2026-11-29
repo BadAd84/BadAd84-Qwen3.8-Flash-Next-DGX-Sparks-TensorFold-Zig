@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index e7b85c6ffebb286432bc66c50d4a8c4c97a60c7d..b8cbeb3913e92567735a42c62ad5557305a063ef 100644
+index 174c97aa0f004e4144da6ac535e5dbe0eac15afe..bf6bb091e5eef9858db74b0700948eb146a550e7 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -15,6 +15,7 @@ const batch_lanes = @import("cuda_batch_lanes.zig");
@@ -77,7 +77,7 @@ index e7b85c6ffebb286432bc66c50d4a8c4c97a60c7d..b8cbeb3913e92567735a42c62ad55573
              }
              try self.head(logits_host);
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index ad3ee21f8307dc2ddc9fb752721496738d790c3f..1abd2e81f84e065be4d55b0cbe3ebab663842998 100644
+index d4cb6adca95998393c95bc046706bf510cbafad8..51dd2c874214aaf5efdd0d71f4fe40539618c231 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -98,6 +98,7 @@ pub const seqBytesPaged = sizes.seqBytesPaged;
@@ -97,7 +97,7 @@ index ad3ee21f8307dc2ddc9fb752721496738d790c3f..1abd2e81f84e065be4d55b0cbe3ebab6
  
      pub fn init(gpa: std.mem.Allocator, io: std.Io, driver: *cuda.Driver, stream: *cuda.Stream, model_dir: []const u8) !*Engine {
          return initRank(gpa, io, driver, stream, model_dir, 1, 0);
-@@ -252,10 +255,13 @@ pub const Engine = struct {
+@@ -254,10 +257,13 @@ pub const Engine = struct {
          e.scores = null;
          e.chunk = chunk;
          e.busy_chunk = busy;
@@ -111,7 +111,7 @@ index ad3ee21f8307dc2ddc9fb752721496738d790c3f..1abd2e81f84e065be4d55b0cbe3ebab6
          e.round_graph.clear();
          e.graphs.clear(e.gpa);
          e.pockets.deinit();
-@@ -435,8 +441,9 @@ pub const Engine = struct {
+@@ -437,8 +443,9 @@ pub const Engine = struct {
              .m = if (seq.untaught) e.shipped() else e.model(),
              .seq = seq.view(scores),
              .hooks = hooks,
@@ -122,7 +122,7 @@ index ad3ee21f8307dc2ddc9fb752721496738d790c3f..1abd2e81f84e065be4d55b0cbe3ebab6
          if (hooks.tail) |t| try t.first(e.stream.*);
          var at: usize = 0;
          while (at < ids.len) {
-@@ -493,11 +500,12 @@ pub const Engine = struct {
+@@ -495,11 +502,12 @@ pub const Engine = struct {
              .seq = rows[0].seq,
              .lanes = rows,
              .hooks = .{ .logits = .all, .logits_out = out },

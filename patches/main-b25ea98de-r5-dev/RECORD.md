@@ -1,35 +1,82 @@
 # main-b25ea98de-r5-dev - the r5-dev composition re-seated on upstream b25ea98de
 
-Repository: ashhart/TensorFold. Base: `b25ea98de72b708746501b2082a0c77d6932c1eb` (main after #4183; contains `71bc049d2f8989ab73956e5e1a0183909e89fc32`, #5265, which deleted `shared_stop`, `sharedRule()` and `busy()` from `cuda_lanes_draft.zig`).
-Source series: `patches/main-1ece6e6db-r5-dev` (49 patches, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`, tree-level three-way merges, the resolutions in the numbered directories). Result tree `cc46190bb0d747dc49a1dfe81e8821e5aa49a012`; `apply.sh` on a pristine base reproduces it (35 patches). We edited the text of every patch that conflicted; none is upstream's verbatim.
+Repository: ashhart/TensorFold. Base: `b25ea98de72b708746501b2082a0c77d6932c1eb` (main after #4183; contains `71bc049d2f8989ab73956e5e1a0183909e89fc32`, #5265, which deleted `shared_stop`, `sharedRule()` and `busy()` from `cuda_lanes_draft.zig`; none of the three appears in this package).
+Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 and 0049 out (each becomes its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `1acd5baef80233c254ffb54b19a80e69b871a1a3`; `apply.sh` on a pristine base reproduces it (32 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
 
-## Not carried (retirements; do not re-add)
-| old patch | why | absorbing commit / source |
+## Not carried (do not re-add)
+| old patch | why | source |
 |---|---|---|
 | 0011 vision | upstream decodes ModelOpt MXFP8 and NVFP4 vision tower linears at load | `174cfff34` |
-| 0017 fused-split | `TF_FLASHNEXT_FUSED_SPLIT`, `fused_split.zig`, lane field `fuse_split_n` | on `b25ea98de` |
-| 0019 fused-split-contract | contract rows and `keep_fuse` | on `b25ea98de` |
+| 0017 fused-split | `TF_FLASHNEXT_FUSED_SPLIT`, `fused_split.zig`, lane field `fuse_split_n` are on the base | base |
+| 0019 fused-split-contract | the contract rows and `keep_fuse` are on the base | base |
 | 0029 int4-contract-suite | int4 kernel module, tests, contract entries, `int4_ref.zig` | #4183 |
 | 0030 int4-contract-verb | | `59c8eead1a` |
 | 0031 int4-gateup-allowance | | `09abf041bd`, `535f3f8ff8` |
 | 0032 int4-controls-allowances | allowances doc comes from upstream's copy | `ed39d049d7` |
-| 0046 draft-head-int4, 0047 pins | HOLD (OTS-114 REJECT: native build defects, exactness 0/6); dropped from main under OTS-128; a fixed 0046 returns as a fresh package | - |
-Empty after the re-seat (taken from upstream, nothing left to carry): 0028, 0033, 0037, 0040, 0045 (serving pins and one fixture-width patch). 
+| 0037 int4-split-fixture-width | the one line is upstream's | `dfb333e43` (#3523), RETIRED.md of the source series |
+| 0039 cli-config-fixture-mode | upstream `cli_config_test.zig` writes `serve.toml`/`big.toml` with `owner_only` | `d5263b9a` (OTS-193), RETIRED.md |
+| 0008, the `part`-sizing piece only | the MTP head's `fc_h` lane sized for its own `part` rows, with its test | `1dfcfc6df`, PR merge `cb440a086` (#4801), RETIRED.md; the test file `cuda_part_rows_test.zig` and the guards in `cuda_mtp_pieces.zig` are dropped. 0008's shared-direct write-back and `TF_FLASHNEXT_HEAD_PIECE` stay |
+| 0048, 0049 | not in this package: `main` removed them until they re-land through their own gate (OTS-128) | their own stacked packages, after this one is approved |
+
+Empty after the re-seat (their content is upstream's): 0028, 0033, 0040, 0045 (serving-pin rows taken from upstream), 0047 (its pin rows seat as upstream's).
 
 ## Partly absorbed
-- 0004: upstream `80261151d` already has `TF_FLASHNEXT_GATHER_EARLY` and `cuda_ple_gather_lanes.zig`; upstream's file wins, ours adds `GATHER_LOG` and `GATHER_LOCK_SCALES`. The duplicate `GATHER_EARLY` row was removed.
+- 0004: upstream `80261151d` already has `TF_FLASHNEXT_GATHER_EARLY` and `cuda_ple_gather_lanes.zig`; upstream's file wins, ours adds `GATHER_LOG` and `GATHER_LOCK_SCALES`.
 - 0007: upstream already defaults the draft head to affine4.
-- 0001: `TF_FLASHNEXT_WINDOW_CHECK` is upstream's (row kept as upstream's, default 0; `dev.env` sets 1).
-- 0021: the kernel half (`fn_int4.cu`, its registration rows) is upstream's; the family caller `cuda_int4.zig`, `cuda_int4_load.zig` and the four settings (`INT4_TILE`, `INT4_PROMPT_GATE_UP`, `INT4_PROMPT_DOWN`, `HEAD_ROW_TILES`) stay ours.
+- 0001: `TF_FLASHNEXT_WINDOW_CHECK` is upstream's row (default 0; `dev.env` sets 1); our duplicate row is dropped.
+- 0021: the kernel half (`fn_int4.cu`, its registration rows) is upstream's; our family caller (`cuda_int4.zig`, `cuda_int4_load.zig`) and four settings (`INT4_TILE`, `INT4_PROMPT_GATE_UP`, `INT4_PROMPT_DOWN`, `HEAD_ROW_TILES`) stay.
+- 0046: `TF_FLASHNEXT_DRAFT_HEAD` gains `int4` beside upstream's `bf16`/`affine4`; the repaired 0046 (OTS-127: `chunkLen` fix, host packer tests) is in, 0047's pins with it.
+
+## Decisions and their evidence
+- **`TF_FLASHNEXT_HEAD_PIECE` bound.** `head_piece_max = 1536` in `cuda_scratch_sizes.zig`, introduced by 0008. Source: the served value (`dev.env`: "the recipe supplies 1536", receipt `docs/receipts/ProseDraft/out.fetched/out/B0a/env.txt`), and half of the engine's 3,072-row prompt chunk. The 8,607-token resume it fixes is `work/SeriesFix/RESULT.md`. A value above it is refused at read (`cuda_knobs.zig`, `error.InvalidEnvironment`, naming the bound), not clamped.
+- **int4 group-of-64 kernels are not carried.** Upstream's `fn_int4.cu` has `static_assert(GS == 128)`; compiling our caller's 35 requested symbols against it (nvcc 13.3, `sm_121`) found 14 missing, all groups of 64. The loader gives every matrix groups of 128 (`gs_down` and the head's `gs` are `checkpoint_group`), so those kernels were never selected; the caller no longer loads them and a group of 64 is refused by name (`error.Invalid`). The 21 symbols the caller loads are all present (`cuobjdump -symbols`). Loss: int4 at `--tp` above 1 (not served). If it is needed, the kernel's group-of-64 generalization comes back as a patch to `fn_int4.cu`.
+- **0042 removes upstream's zero-slice module** (`cuda_zero_slice.zig`, `part_zero`, `zero_slices`). Upstream's module lets a one-rank native out projection add one cap-stride zero slice instead of clearing `sk-1` slices. 0042 makes the lane itself write one reduced slice (`tiles.Result`), so nothing is left to clear: no caller references the module or its fields on this tree, upstream's invariance test goes with the module (no orphan), and 0042's `cuda_single_slice_test.zig` pins the one slice against the slice-plus-zero bits, with the one known exception a negative zero. `clearsY` moves to `cuda_moe_native.zig` unchanged.
+- **`wt.slots` / widths** are upstream's runtime shape selection (`cuda_widths.zig`: the default, and top-5 with a 1280-wide shared expert); the port's fixed top-5 build constants are not carried.
 
 ## Debt, stated plainly
-- The compile and test fixes (fake-tower stubs, `wt.slots` restored to upstream's 11, part-rows sizing, the bad-text case for the `.text` kind, the env-count test) are folded into the last patch's resolution. Prefix builds of 0001-0048 are NOT claimed; only the whole composition is gated.
-- `wt.slots` and the shared width are upstream's runtime shape selection (`cuda_widths.zig`: the default, and top-5 with a 1280-wide shared expert).
-- The `TF_FLASHNEXT_HEAD_PIECE` lever is clamped to 1536 rows by the part scratch (`cuda_scratch_sizes.zig` `head_piece_max`); a re-cut must size part separately to go wider.
-- 0042 removes upstream's zero-slice machinery, as the OTS-34 lever did on the old base.
-- Our caller's extra int4 kernel instantiations (group-64 slices, 32-row head tiles) are unproven against upstream's `fn_int4.cu` until a GPU window.
-- `gradient-serving.tsv`: rows of files this series changed are recomputed; `test-gradient-serving` is red on upstream main already (#2031).
-- Packages stacked after r5-dev (`-int4`, `-kvtier`, ... in the old numbering) were not re-measured here.
+- Every compile and test fix sits in the patch whose seat broke it (post hooks 0001 0003 0004 0008 0015 0018 0021 0035 0036 0042); each prefix builds (table below).
+- `head_piece_max` is a sizing choice of ours, not an upstream constant; a re-cut that sizes `part` separately would remove it.
+- `gradient-serving.tsv`: rows of files this series changed are recomputed, others are upstream's; `test-gradient-serving` is red on upstream main already (#2031); see the issue for the comparison.
+- Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
+- Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
-## Gates (host only; no GPU)
+## Prefix table (`check-native-cuda-host`, `compile-cuda-tests`; each patch applied on the previous one on `b25ea98de`)
+| patch | check-native-cuda-host | compile-cuda-tests |
+|---|---|---|
+| 0001-rows.patch | rc 0 | rc 0 |
+| 0002-copy-resync.patch | rc 0 | rc 0 |
+| 0003-kv8.patch | rc 0 | rc 0 |
+| 0004-ngram-row-cache.patch | rc 0 | rc 0 |
+| 0005-prompt-sync-mx128.patch | rc 0 | rc 0 |
+| 0006-prompt-gemm2.patch | rc 0 | rc 0 |
+| 0007-draft-head-4bit.patch | rc 0 | rc 0 |
+| 0008-shared-direct-head-piece.patch | rc 0 | rc 0 |
+| 0009-readout-q12.patch | rc 0 | rc 0 |
+| 0010-round-cost.patch | rc 0 | rc 0 |
+| 0012-gather-direct.patch | rc 0 | rc 0 |
+| 0013-check-log.patch | rc 0 | rc 0 |
+| 0014-mtp-mxfp8.patch | rc 0 | rc 0 |
+| 0015-kv8-pages.patch | rc 0 | rc 0 |
+| 0016-readout-q12-ahead.patch | rc 0 | rc 0 |
+| 0018-readout-fuse.patch | rc 0 | rc 0 |
+| 0020-serving-pins.patch | rc 0 | rc 0 |
+| 0021-int4-autoround.patch | rc 0 | rc 0 |
+| 0022-int4-serving-pins.patch | rc 0 | rc 0 |
+| 0023-kv-tier-fp8.patch | rc 0 | rc 0 |
+| 0024-kv-tier-dedup.patch | rc 0 | rc 0 |
+| 0025-kv-tier-pool.patch | rc 0 | rc 0 |
+| 0026-kv-tier-full-ask.patch | rc 0 | rc 0 |
+| 0027-draft-head-format.patch | rc 0 | rc 0 |
+| 0034-cache-slots-asked.patch | rc 0 | rc 0 |
+| 0036-int4-test-fixtures.patch | rc 0 | rc 0 |
+| 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 |
+| 0041-prompt-ks-tile.patch | rc 0 | rc 0 |
+| 0042-single-slice.patch | rc 0 | rc 0 |
+| 0043-round-prof.patch | rc 0 | rc 0 |
+| 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 |
+| 0046-draft-head-int4.patch | rc 0 | rc 0 |
+
+(0001-0018 from sweep3, 0020-0046 from sweep4 for the final series; logs in `/srv/ssd/scratch/OTS-106/sweep3/` and `sweep4/`.)
+
+## Whole-tree gates
 See the Multica issue OTS-106 for the exact head, commands, rc and log excerpts.

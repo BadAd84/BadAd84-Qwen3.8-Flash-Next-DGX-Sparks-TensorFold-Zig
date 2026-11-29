@@ -323,10 +323,10 @@ index bd5171946532a72d5ca23f735a89ef1461f6c772..11c3525e36b6106fe857ae925b74f253
          try stream.d.check(stream.d.api.cuMemsetD8Async(part + bytes, 0, bytes, stream.handle), "cuMemsetD8Async");
          return 2;
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 589748b373f4716c011c9dbfbdfc721bdb91c379..1f820886dd58ebfb019bd6da082a877e66593d1e 100644
+index eb25bf644724dd3e087ff4bdba47dc858203ef20..387e3a05f58a84b8f5183a120e03bfbc3cc7c276 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -90,6 +90,8 @@ const stock_rules = [_]Rule{
+@@ -89,6 +89,8 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_FLASHNEXT_PREFILL_TAIL", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the plain last chunk)" },
      .{ .name = "TF_FLASHNEXT_GATHER_LOG", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_GATHER_LOCK_SCALES", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },

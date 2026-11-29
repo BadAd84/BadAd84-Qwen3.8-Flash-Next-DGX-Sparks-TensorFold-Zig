@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# apply.sh [--check] TREE - the r5-dev composition re-seated on b25ea98de, in filename order onto a pristine TensorFold checkout at the base.
+# apply.sh [--check] TREE - the r5-dev composition, in filename order onto a pristine TensorFold checkout at the base.
 # It is self-contained: 0001-0020 are the r5 series' patches byte for byte, the INT4 and KV-tier six and the bf16
 # draft-head pair follow, then the int4 contract and tolerance patches and the merged serving pins, the prefill tile,
-# the OTS-34 single-slice and profiler pair with 0041's gate finding, the direct int4 draft head, the shared-expert
-# stitch and early fork, and their pins.
+# the OTS-34 single-slice and profiler pair with 0041's gate finding and their pins, and the direct int4 draft head
+# with the loader's packers and its pins.
 # --check proves every patch applies and writes nothing to TREE's files or index: it uses a scratch index.
 set -euo pipefail
 BASE=b25ea98de72b708746501b2082a0c77d6932c1eb

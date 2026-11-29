@@ -126,7 +126,7 @@ pub fn Pass(comptime Tri: type) type {
         pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !tiles.Result {
             // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows, for the group sizes the kernel builds
             if (w.int4) |m4| {
-                if (m4.gs == 64 or m4.gs == 128) {
+                if (m4.gs == 128) {
                     if (sk != 1) return error.UnexpectedTensor;
                     try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
                     return .rows;

@@ -236,7 +236,7 @@ index 277616efaff02badd37adf4df82bdc26475d5c16..0dbf4503de361c56c5d310dd39b36edd
  test "Flash Next kv8 launches: measured resources satisfy every SM launch limit" {
      const t = @import("std").testing;
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 78383b7ad581304cd40a0217178dd2b5a220efb3..cc26431cd0b439c7f728ffff8e04d77db3e6c7e1 100644
+index a98a32181a9302459182077ec268e967c71b2211..bce7a2477e603b0b5ef5b21af47039094fc92637 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -432,12 +432,12 @@ pub fn Pass(comptime Tri: type) type {
@@ -651,6 +651,29 @@ index b9c012a142698b9817ac132486c338fc6a00b1e7..84f9eed94bde2f4e493ccbe3920436a1
      }
      fn attnWith(v: View, prep: cuda.Function, stream: cuda.Stream, proj: u64, pos: u64, qw: u64, kw: u64, iw: u64, inv: u64, q: u64, kc: u64, vc: u64, iq: u64, ikc: u64, eps: f32, rows: usize, h: Heads, pg: Pg) !void {
          var a: cuda.Args = .{};
+diff --git a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+index fc765226045d26d171ac439ca102977aca8a1e75..6051168cefc383a03514c2f026cacf9be94dad3d 100644
+--- a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+@@ -23,15 +23,15 @@ const CacheTri = struct {
+         return false;
+     }
+ 
+-    pub fn attnPrepKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++    pub fn attnPrepKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
+         unreachable; // the fake tower serves no --kv-cache fp8
+     }
+ 
+-    pub fn attnChunksKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++    pub fn attnChunksKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
+         unreachable; // the fake tower serves no --kv-cache fp8
+     }
+ 
+-    pub fn attnFusedKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++    pub fn attnFusedKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
+         unreachable; // the fake tower serves no --kv-cache fp8
+     }
+ 
 diff --git a/zig/src/families/flashnext/cuda_page_test_safety.zig b/zig/src/families/flashnext/cuda_page_test_safety.zig
 index 20dafbb9a6f296bfa4a7440af292eb0779e03f26..c7f2ac3595dc121ea4f2badbbaec7221e7835633 100644
 --- a/zig/src/families/flashnext/cuda_page_test_safety.zig

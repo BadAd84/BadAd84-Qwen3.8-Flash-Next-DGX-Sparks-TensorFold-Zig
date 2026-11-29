@@ -1216,6 +1216,29 @@ index 72bf2c8e30580ed2313c9c8c07b1e23bd2d81870..b9c012a142698b9817ac132486c338fc
      }
      pub fn pooled(v: View, stream: cuda.Stream, ikc: u64, out: u64, pos: u64, w: u64, inv: u64, eps: f32, rows: usize, pg: Pg) !void {
          var a: cuda.Args = .{};
+diff --git a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+index 27f96f315e639ffd7f5a8c8e702effc8cfba8936..fc765226045d26d171ac439ca102977aca8a1e75 100644
+--- a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+@@ -23,6 +23,18 @@ const CacheTri = struct {
+         return false;
+     }
+ 
++    pub fn attnPrepKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++        unreachable; // the fake tower serves no --kv-cache fp8
++    }
++
++    pub fn attnChunksKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++        unreachable; // the fake tower serves no --kv-cache fp8
++    }
++
++    pub fn attnFusedKv8(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {
++        unreachable; // the fake tower serves no --kv-cache fp8
++    }
++
+     pub fn attnPrep(_: @This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, _: anytype, q: u64, kc: u64, vc: u64, iq: u64, ikc: u64, _: anytype, _: anytype, _: anytype, n: usize, _: anytype, _: anytype, _: anytype) !void {
+         fill(q, n * 4, 0x11);
+         fill(iq, n * 4, 0x22);
 diff --git a/zig/src/families/flashnext/cuda_paging_batch_test.zig b/zig/src/families/flashnext/cuda_paging_batch_test.zig
 index 50ecdf7b74db55cfc8a7bb47a29191f4c17a38e1..a644ef2dcb70f68c2dd7f054098eb2a1aa0435de 100644
 --- a/zig/src/families/flashnext/cuda_paging_batch_test.zig

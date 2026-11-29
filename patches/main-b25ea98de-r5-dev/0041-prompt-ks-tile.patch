@@ -20,7 +20,7 @@ index 0caf8449adc6e2a3fbb0a517e995d4f578b46d02..5f5371188ef0bce0b7dd3c2dd6e69b6b
  struct PromptK32Tile {
      static constexpr int THREADS = 256, MT = 4, NT = 4;
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index 95e67ce91f6f3edb0c7dba5f92497f640d7d394c..bacd79333a0835b9a65650a571ce0e56ec992742 100644
+index f4550ffe0020ad1fe84a3d6527802c9a9737a4e3..bc8620a484973d88dccab7053a070d86a5d5f11a 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -182,6 +182,18 @@ pub fn promptSymbol(comptime out: Out, comptime fused: bool) [:0]const u8 {
@@ -102,10 +102,10 @@ index 95e67ce91f6f3edb0c7dba5f92497f640d7d394c..bacd79333a0835b9a65650a571ce0e56
              .pdl = l.pdl and !prompt, // the prompt entries do not wait
          }, s, &args);
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index bc8d85bc03b346241c9fcd0c491c1f6b588bdba7..a45ce09f4163f7abf63488afcd6601bb518b2825 100644
+index 9f69c45f4b036f2c0212982431c6f24115f6324e..9e3d491d4557bc56886226f6b567a8585bb05b31 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
-@@ -75,3 +75,16 @@ pub fn promptGemm2() sys.environment.Error!bool {
+@@ -80,3 +80,16 @@ pub fn promptGemm2() sys.environment.Error!bool {
  pub fn readoutFuse() sys.environment.Error!bool {
      return sys.environment.read(bool, "TF_FLASHNEXT_READOUT_FUSE", false);
  }
@@ -123,7 +123,7 @@ index bc8d85bc03b346241c9fcd0c491c1f6b588bdba7..a45ce09f4163f7abf63488afcd6601bb
 +    return sys.environment.read(usize, "TF_FLASHNEXT_PROMPT_KS_GROUP", 0);
 +}
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index defd3ea4121b76a2d5846817794d275f230ddf6f..ad3ee21f8307dc2ddc9fb752721496738d790c3f 100644
+index ba5f77627221ecd6988445883e997ab4f1332001..d4cb6adca95998393c95bc046706bf510cbafad8 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -150,6 +150,9 @@ pub const Engine = struct {
@@ -137,10 +137,10 @@ index defd3ea4121b76a2d5846817794d275f230ddf6f..ad3ee21f8307dc2ddc9fb75272149673
          const chunk = try chunks.soloRows(busy, false);
          const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 32058a52486891adedee9517c3b80fbe013e2b52..c9c6c15ffbc4cabc6c629b1785d3497cbc6c7b49 100644
+index 22def17716d5b461feb8d0dfdaeaa6c6b8486551..13b1b00ee298bf30084801bbae2b795452536412 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -95,6 +95,8 @@ const stock_rules = [_]Rule{
+@@ -94,6 +94,8 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_FLASHNEXT_GATHER_LOCK_SCALES", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_PROMPT_SYNC", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size column count (default 0: the exact kernels; N or more takes the relaxed prompt tile)" },

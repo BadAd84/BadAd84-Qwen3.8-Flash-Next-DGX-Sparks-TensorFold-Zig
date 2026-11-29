@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index b6513b16d6a57ff37e51669d5a66c4908fb31286..b139b4078a73f1b28c8ebabcaeeae0bd1f50c3b5 100644
+index 5dec720aa6f23697e9d47c8b5acf827e37f67cc8..6e618a39efdb4792abbbaf6063ccadc940c9dc41 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -127,11 +127,13 @@ pub fn Pass(comptime Tri: type) type {
@@ -12,7 +12,7 @@ index b6513b16d6a57ff37e51669d5a66c4908fb31286..b139b4078a73f1b28c8ebabcaeeae0bd
 -                if (sk != 1) return error.UnexpectedTensor;
 -                try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
 -                return 1;
-+                if (m4.gs == 64 or m4.gs == 128) {
++                if (m4.gs == 128) {
 +                    if (sk != 1) return error.UnexpectedTensor;
 +                    try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
 +                    return 1;
