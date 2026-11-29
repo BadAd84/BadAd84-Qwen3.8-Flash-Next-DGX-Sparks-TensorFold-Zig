@@ -87,6 +87,10 @@ LOGFILE=$STATE_DIR/gpu-lock-holder-$BASE.log
 UNIT=gpu-lock-holder-${BASE//[^A-Za-z0-9_.\-]/_}
 
 log() { echo "[$(date -Is)] $*" >> "$LOGFILE"; }
+# The arm records its waiter/unit pid only if no pid is recorded yet (noclobber). The hold always
+# overwrites with its own pid, so a hold that started before this write (--after-pid 0) keeps its
+# pid, and the arm's pid never replaces the real holder's (OTS-392 review).
+record_pid() { ( set -C; echo "$1" > "$PIDFILE" ) 2>/dev/null || true; }
 
 if [ "$MODE" = deferred ]; then WAIT_PID=$PPID; fi
 if [ "$WAIT_PID" != 0 ] && ! kill -0 "$WAIT_PID" 2>/dev/null; then WAIT_PID=0; fi
@@ -102,6 +106,8 @@ if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK " >/dev/nu
   exit 3
 fi
 
+# no live holder past the guards: a pidfile left by a dead holder is stale
+rm -f "$PIDFILE"
 mkdir -p "$STATE_DIR"
 touch "$LOCK"
 log "arm-gpu-lock-holder: lock=$LOCK container=$CONTAINER after-pid=$WAIT_PID armed by pid $$ (ppid cmdline: $(cat /proc/$PPID/cmdline 2>/dev/null | tr '\0' ' '))"
@@ -123,7 +129,7 @@ if [ "$SYSSTATE" = running ] || [ "$SYSSTATE" = degraded ]; then
          bash -c "$WAITLINE; ( bash $SELF --hold $LOCK $CONTAINER )" >> "$LOGFILE" 2>&1; then
       sleep 1
       MAINPID=$(systemctl --user show -p MainPID --value "$UNIT")
-      echo "$MAINPID" > "$PIDFILE"
+      record_pid "$MAINPID"
       log "armed via systemd-run --user unit=$UNIT KillMode=mixed wait_pid=$WAIT_PID mainpid=$MAINPID"
       log "NOTE: the hold child starts when driver pid $WAIT_PID dies; its start time is then later than the driver's exit"
       echo "gpu-lock-holder: armed via systemd-run --user unit=$UNIT (deferred on driver pid $WAIT_PID; log $LOGFILE)"
@@ -146,7 +152,7 @@ setsid nohup bash -c '
   ( bash "'"$SELF"'" --hold "'"$LOCK"'" "'"$CONTAINER"'" )
 ' >> "$LOGFILE" 2>&1 < /dev/null &
 PID=$!
-echo "$PID" > "$PIDFILE"
+record_pid "$PID"
 sleep 1
 if ! kill -0 "$PID" 2>/dev/null; then
   echo "gpu-lock-holder: waiter pid $PID died within 1s - see $LOGFILE" >&2

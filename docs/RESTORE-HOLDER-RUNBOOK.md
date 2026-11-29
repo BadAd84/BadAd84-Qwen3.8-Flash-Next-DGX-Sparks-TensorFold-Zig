@@ -83,22 +83,32 @@ scripts/qwen38/tools/check-gpu-lock-holder.sh "$LOCK" "$EXIT" [expected holder p
 
 **The restore receipt carries the PASS line.** Every window restore records the output of this
 check, which must contain `PASS: <lock> is held by a live holder started after the driver exit`.
-Every window driver arms its holder through the helper (`--after-pid $$`), never with an inline
-`flock`, so the same fd and deferral rules apply to every window.
+Every window driver arms its holder through the helper (`--after-pid $$`). The one other holder
+is the serve launcher's own (`LOCK_HOLDER=1` in `scripts/qwen38/zig/qwen6-start.sh`), which is not
+deferred: it queues on the lock and takes it when the driver's fd is gone. It closes inherited fds
+the same way the helper does. A driver that holds the lock must not hand its fd to either holder.
 
-## Host regression test (no GPU, no docker, no systemd)
+## Host regression tests (no GPU, no docker, no systemd)
 
-`scripts/qwen38/tools/test-arm-gpu-lock-holder.sh [HELPER] [CHECK]` reproduces the ghost-lock
-case on a scratch lock under `$TMPDIR`, with a scratch `HOME` and a stub `systemctl` that
-forces the setsid fallback. It passes only when the holder takes the lock after the driver
-dies. Run it on any Linux host (forge, paperclip) before a helper or check change ships:
+- `scripts/qwen38/tools/test-arm-gpu-lock-holder.sh [HELPER] [CHECK]`: case A reproduces the
+  ghost-lock case on a scratch lock under `$TMPDIR` (a driver holds fd 3, arms the holder, exits; the
+  holder must take the lock; the check must PASS). Case B: with `--after-pid 0` the pidfile must name
+  the lock's holder. The helper runs with a scratch `HOME` and a stub `systemctl` that forces the
+  setsid fallback.
+- `scripts/qwen38/tools/test-qwen6-launcher-holder.sh [LAUNCHER]`: the same driver runs the serve
+  launcher with `LOCK_HOLDER=1`; docker and `start.sh` are stubs. It passes only when the launcher's
+  holder holds the lock after the driver exits and is not its own waiter.
+
+Run both on any Linux host (forge, paperclip) before a helper, check or launcher change ships:
 
 ```bash
 scripts/qwen38/tools/test-arm-gpu-lock-holder.sh
+scripts/qwen38/tools/test-qwen6-launcher-holder.sh
 ```
 
-Run it against the previous helper to see the failure: the ghost holder and the self-waiter
-are both printed, and the test exits 1.
+Run each against the previous file to see the failure: the ghost holder and the self-waiter are
+printed, and the test exits 1. The launcher test needs a box with no other `qwen6-gpu-lock-holder`
+running: the launcher's `pgrep` guard skips the arm when one exists, and the test then FAILs with no holder.
 
 ## The dry-run proof (no GPU window, no production touch)
 
