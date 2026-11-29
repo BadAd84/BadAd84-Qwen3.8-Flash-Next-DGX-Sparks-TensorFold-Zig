@@ -24,7 +24,7 @@ index c6e7bbd4e..c1a3ed580 100644
 +zig/src/families/flashnext/cuda_mtp_load.zig	36d2dd962038e3c5cf1d115c434badefe9a90aabacf19eab44738898f1e23792	raw
  zig/src/families/flashnext/cuda_mtp_ops.zig	56c828c286c9ffabca5fe5fb501742cbf78af8a29f873c384eefeb84ef9d7734	raw	main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927
  zig/src/families/flashnext/cuda_norms.zig	c6ca7f9c1a9049c0f9d512fe2a38c2672a2e96b5c060d6cec2bca0d39e34bad0	raw
- zig/src/families/flashnext/cuda_ple.zig	5d11b5a7de4846186de1f15c342d7c7f0ae2d991907c7e36b01f5b58eb0c01b0	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
+ zig/src/families/flashnext/cuda_ple.zig	15c9bb38eb97c9d62b2ed1ece27fe2b33c910059a5da6df748e96ab70d5d94e9	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning)
  zig/src/families/flashnext/cuda_ple_check.zig	e8b7cac1e0d3718f106482f6cff7375c0063e1757c46814bd40da435c83ba8ed	raw
  zig/src/families/flashnext/cuda_ple_nvfp4_test.zig	8010c5a68719dc3f939c7db3a33cf07c614bcb4711eb1ababad01966b7c33b1a	raw
 -zig/src/families/flashnext/cuda_projection.zig	a8db613df53ce3d70f4ae452632390423dfbe5729a58fefee25e4ad116e0ef16	raw
