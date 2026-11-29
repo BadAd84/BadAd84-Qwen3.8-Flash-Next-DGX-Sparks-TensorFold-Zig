@@ -40,46 +40,49 @@ Empty after the re-seat (their content is upstream's): 0037 and 0011-class absor
 - Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
 - Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
-## Prefix table (each patch applied on the previous one on `b25ea98de`; 0001-0018 from sweep3, 0020 onward from sweep4 on the same compiled sources; logs in `/srv/ssd/scratch/OTS-106/sweep3/` and `sweep4/`)
-| patch | check-native-cuda-host | compile-cuda-tests |
-|---|---|---|
-| 0001-rows.patch | rc 0 | rc 0 |
-| 0002-copy-resync.patch | rc 0 | rc 0 |
-| 0003-kv8.patch | rc 0 | rc 0 |
-| 0004-ngram-row-cache.patch | rc 0 | rc 0 |
-| 0005-prompt-sync-mx128.patch | rc 0 | rc 0 |
-| 0006-prompt-gemm2.patch | rc 0 | rc 0 |
-| 0007-draft-head-4bit.patch | rc 0 | rc 0 |
-| 0008-shared-direct-head-piece.patch | rc 0 | rc 0 |
-| 0009-readout-q12.patch | rc 0 | rc 0 |
-| 0010-round-cost.patch | rc 0 | rc 0 |
-| 0012-gather-direct.patch | rc 0 | rc 0 |
-| 0013-check-log.patch | rc 0 | rc 0 |
-| 0014-mtp-mxfp8.patch | rc 0 | rc 0 |
-| 0015-kv8-pages.patch | rc 0 | rc 0 |
-| 0016-readout-q12-ahead.patch | rc 0 | rc 0 |
-| 0018-readout-fuse.patch | rc 0 | rc 0 |
-| 0020-serving-pins.patch | rc 0 | rc 0 |
-| 0021-int4-autoround.patch | rc 0 | rc 0 |
-| 0022-int4-serving-pins.patch | rc 0 | rc 0 |
-| 0023-kv-tier-fp8.patch | rc 0 | rc 0 |
-| 0024-kv-tier-dedup.patch | rc 0 | rc 0 |
-| 0025-kv-tier-pool.patch | rc 0 | rc 0 |
-| 0026-kv-tier-full-ask.patch | rc 0 | rc 0 |
-| 0027-draft-head-format.patch | rc 0 | rc 0 |
-| 0028-draft-head-format-pins.patch | as 0027-draft-head-format.patch | as 0027-draft-head-format.patch |  (pin-only: no compiled source changes)
-| 0034-cache-slots-asked.patch | rc 0 | rc 0 |
-| 0036-int4-test-fixtures.patch | rc 0 | rc 0 |
-| 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 |
-| 0040-serving-pins.patch | as 0038-int4-lane-fixture-optionals.patch | as 0038-int4-lane-fixture-optionals.patch |  (pin-only: no compiled source changes)
-| 0041-prompt-ks-tile.patch | rc 0 | rc 0 |
-| 0042-single-slice.patch | rc 0 | rc 0 |
-| 0043-round-prof.patch | rc 0 | rc 0 |
-| 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 |
-| 0045-serving-pins.patch | as 0044-env-prompt-ks-cases.patch | as 0044-env-prompt-ks-cases.patch |  (pin-only: no compiled source changes)
-| 0046-draft-head-int4.patch | rc 0 | rc 0 |
-| 0047-draft-head-int4-pins.patch | as 0046-draft-head-int4.patch | as 0046-draft-head-int4.patch |  (pin-only: no compiled source changes)
+## Prefix table (each patch applied on the previous one on `b25ea98de`; logs in `/srv/ssd/scratch/OTS-106/sweep3|4|5|6/` and `gates-final7/`)
+| patch | check-native-cuda-host | compile-cuda-tests | from |
+|---|---|---|---|
+| 0001-rows.patch | rc 0 | rc 0 | sweep3 |
+| 0002-copy-resync.patch | rc 0 | rc 0 | sweep3 |
+| 0003-kv8.patch | rc 0 | rc 0 | sweep3 |
+| 0004-ngram-row-cache.patch | rc 0 | rc 0 | sweep3 |
+| 0005-prompt-sync-mx128.patch | rc 0 | rc 0 | sweep3 |
+| 0006-prompt-gemm2.patch | rc 0 | rc 0 | sweep3 |
+| 0007-draft-head-4bit.patch | rc 0 | rc 0 | sweep3 |
+| 0008-shared-direct-head-piece.patch | rc 0 | rc 0 | sweep3 |
+| 0009-readout-q12.patch | rc 0 | rc 0 | sweep3 |
+| 0010-round-cost.patch | rc 0 | rc 0 | sweep3 |
+| 0012-gather-direct.patch | rc 0 | rc 0 | sweep3 |
+| 0013-check-log.patch | rc 0 | rc 0 | sweep3 |
+| 0014-mtp-mxfp8.patch | rc 0 | rc 0 | sweep3 |
+| 0015-kv8-pages.patch | rc 0 | rc 0 | sweep3 |
+| 0016-readout-q12-ahead.patch | rc 0 | rc 0 | sweep3 |
+| 0018-readout-fuse.patch | rc 0 | rc 0 | sweep3 |
+| 0020-serving-pins.patch | rc 0 | rc 0 | sweep4 |
+| 0021-int4-autoround.patch | rc 0 | rc 0 | sweep5 |
+| 0022-int4-serving-pins.patch | rc 0 | rc 0 | sweep5 |
+| 0023-kv-tier-fp8.patch | rc 0 | rc 0 | sweep5 |
+| 0024-kv-tier-dedup.patch | rc 0 | rc 0 | sweep5 |
+| 0025-kv-tier-pool.patch | rc 0 | rc 0 | sweep5 |
+| 0026-kv-tier-full-ask.patch | rc 0 | rc 0 | sweep5 |
+| 0027-draft-head-format.patch | rc 0 | rc 0 | sweep5 |
+| 0028-draft-head-format-pins.patch | rc 0 | rc 0 | sweep5 |
+| 0034-cache-slots-asked.patch | rc 0 | rc 0 | sweep5 |
+| 0036-int4-test-fixtures.patch | rc 0 | rc 0 | sweep5 |
+| 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 | sweep5 |
+| 0040-serving-pins.patch | as 0038-int4-lane-fixture-optionals.patch | as 0038-int4-lane-fixture-optionals.patch | pin-only: no compiled source changes |
+| 0041-prompt-ks-tile.patch | rc 0 | rc 0 | sweep6 |
+| 0042-single-slice.patch | rc 0 | rc 0 | sweep6 |
+| 0043-round-prof.patch | rc 0 | rc 0 | sweep6 |
+| 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 | sweep6 |
+| 0045-serving-pins.patch | rc 0 | rc 0 | sweep6 |
+| 0046-draft-head-int4.patch | rc 0 | rc 0 | sweep6 |
+| 0047-draft-head-int4-pins.patch | rc 0 | rc 0 | sweep6 |
+| 0048-shared-gu-fork.patch | rc 0 | rc 0 | gates-final7 (= the final tree) |
 
-## Whole-tree gates (exact tree `be273d322118cbcf4e49e4ffafbd29c4691e5c88`, `/srv/ssd/scratch/OTS-106/gates-final4/gates.log`)
+## Whole-tree gates (exact tree `be273d322118cbcf4e49e4ffafbd29c4691e5c88`, `/srv/ssd/scratch/OTS-106/gates-final7/gates.log`)
 `zig build test-cuda-host` rc 0; `compile-cuda-tests` rc 0; `check-native-cuda-host` rc 0; `test-gradient-serving` rc 0 (0 stale pin rows, as on the base); `zig fmt --check` on every touched file rc 0.
+Mutant: `head_piece_max` 1536 -> 1024 fails exactly `cuda_part_rows_test` ("the MTP head's fc_h lane fits part ...", `/srv/ssd/scratch/OTS-106/mutant-headpiece/log.txt`): the test is imported and runs.
 int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present (`cuobjdump -symbols`).
+env coverage (`check-env-coverage.py --scopes flashnext,cuda,common --strict-carried`): 87 findings against the pristine base table, including every setting this series adds; 41 against this tree, none of them this series' (pre-existing upstream names `dev.env` does not carry, vision/launcher names, and `TF_FLASHNEXT_SHARED_DRAFTS`, the Stage 2 item). `TF_FLASHNEXT_SHARED_EARLY_ROWS` is read by 0048.
