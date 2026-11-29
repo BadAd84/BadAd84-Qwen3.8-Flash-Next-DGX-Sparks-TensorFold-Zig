@@ -48,7 +48,7 @@ levers re-seating their lines, with the reasons `patches/main-964174ea05/REVERTS
 0021-0040 (the INT4, KV-tier, draft-head, tolerance and gate-correction edits' own, each keyed to the document that
 records it), 2 to 0041, 82 to 0042's removal of the zero-slice module, its test and its bookkeeping (section 10),
 24 to 0046's direct int4 draft head and loader rewrite (section 11), and 8 to 0048's shared-expert stitch and early
-fork (section 12). The checker reads `241 findings, 241 allowed, 0 open, 0 stale`.
+fork (section 12), and 1 to the environment test's re-packed refusal row (section 13). The checker reads `242 findings, 242 allowed, 0 open, 0 stale`.
 
 ## 2. Collision 1: `zig/build/cuda.zig`'s test-step block
 
@@ -492,3 +492,25 @@ and serving-pin rows are regenerated from the merged bytes. The new kernel's dev
 at re-seat; OTS-57 fills its five per-SM rows from a host nvcc 13.3 `-Dsm=80,86,89,120,121` compile of the
 glue-flag image, and the box's targeted `kernel-contract fn_shared_swiglu_gu` rerun, fatbin, device exactness and
 the control-first A/B remain OTS-57's GPU work, not host-verified claims.
+
+## 13. OTS-259: the limits sweep's keep rows (2026-11-28)
+
+The Senior verdicts' keep rows land as source comments, with one behavior change: `0004` no longer silently
+clamps `TF_FLASHNEXT_GATHER_THREADS` at the 128 parked-reader maximum — the settings table carries `.max = 128`
+for the name, so `sys.environment.read` refuses above it with the table's own diagnostic
+(`error.InvalidEnvironment`), `workers()` keeps a belt-and-braces refusal at the same error, and `cuda_ple.zig`
+propagates `InvalidEnvironment` from the row cache's open to the boot instead of warning and falling back to the
+plain reader; the kept value (128) and every in-range behavior are unchanged. The same propagation makes a bad
+`TF_FLASHNEXT_GATHER_CACHE_MIB` refuse the boot rather than silently dropping the row cache. `0002`'s `rampCopy`
+states the lone-ramp derivation (with copy drafts `max_copy = exact_width - 1`, 0 without them; ramp
+`min(max_copy, 2 * width + 1)`) beside the boundary its tests hold; `0008`'s
+`piece_max` names the scratch fit it relies on (`cuda_scratch_sizes.zig`'s `partRows`, the "fc_h lane fits part"
+host test); `0046`'s `denseTiles` cites the QInt4 served-16 receipt for the 17-row boundary. `0012`'s two context lines were re-cut for the reworked `0004` (no content change). `tests/fixtures/gradient-serving.tsv`'s raw pin for `cuda_mtp_ops.zig` (carried by 0020, with context in 0022 and 0047) moved to the new bytes' sha256 `56c828c2...` because 0008's `piece_max` comment changed the file, and the raw pin for `cuda_ple.zig` (context in 0022 and 0047) moved to `15c9bb38...` because 0004's refusal propagation changed that file; `test-gradient-serving` found it (the comment-only edit moves a raw pin). `dev.env` carries
+the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY4_MEM_FLOOR_GIB` left `dev.env`
+(no hy4_flash reader in the served tree), and the two production rows whose readers cannot act
+(`TENSORFOLD_WARM_DELAY_MS`, `TF_FLASHNEXT_ROCE_MAX`) left `prod.env` with the held-out proof in
+`check-prod-rows.py`. The 32 test-first rows stay open on their GPU windows.
+
+Senior fix after the merge with `main` `1aefaf6d9`: that merge's `docs/KNOB-COVERAGE.md` edit moved every row below
+line 80 down three lines, so the thirteen keep-row citations in `dev.env` and `0004`'s `max_workers` doc comment
+(`:168` -> `:171`) were renumbered to the rows that name their settings; no value or code changed.

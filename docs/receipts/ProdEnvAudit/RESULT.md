@@ -255,4 +255,22 @@ python docs/receipts/ProdEnvAudit/check-prod-rows.py
 ```
 
 `gen.py` refuses to write if any citation does not resolve to a line naming its row, or if the row set
-is not the binary's names plus the two helper names.
+is not the binary's names plus the two helper names minus the two held-out readers (the addendum below).
+
+## Addendum 2026-11-28: two rows leave the record (OTS-259 R11)
+
+`TENSORFOLD_WARM_DELAY_MS` and `TF_FLASHNEXT_ROCE_MAX` no longer appear in prod.env, the derived table or the
+register's prod block. Both readers cannot act in the recorded production shape, so the rows were redundant:
+
+- `TENSORFOLD_WARM_DELAY_MS` is read only inside the `TENSORFOLD_WARM_TURNS != 0` branch
+  (`src/zig/src/native/cuda.zig:315-318`); the recorded boot env sets `TENSORFOLD_WARM_TURNS=0`.
+- `TF_FLASHNEXT_ROCE_MAX` is read in `openRoce` only after the `NCCL_IB_HCA` check
+  (`src/zig/src/families/flashnext/cuda_comm.zig:137-145`); the recorded boot env sets no HCA, so the read is
+  never reached. `TF_FLASHNEXT_ROCE` and `TENSORFOLD_WARM_ROWS` keep their rows: no verdict named them.
+
+The held-out set is now a checked fact, not prose: `check-prod-rows.py`'s `UNREACHABLE` names the two read
+sites and fails if the copied source stops naming the name; `gen.py` holds the same two names out of its rows.
+Counts move 118 -> 116 rows (99 exports + 17 unsets); the 54-name launcher view is untouched (neither name was
+launcher-carried). Gates after the change, run 2026-11-28 on forge: `check-prod-rows.py` — rows 116 set-equal
+yes, citations 116/116 resolve, launcher view 54 = captured 54; `check-env-coverage.py --tag prod` —
+`116 settings in scope, set 116, missing 0, absent 17, annotations 116, worklist markers 0, passage-lost 0`.

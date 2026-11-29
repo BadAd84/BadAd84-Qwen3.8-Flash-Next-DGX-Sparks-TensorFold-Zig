@@ -29,6 +29,16 @@ LAUNCHER_VIEW = EVID / "prod-launcher.env"
 LIVE = EVID / "live-env.txt"
 ORACLE = EVID / "strings-P.txt"
 HELPER = {"TENSORFOLD_VIDEO_TOKENS", "TENSORFOLD_VISION_WEIGHTS"}
+# Names the served binary's strings carry whose readers cannot act in the recorded production shape, so the
+# derived table and prod.env hold them out. Each entry names the read site that proves it (copied under src/):
+# the read sits behind a condition the boot env does not meet, and the check fails if the cited source stops
+# naming the name. Removing a name from here needs its own reachability proof, not an edit.
+UNREACHABLE = {
+    "TENSORFOLD_WARM_DELAY_MS": ("src/zig/src/native/cuda.zig", 318,
+                                 "read only while TENSORFOLD_WARM_TURNS != 0 (src/zig/src/native/cuda.zig:315); production sets 0"),
+    "TF_FLASHNEXT_ROCE_MAX": ("src/zig/src/families/flashnext/cuda_comm.zig", 145,
+                              "read in openRoce after the NCCL_IB_HCA check (:137-138); the recorded boot env sets no HCA"),
+}
 CREATE = re.compile(r"^#\s*Cite:\s*((?:docs|work|int-docs|scripts)/[A-Za-z0-9_./-]+:\d+)\s*$")
 CITE_ANY = re.compile(r"((?:docs|work|int-docs|scripts)/[A-Za-z0-9_./-]+)")
 SETTING = re.compile(r"^(?:export ([A-Z0-9_]+)=|unset ([A-Z0-9_]+)$)")
@@ -45,7 +55,17 @@ def main() -> int:
     rc = 0
     table = {m.group(1) for m in (ROW.search(l) for l in TABLE.read_text(encoding="utf-8").splitlines()) if m}
     oracle = set(ORACLE.read_text().split())
-    expected = oracle | HELPER
+    expected = (oracle | HELPER) - set(UNREACHABLE)
+    for name, (rel, at, _why) in UNREACHABLE.items():
+        body = (EVID / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        if int(at) > len(body) or name not in body[int(at) - 1]:
+            rc = fail(f"unreachable proof moved: {name} is not at {rel}:{at}")
+    # the reachability facts live in the boot env too: live-env.txt is the container's complete Config.Env
+    live_lines = [l.strip() for l in LIVE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if "TENSORFOLD_WARM_TURNS=0" not in live_lines:
+        rc = fail("unreachable env moved: live-env.txt no longer carries TENSORFOLD_WARM_TURNS=0")
+    if any(l.startswith("NCCL_IB_HCA=") for l in live_lines):
+        rc = fail("unreachable env moved: live-env.txt now carries NCCL_IB_HCA")
     lines = PROD.read_text(encoding="utf-8").splitlines()
     prod = {}
     at = {}
@@ -59,8 +79,8 @@ def main() -> int:
             at[name] = i
     verdicts = {m.group(1) for m in (VERDICT.match(l) for l in REGISTER.read_text(encoding="utf-8").splitlines()) if m}
     if table == expected and set(prod) == table and verdicts == table:
-        print(f"rows: table {len(table)} = binary {len(oracle)} + helper {len(HELPER & table)}; "
-              f"prod.env {len(prod)}; verdicts {len(verdicts)}; set-equal yes")
+        print(f"rows: table {len(table)} = binary {len(oracle)} + helper {len(HELPER & table)} "
+              f"- {len(UNREACHABLE)} unreachable; prod.env {len(prod)}; verdicts {len(verdicts)}; set-equal yes")
     else:
         rc = fail(f"set mismatch: table-only {sorted(table - expected)} expected-not-table {sorted(expected - table)} "
                   f"prod-only {sorted(set(prod) - table)} table-not-prod {sorted(table - set(prod))} "

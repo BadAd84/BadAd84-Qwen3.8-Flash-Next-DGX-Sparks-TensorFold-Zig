@@ -37,18 +37,18 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   recipe, `~/work/` for the harnesses); the repo copy is the source.
 - `scripts/qwen38/zig/target/env/` - the environment of record: `dev.env` is our arm (every setting the served tree
   reads, each with the file that measured it; gate `check-dev-env.py`), `prod.env` is the production engine's
-  complete record, 118 rows against its own derived table (`docs/receipts/ProdEnvAudit/`), gated by
+  complete record, 116 rows against its own derived table (`docs/receipts/ProdEnvAudit/`), gated by
   `check-env-coverage.py --tag prod` and the kind-driven `check-prod-env.py`. A setting with no value in the env is
   a hard stop at a rebase, not a note in the register.
 - **`PROMOTION-RULES.md` owns how an env row or a launcher option becomes a default**: every row of the served
   engine's table set in BOTH env files, `dev.env` being `prod.env` plus candidates that only raise a default,
   one verdict a row in the register with its evidence, and a measured winner promoted into the launcher and
   every forwarding driver in the commit that carries its cells. `docs/PROMOTION-COMPLIANCE.md` holds the
-  measured state: `prod.env` holds all 118 rows of the production set (54 launcher values, 63 pinned defaults,
-  1 never compared) and `dev.env` has a cited verdict for all 118 of its rows (116 exports + 2 unsets); of the 118
-  production rows `dev.env` omits 95 (the ones the dev engine does not read are `retired` on the dev side rather
+  measured state: `prod.env` holds all 116 rows of the production set (54 launcher values, 61 pinned defaults,
+  1 never compared) and `dev.env` has a cited verdict for all 117 of its rows (115 exports + 2 unsets); of the 116
+  production rows `dev.env` omits 92 (the ones the dev engine does not read are `retired` on the dev side rather
   than copied),
-  and 94 dev rows are additions with no production counterpart; the two rows the dev file overturns
+  and 93 dev rows are additions with no production counterpart; the two rows the dev file overturns
   (`TENSORFOLD_CUDA_KERNELS`, `TF_FLASHNEXT_PRODUCT_STREAMS`) are resolved per engine; the launcher sync and
   contract gates exist (`check-launcher-sync.py`, `check-launcher-contract.py`). A knob a patch adds
   and we know improves the serve enters the env and launcher in the same commit as the patch; when upstream accepts
@@ -329,13 +329,18 @@ idles for its whole loop and reports nothing. Each driver's own vocabulary is ta
   to 11 percent for two days (`docs/ENV-REGISTER.md`).
 - `check-env-coverage.py ... --tag prod` with `--table docs/receipts/ProdEnvAudit/prod-settings-table.zig` and
   `--dev scripts/qwen38/zig/target/env/prod.env` - the production record is complete against its derived table
-  (`118 settings in scope, set 118, missing 0, passage-lost 0`). `check-prod-env.py --inspect <docker inspect>`
+  (`116 settings in scope, set 116, missing 0, passage-lost 0`). `check-prod-env.py --inspect <docker inspect>`
   compares only the rows whose verdict says the container carries them, in both directions, and a row with no
   `prod` verdict fails; its kind filter is proven by `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh`
   (`SELFTEST-OK 6`).
 - `check-register-evidence.py` - one verdict a row, every cited path opened, every `path:line` read and required to
   contain the setting or a read call (`0 problem(s)`); the coverage gate only matches the evidence as text, so
   this check is what makes a citation real. Its two failure proofs are in `docs/receipts/RegisterVerdicts/`.
+- `scripts/qwen38/zig/target/env/check-knob-cites.py` - every `docs/KNOB-COVERAGE.md:N` cite in `dev.env`, `prod.env`
+  and `register.env` lands on the row of the setting it cites (`0 cite(s) off their setting's row`). A cite is judged
+  against its own setting, not against any row that mentions it. A setting with no row in the doc carries the file
+  path without a line number. `check-knob-cites-selftest.sh` proves the gate fails a cite moved three rows
+  (`SELFTEST-OK 5`). Doc rows move whenever the doc grows above them; run this gate after any `KNOB-COVERAGE.md` edit.
 - `scripts/check-receipt-index.py` - the receipts index (`docs/receipts/INDEX.md`) matches the tracked files:
   every row's recorded sha256 equals the file's, and every tracked file under `docs/receipts/` has a row
   (`818 row(s) checked, 0 problem(s)`). Run it whenever a receipt is added or edited - the index is what a

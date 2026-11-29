@@ -1,7 +1,8 @@
 // DERIVED settings table for the production engine (tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7).
 // The zmerge8 tree has NO zig/src/platform/environment.zig: its settings are raw reads, so this table is
-// derived by docs/receipts/ProdEnvAudit/gen.py from the served binary's own name strings (116, captured by
-// the parity window's phase-0 strings scan) plus the vision helper's TENSORFOLD_VIDEO_TOKENS. Every row's
+// derived by docs/receipts/ProdEnvAudit/gen.py from the served binary's own name strings (captured by
+// the parity window's phase-0 strings scan) plus the vision helper's TENSORFOLD_VIDEO_TOKENS; two strings
+// whose readers are unreachable in the recorded shape are held out, proven in check-prod-rows.py. Every row's
 // read site is cited in prod.env and checked by docs/receipts/ProdEnvAudit/check-prod-rows.py. Do not hand
 // edit: regenerate with `python docs/receipts/ProdEnvAudit/gen.py`.
 
@@ -23,7 +24,6 @@
         .{ .name = "TENSORFOLD_VISION_SELFTEST", .scope = .common, .forms = "presence" },
         .{ .name = "TENSORFOLD_VISION_WEIGHTS", .scope = .common, .forms = "path" },
         .{ .name = "TENSORFOLD_VISION_WORKSPACE_MIB", .scope = .common, .forms = "count" },
-        .{ .name = "TENSORFOLD_WARM_DELAY_MS", .scope = .common, .forms = "count" },
         .{ .name = "TENSORFOLD_WARM_ROWS", .scope = .common, .forms = "count" },
         .{ .name = "TENSORFOLD_WARM_TURNS", .scope = .common, .forms = "bool" },
         .{ .name = "TF_CUDA_DEVICE", .scope = .cuda, .forms = "count" },
@@ -109,7 +109,6 @@
         .{ .name = "TF_FLASHNEXT_QSA_TILES_FROM", .scope = .flashnext, .forms = "count" },
         .{ .name = "TF_FLASHNEXT_REDUCE_ACT", .scope = .flashnext, .forms = "bool" },
         .{ .name = "TF_FLASHNEXT_ROCE", .scope = .flashnext, .forms = "bool" },
-        .{ .name = "TF_FLASHNEXT_ROCE_MAX", .scope = .flashnext, .forms = "count" },
         .{ .name = "TF_FLASHNEXT_SEQ_POOL", .scope = .flashnext, .forms = "count" },
         .{ .name = "TF_FLASHNEXT_SHARED_COST_LEVELS", .scope = .flashnext, .forms = "count" },
         .{ .name = "TF_FLASHNEXT_SHARED_EARLY_ROWS", .scope = .flashnext, .forms = "count" },
