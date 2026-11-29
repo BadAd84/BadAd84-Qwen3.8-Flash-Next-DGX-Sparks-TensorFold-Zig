@@ -84,7 +84,6 @@ const stock_rules = [_]Rule{
     .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
     .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
     .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
-    .{ .name = "TF_FLASHNEXT_WINDOW_CHECK", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 skips the boot copy-window self-check)" },
     .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
     .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size reader count (0 disables read-ahead; capped at 128)" },
     .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },

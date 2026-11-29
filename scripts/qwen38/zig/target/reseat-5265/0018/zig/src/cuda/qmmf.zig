@@ -402,7 +402,7 @@ pub const Lane = struct {
 
     /// The read-out down (BF16) with fn_hc_reduce_act's ops in its epilogue; false when the call is not that tile.
     pub fn hcAct(l: Lane, s: Stream, x: u64, ldx: usize, m: usize, w: Weight, act: u64, xs: u64, inj: u64, low: usize, streams: usize, has_inj: usize) !bool {
-        if (w.mode != .bf16 or (fuse_split_n != 0 and w.n >= fuse_split_n)) return false;
+        if (w.mode != .bf16 or (l.fuse_split_n != 0 and w.n >= l.fuse_split_n)) return false;
         const p = planFor(m, w, l.clusters);
         if (!p.cluster or l.usesPrompt(m, w)) return false;
         const rows_t = (m + p.bm - 1) / p.bm;

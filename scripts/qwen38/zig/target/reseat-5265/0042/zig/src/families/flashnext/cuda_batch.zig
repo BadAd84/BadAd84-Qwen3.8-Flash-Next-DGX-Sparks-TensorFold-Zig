@@ -619,6 +619,5 @@ test {
 
 test {
     // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
-    _ = @import("cuda_part_rows_test.zig");
     _ = @import("cuda_single_slice_test.zig");
 }

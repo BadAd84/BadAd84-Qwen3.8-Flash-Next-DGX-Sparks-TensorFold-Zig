@@ -193,14 +193,16 @@ pub const Engine = struct {
         e.eos = try ple.eosOf(gpa, io, e.model_dir);
         e.mixer = try loadHc(gpa, driver, &e.store, "language_model.model.hyper_connection_mixer", false);
         errdefer e.mixer.free();
-        if (@import("cuda_int4_load.zig").headIsInt4(&e.store)) {
+        const int4_head = @import("cuda_int4_load.zig").headIsInt4(&e.store);
+        const head_stored = if (int4_head) null else try e.store.tensor("language_model.lm_head.weight");
+        if (int4_head) {
             if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
             e.head_q = try @import("cuda_int4_load.zig").head(gpa, driver, &e.store);
-        } else if ((try e.store.tensor("language_model.lm_head.weight")).dtype == .bf16) {
-            const head_tensor = try e.store.tensor("language_model.lm_head.weight");
+        } else if (head_stored.?.dtype == .bf16) {
+            const head_tensor = head_stored.?;
             if (!head_tensor.is(.bf16, &.{ vocab, dims })) return error.UnexpectedTensor;
             e.head_q = try @import("cuda_projection.zig").dense(gpa, driver, if (try @import("cuda_head.zig").enabled()) try @import("cuda_head.zig").shard(head_tensor, world, rank) else head_tensor);
-        } else if (head_tensor.dtype == .u32 and head_tensor.rank == 2 and head_tensor.dim(1) == dims / 4) {
+        } else if (head_stored.?.dtype == .u32 and head_stored.?.rank == 2 and head_stored.?.dim(1) == dims / 4) {
             if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
             e.head_q = try @import("cuda_tfq3.zig").loadMlx8Dense(gpa, driver, &e.store, "language_model.lm_head", vocab, dims);
         } else {

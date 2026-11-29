@@ -14,3 +14,22 @@ class Tree:
     def delete(self, rel):
         os.remove(self.path(rel)); self.n += 1
     def done(self): print(f"{self.n} post edits")
+
+def kv8_stubs(t, rel, prep, chunks, fused):
+    """The fake tower serves no --kv-cache fp8: stubs for the Kv8 launches, with the argument counts of this seat."""
+    import re
+    s = open(t.path(rel)).read()
+    s = re.sub(r"    pub fn attn(PrepKv8|ChunksKv8|FusedKv8)\(.*?\n    }\n\n?", "", s, flags=re.S)
+    def stub(name, n):
+        return f"    pub fn {name}(_: @This(), " + ", ".join(["_: anytype"] * n) + ") !void {\n        unreachable; // the fake tower serves no --kv-cache fp8\n    }\n\n"
+    at = s.index("    pub fn attnPrep(_: @This(),")
+    s = s[:at] + stub("attnPrepKv8", prep) + stub("attnChunksKv8", chunks) + stub("attnFusedKv8", fused) + s[at:]
+    open(t.path(rel), "w").write(s); t.n += 1
+
+def maybe_sub(t, rel, old, new):
+    s = open(t.path(rel)).read()
+    if old in s:
+        open(t.path(rel), "w").write(s.replace(old, new, 1)); t.n += 1
+        return True
+    return False
+Tree.maybe_sub = lambda self, rel, old, new: maybe_sub(self, rel, old, new)

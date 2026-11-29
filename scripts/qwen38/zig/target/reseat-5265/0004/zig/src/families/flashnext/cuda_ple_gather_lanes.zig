@@ -69,15 +69,15 @@ pub fn earlyOn(g: *batch_state.Gather, on: bool) bool {
 }
 
 /// TF_FLASHNEXT_GATHER_LOCK_SCALES=1 (NVFP4): mlock the tables' scale arrays, so a row faults one page, not two.
-pub fn maybeLockScales(g: *ple.Ngram, io: std.Io) !void {
-    if (try knobs.gatherLockScales() and g.format == .nvfp4) lockScales(g, io);
+pub fn maybeLockScales(g: *ple.Ngram, load_io: std.Io) !void {
+    if (try knobs.gatherLockScales() and g.format == .nvfp4) lockScales(g, load_io);
 }
 
-fn lockScales(g: *ple.Ngram, io: std.Io) void {
+fn lockScales(g: *ple.Ngram, load_io: std.Io) void {
     if (@import("builtin").os.tag != .linux) return;
     var total: usize = 0;
     var failed = false;
-    const t0 = std.Io.Clock.awake.now(io).toNanoseconds();
+    const t0 = std.Io.Clock.awake.now(load_io).toNanoseconds();
     for (g.tables[0..g.hash.shards]) |t| {
         const addr = @intFromPtr(t.scales.ptr);
         const lo = addr & ~@as(usize, 4095);
@@ -85,7 +85,7 @@ fn lockScales(g: *ple.Ngram, io: std.Io) void {
         const rc = std.os.linux.syscall2(.mlock, lo, len);
         if (std.os.linux.errno(rc) != .SUCCESS) failed = true else total += len;
     }
-    std.debug.print("info: flashnext: n-gram scale arrays locked in memory: {d:.2} GiB in {d:.1} s{s}\n", .{ @as(f64, @floatFromInt(total)) / (1 << 30), @as(f64, @floatFromInt(std.Io.Clock.awake.now(io).toNanoseconds() - t0)) / 1e9, if (failed) " (some mlock calls failed)" else "" });
+    std.debug.print("info: flashnext: n-gram scale arrays locked in memory: {d:.2} GiB in {d:.1} s{s}\n", .{ @as(f64, @floatFromInt(total)) / (1 << 30), @as(f64, @floatFromInt(std.Io.Clock.awake.now(load_io).toNanoseconds() - t0)) / 1e9, if (failed) " (some mlock calls failed)" else "" });
 }
 
 /// `Ngram.rows` over several streams' rows in one pool call; each stream's rows follow the one before it.
