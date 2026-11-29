@@ -1,0 +1,34 @@
+diff --git a/docs/recipes/flash-next-cuda.md b/docs/recipes/flash-next-cuda.md
+index be0f2492ad6688df00cede4ca9a5a56214108d8e..9fafe2252c1032656340937cd97475ff13d92eff 100644
+--- a/docs/recipes/flash-next-cuda.md
++++ b/docs/recipes/flash-next-cuda.md
+@@ -183,8 +183,9 @@ The family plugs into the core's pieces and adds no scheduler:
+ 
+ The family supplies its config check, weight loading and packing, the layer graph on one batched pass
+ (`cuda_batch.zig`), and kernels for what is its own: the hyper-connections and the n-gram gate and conv
+-(`flashnext_hc.cu`), attention with its gate and the sparse indexer's pooling, scores and block selection
+-(`flashnext_attn.cu`, `flashnext_batch.cu`), the Gated DeltaNet chain, the n-gram gather and the MTP head.
++(`flashnext_hc.cu`, `flashnext_hc_norm.cuh`), attention with its gate and the sparse indexer's pooling, scores
++and block selection (`flashnext_attn.cu`, `flashnext_batch.cu`), the Gated DeltaNet chain, the n-gram gather
++and the MTP head.
+ 
+ The text path's kernels keep each row's own sums in a fixed order, so a row's bits are the same at any width; the
+ authors' text checks below compare drafted, concurrent and resumed replies with their plain, solo and fresh controls.
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+index edbf75a9f2636dfc3921dcb3cc5b877d1382f315..df015f4f8f37a85b4bdd5d3728fb7f1e67f9bb93 100644
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -10,11 +10,12 @@ zig/kernels/cuda/experts.cuh	017728fef063d45f06240a88002f80ec931f967edc5fa44c31b
+ zig/kernels/cuda/experts_pack.cu	578e9a607f678f0547aaeb312d18252ea0608bad7fe71bb2d5241d28adf31bac	raw
+ zig/kernels/cuda/experts_prefill.cu	5f325dc6d8134624b30b5e99c5764f75beb3c344b5f949d38bfaa41bc8dfe5dc	raw
+ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f07168a016412df13a7	raw
+-zig/kernels/cuda/flashnext_attn.cu	9731e39b67a8adb4a0a42222e9f888877932f2aa7108b1631ea61016083d3b71	raw
++zig/kernels/cuda/flashnext_attn.cu	ba4532a855a39fb40e85cf565be5c735cc1c0bf97463d719e04717df8617a1a7	raw
+ zig/kernels/cuda/flashnext_batch.cu	95260b964fb633d23df28970672d87688f21cdd9073e44f92a1523b54b4ecd99	raw
+ zig/kernels/cuda/flashnext_gdn.cu	c7b9712626778d452e18234e2dfc3b26f8112618cdc492957c4b5f5454d64126	raw
+ zig/kernels/cuda/flashnext_hc.cu	54fa2cfa22e483341835f6349cf0a8f508459ed1b65804728cb1358ac82b24f1	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
+ zig/kernels/cuda/flashnext_mtp.cu	a9c21f52cd00d9aa05e9cf1dae5b0168e5e48f87cb3a4a226221b89037acd6d9	raw	#2927, the MTP rows' row best split over 32 blocks a row (fn_row_best_max, fn_row_best_sum), fn_row_best's bits
++zig/kernels/cuda/flashnext_hc_norm.cuh	cdce0edc85d215a6f807f6844cc194fac7b7edebe89e1031eb46ad60ccc110c3	raw	0008's writeback-with-normalize family, included in place by flashnext_hc.cu
+ zig/kernels/cuda/fp8_experts.cu	156aa7337b41c67d200d8b58a24422cc96cfa032c9fd0711080f09ddc733baee	raw
+ zig/kernels/cuda/gdn.cu	e5ef9dcce75c478e59e476d2fa8747baee2317bd283b0756f125ea050dad9228	raw
+ zig/kernels/cuda/glm_glue.cu	74e69a7c20827d498c190334fffaa896f2a4f05e107fdf9d2d34b09b55a1c75c	raw	#2722 (one added line, the include of glm_index_decode.cuh: the decode select's scan and merge)

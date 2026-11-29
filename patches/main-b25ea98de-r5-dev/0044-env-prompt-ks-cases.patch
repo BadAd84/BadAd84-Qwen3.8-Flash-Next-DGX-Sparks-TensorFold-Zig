@@ -1,0 +1,13 @@
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index dee5d3c657dfaaa37436e35a5ca36736bf401af7..5e39e72a4bac276366ca693c2fc8386d26b84a4f 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -441,4 +441,8 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_FUSED_SPLIT", .raw = "1", .n = 1 },
+     .{ .name = "TF_FLASHNEXT_READOUT_FUSE", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "64", .n = 64 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
+ };

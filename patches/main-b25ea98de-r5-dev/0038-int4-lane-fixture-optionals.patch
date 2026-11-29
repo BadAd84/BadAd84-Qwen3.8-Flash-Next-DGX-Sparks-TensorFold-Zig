@@ -1,0 +1,25 @@
+diff --git a/zig/src/families/flashnext/cuda_paging_batch_test.zig b/zig/src/families/flashnext/cuda_paging_batch_test.zig
+index 2668189bc7961030a5868a241b74d44a27989a4a..efdcff0b6bac5d2e89fbfe7f342c78b9c64f45a1 100644
+--- a/zig/src/families/flashnext/cuda_paging_batch_test.zig
++++ b/zig/src/families/flashnext/cuda_paging_batch_test.zig
+@@ -129,15 +129,20 @@ test "paged grouped prompts: every current attention route receives the sequence
+     s.gated = 0x1100000000;
+     s.gxs_attn = 0x1200000000;
+     s.part = 0x1300000000;
++    // set every optional `lane` reads: a field left undefined is one the int4 and tail lanes act on
+     var lw: Layer = undefined;
+     lw.heads = .full;
+     lw.proj.native = null;
++    lw.proj.int4 = null;
++    lw.proj.tail = null;
+     lw.proj.w.ptr = 0x1000;
+     lw.proj.s.ptr = 0x2000;
+     lw.proj.b.ptr = 0x3000;
+     lw.proj.k = 7680;
+     lw.proj.n = 13952;
+     lw.out.native = null;
++    lw.out.int4 = null;
++    lw.out.tail = null;
+     lw.out.w.ptr = 0x4000;
+     lw.out.s.ptr = 0x5000;
+     lw.out.b.ptr = 0x6000;
