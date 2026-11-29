@@ -71,7 +71,11 @@ docker image inspect "$IMAGE" >/dev/null || { echo "image $IMAGE is not on this 
 # job slips in between. LOCK_HOLDER=0 skips it (a benchmark driver that already holds the lock boots the serve as
 # one of its arms).
 if [ "${LOCK_HOLDER:-1}" = 1 ] && ! pgrep -f "[q]wen6-gpu-lock-holder" >/dev/null; then
-  setsid nohup bash -c 'exec -a qwen6-gpu-lock-holder flock -o "$HOME/work/gpu.lock" bash -c "
+  # OTS-392: the holder closes every fd above 2 it inherited first. A driver that runs this launcher while it holds
+  # gpu.lock on fd 3 would otherwise hand fd 3 to the holder: the lock then outlives the driver and the holder's own
+  # flock waits on it (self-wait). fd 255 is bash's script fd (close-on-exec), so it is skipped.
+  setsid nohup bash -c 'for d in /proc/$BASHPID/fd/*; do n=${d##*/}; if [ "$n" -gt 2 ] && [ "$n" -ne 255 ]; then eval "exec $n>&-"; fi; done
+    exec -a qwen6-gpu-lock-holder flock -o "$HOME/work/gpu.lock" bash -c "
     up() { [ \"\$(docker inspect -f {{.State.Running}} qwen38-flash-next-tf 2>/dev/null)\" = true ]; }
     for i in \$(seq 1 60); do up && break; sleep 10; done
     while up; do sleep 10; done"' \

@@ -6,13 +6,13 @@
 # waiter on the same lock (the expected holder seen as a `->` waiter is a self-wait; OTS-392).
 #
 # usage: check-gpu-lock-holder.sh LOCK DRIVER_EXIT_TIME [HOLDER_PID]
-#   HOLDER_PID         optional; the expected holder. Without it the helper's pidfile
-#                      (~/work/gpu-lock-holder-<lock>.pid) is the expected pid for the self-wait check.
 #   LOCK               the lock file, e.g. $HOME/work/gpu.lock or the drytest scratch file
 #   DRIVER_EXIT_TIME   the driver's exit time, anything `date -d` parses: `date -Is` output,
 #                      `ps -o lstart=` output, or an epoch. For a killed driver, the time the
 #                      kill was issued is the exit time.
-#   HOLDER_PID         optional; when given, the FLOCK entry's pid must equal it.
+#   HOLDER_PID         optional; when given, the FLOCK entry's pid must equal it. Without it the
+#                      helper's pidfile (~/work/gpu-lock-holder-<lock>.pid) is the expected pid for
+#                      the self-wait check only.
 #
 # Exit 0 all checks pass, 1 with one line per failure. The raw /proc/locks line, the holder
 # pid, its start time and the driver exit time are printed either way.
