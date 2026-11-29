@@ -336,6 +336,11 @@ idles for its whole loop and reports nothing. Each driver's own vocabulary is ta
 - `check-register-evidence.py` - one verdict a row, every cited path opened, every `path:line` read and required to
   contain the setting or a read call (`0 problem(s)`); the coverage gate only matches the evidence as text, so
   this check is what makes a citation real. Its two failure proofs are in `docs/receipts/RegisterVerdicts/`.
+- `scripts/qwen38/zig/target/env/check-knob-cites.py` - every `docs/KNOB-COVERAGE.md:N` cite in `dev.env`, `prod.env`
+  and `register.env` lands on the row of the setting it cites (`0 cite(s) off their setting's row`). A cite is judged
+  against its own setting, not against any row that mentions it. A setting with no row in the doc carries the file
+  path without a line number. `check-knob-cites-selftest.sh` proves the gate fails a cite moved three rows
+  (`SELFTEST-OK 5`). Doc rows move whenever the doc grows above them; run this gate after any `KNOB-COVERAGE.md` edit.
 - `scripts/check-receipt-index.py` - the receipts index (`docs/receipts/INDEX.md`) matches the tracked files:
   every row's recorded sha256 equals the file's, and every tracked file under `docs/receipts/` has a row
   (`818 row(s) checked, 0 problem(s)`). Run it whenever a receipt is added or edited - the index is what a
