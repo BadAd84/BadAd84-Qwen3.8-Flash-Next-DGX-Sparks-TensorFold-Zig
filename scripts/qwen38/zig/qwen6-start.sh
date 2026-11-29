@@ -84,6 +84,9 @@ if [ "${LOCK_HOLDER:-1}" = 1 ] && ! pgrep -f "[q]wen6-gpu-lock-holder" >/dev/nul
 fi
 
 cd "$RECIPE"
+# OTS-395: start.sh and the container processes must not inherit any fd the caller holds (a driver's gpu.lock on
+# fd 3 would otherwise outlive the driver). Close every fd above 2 except 255, bash's script fd, as the holder does.
+for d in /proc/$BASHPID/fd/*; do n=${d##*/}; if [ "$n" -gt 2 ] && [ "$n" -ne 255 ]; then eval "exec $n>&-"; fi; done
 exec env \
   IMAGE="$IMAGE" PREPARE=0 PARALLEL="$PARALLEL" WAIT_TIMEOUT=3600 \
   CHECKPOINT="$CHECKPOINT" VISION="$VISION" KV_DTYPE="$KV_DTYPE" \

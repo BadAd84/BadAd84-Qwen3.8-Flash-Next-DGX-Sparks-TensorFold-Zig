@@ -40,8 +40,12 @@ esac
 exit 0
 EOF
 chmod +x "$SCRATCH/bin/docker"
-# the recipe's start.sh: the launcher execs it; it returns at once
-printf '#!/usr/bin/env bash\nexit 0\n' > "$HOME/qwen-zig/start.sh"
+# the recipe's start.sh: the launcher execs it; it records its fds (OTS-395) and returns at once
+cat > "$HOME/qwen-zig/start.sh" <<EOF
+#!/usr/bin/env bash
+ls /proc/\$\$/fd > "$SCRATCH/start-fds.txt"
+exit 0
+EOF
 chmod +x "$HOME/qwen-zig/start.sh"
 
 # the driver: takes gpu.lock on fd 3, runs the launcher with its holder on, exits
@@ -80,5 +84,18 @@ for W in $WAITERS; do
   if [ "$W" = "$HOLDER" ]; then echo "FAIL: holder pid $HOLDER is blocked as a waiter on its own lock (self-wait)"; fail=1; fi
 done
 
-if [ "$fail" = 0 ]; then echo "PASS: the launcher's holder holds the lock after the driver exit"; echo "TEST PASS"; fi
+# OTS-395: start.sh must see no fd above 2 (255 is bash's script fd, not inherited from the driver)
+echo "== fds open in start.sh ($(tr '\n' ' ' < "$SCRATCH/start-fds.txt" 2>/dev/null))"
+if [ ! -s "$SCRATCH/start-fds.txt" ]; then
+  echo "FAIL: start.sh did not run (no fd listing)"; fail=1
+else
+  INHERITED=$(grep -vxE '[012]|255' "$SCRATCH/start-fds.txt")
+  if [ -n "$INHERITED" ]; then
+    echo "FAIL: start.sh inherited fd(s) from the driver: $(echo $INHERITED)"; fail=1
+  else
+    echo "start.sh sees no fd above 2"
+  fi
+fi
+
+if [ "$fail" = 0 ]; then echo "PASS: the launcher's holder holds the lock after the driver exit, and start.sh inherits no fd"; echo "TEST PASS"; fi
 exit "$fail"
