@@ -37,18 +37,18 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   recipe, `~/work/` for the harnesses); the repo copy is the source.
 - `scripts/qwen38/zig/target/env/` - the environment of record: `dev.env` is our arm (every setting the served tree
   reads, each with the file that measured it; gate `check-dev-env.py`), `prod.env` is the production engine's
-  complete record, 118 rows against its own derived table (`docs/receipts/ProdEnvAudit/`), gated by
+  complete record, 116 rows against its own derived table (`docs/receipts/ProdEnvAudit/`), gated by
   `check-env-coverage.py --tag prod` and the kind-driven `check-prod-env.py`. A setting with no value in the env is
   a hard stop at a rebase, not a note in the register.
 - **`PROMOTION-RULES.md` owns how an env row or a launcher option becomes a default**: every row of the served
   engine's table set in BOTH env files, `dev.env` being `prod.env` plus candidates that only raise a default,
   one verdict a row in the register with its evidence, and a measured winner promoted into the launcher and
   every forwarding driver in the commit that carries its cells. `docs/PROMOTION-COMPLIANCE.md` holds the
-  measured state: `prod.env` holds all 118 rows of the production set (54 launcher values, 63 pinned defaults,
-  1 never compared) and `dev.env` has a cited verdict for all 118 of its rows (116 exports + 2 unsets); of the 118
-  production rows `dev.env` omits 95 (the ones the dev engine does not read are `retired` on the dev side rather
+  measured state: `prod.env` holds all 116 rows of the production set (54 launcher values, 61 pinned defaults,
+  1 never compared) and `dev.env` has a cited verdict for all 117 of its rows (115 exports + 2 unsets); of the 116
+  production rows `dev.env` omits 92 (the ones the dev engine does not read are `retired` on the dev side rather
   than copied),
-  and 94 dev rows are additions with no production counterpart; the two rows the dev file overturns
+  and 93 dev rows are additions with no production counterpart; the two rows the dev file overturns
   (`TENSORFOLD_CUDA_KERNELS`, `TF_FLASHNEXT_PRODUCT_STREAMS`) are resolved per engine; the launcher sync and
   contract gates exist (`check-launcher-sync.py`, `check-launcher-contract.py`). A knob a patch adds
   and we know improves the serve enters the env and launcher in the same commit as the patch; when upstream accepts
@@ -329,7 +329,7 @@ idles for its whole loop and reports nothing. Each driver's own vocabulary is ta
   to 11 percent for two days (`docs/ENV-REGISTER.md`).
 - `check-env-coverage.py ... --tag prod` with `--table docs/receipts/ProdEnvAudit/prod-settings-table.zig` and
   `--dev scripts/qwen38/zig/target/env/prod.env` - the production record is complete against its derived table
-  (`118 settings in scope, set 118, missing 0, passage-lost 0`). `check-prod-env.py --inspect <docker inspect>`
+  (`116 settings in scope, set 116, missing 0, passage-lost 0`). `check-prod-env.py --inspect <docker inspect>`
   compares only the rows whose verdict says the container carries them, in both directions, and a row with no
   `prod` verdict fails; its kind filter is proven by `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh`
   (`SELFTEST-OK 6`).

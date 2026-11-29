@@ -150,20 +150,20 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/ParityGap/ev/screen.tgz` | `work/ParityGap/ev/screen.tgz` | `069ac2570a02beff` | (index only) |
 | `docs/receipts/PartFix/REBASE.md` | `work/PartFix/REBASE.md` | `6004e77ff8308f4b` | `docs/OPEN-PR-COVERAGE.md` |
 | `docs/receipts/PatchBisect/RESULT.md` | `work/PatchBisect/RESULT.md` | `4f1a5698ed8313f1` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
-| `docs/receipts/ProdEnvAudit/RESULT.md` | `work/ProdEnvAudit/RESULT.md` | `0f23ad6565b42b2a` | `scripts/qwen38/README.md` |
+| `docs/receipts/ProdEnvAudit/RESULT.md` | `work/ProdEnvAudit/RESULT.md` | `0007dbb01f87ea32` | `scripts/qwen38/README.md` |
 | `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh` | `work/ProdEnvAudit/check-prod-env-selftest.sh` | `76a1eba724199923` | `docs/ENV-REGISTER.md` |
-| `docs/receipts/ProdEnvAudit/check-prod-rows.py` | `work/ProdEnvAudit/check-prod-rows.py` | `aab7ba16df1104e4` | `scripts/qwen38/README.md` |
+| `docs/receipts/ProdEnvAudit/check-prod-rows.py` | `work/ProdEnvAudit/check-prod-rows.py` | `d9a283297dcb62fc` | `scripts/qwen38/README.md` |
 | `docs/receipts/ProdEnvAudit/coverage-dev.txt` | `work/ProdEnvAudit/coverage-dev.txt` | `e71fd4fe3d8523fd` | (index only) |
 | `docs/receipts/ProdEnvAudit/coverage-prod.txt` | `work/ProdEnvAudit/coverage-prod.txt` | `d2781d087a4051f5` | (index only) |
 | `docs/receipts/ProdEnvAudit/dev-neutral.txt` | `work/ProdEnvAudit/dev-neutral.txt` | `c8a67cdf94231116` | (index only) |
 | `docs/receipts/ProdEnvAudit/drift-prod.txt` | `work/ProdEnvAudit/drift-prod.txt` | `1e74280655533d8f` | (index only) |
 | `docs/receipts/ProdEnvAudit/drift-selftest.txt` | `work/ProdEnvAudit/drift-selftest.txt` | `a24fb2a45bd39371` | (index only) |
 | `docs/receipts/ProdEnvAudit/envstr-P.txt` | `work/ProdEnvAudit/envstr-P.txt` | `8a7764cf2f823cab` | (index only) |
-| `docs/receipts/ProdEnvAudit/gen.py` | `work/ProdEnvAudit/gen.py` | `d772cf60e314cf5a` | (index only) |
+| `docs/receipts/ProdEnvAudit/gen.py` | `work/ProdEnvAudit/gen.py` | `aa94e13c591186c5` | (index only) |
 | `docs/receipts/ProdEnvAudit/live-env.txt` | `work/ProdEnvAudit/live-env.txt` | `30e8dc9ac90c9145` | (index only) |
 | `docs/receipts/ProdEnvAudit/names-P.txt` | `work/ProdEnvAudit/names-P.txt` | `42f4ff8a6ba0cf9f` | (index only) |
 | `docs/receipts/ProdEnvAudit/prod-launcher.env` | `work/ProdEnvAudit/prod-launcher.env` | `b4e85fbe9f8d94e4` | (index only) |
-| `docs/receipts/ProdEnvAudit/prod-settings-table.zig` | `work/ProdEnvAudit/prod-settings-table.zig` | `d828a7278389bc49` | `docs/ENV-REGISTER.md`, `scripts/qwen38/README.md` |
+| `docs/receipts/ProdEnvAudit/prod-settings-table.zig` | `work/ProdEnvAudit/prod-settings-table.zig` | `54b8aa9b4244e035` | `docs/ENV-REGISTER.md`, `scripts/qwen38/README.md` |
 | `docs/receipts/ProdEnvAudit/provenance-tar.txt` | `work/ProdEnvAudit/provenance-tar.txt` | `6217fd3943b0b6e9` | (index only) |
 | `docs/receipts/ProdEnvAudit/provenance.txt` | `work/ProdEnvAudit/provenance.txt` | `f20f678b8570a894` | (index only) |
 | `docs/receipts/ProdEnvAudit/qwen6-start-prod.sh` | `work/ProdEnvAudit/qwen6-start-prod.sh` | `93f1a2077ffedc4d` | (index only) |
