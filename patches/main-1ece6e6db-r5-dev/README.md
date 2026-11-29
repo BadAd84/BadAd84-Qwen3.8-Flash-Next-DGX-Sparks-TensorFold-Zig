@@ -3,11 +3,12 @@
 The composition of every measured candidate on the r5 base: the twenty core levers, the INT4 port with its serving
 pins, the persistent KV tier with the pool's cache refusal and the whole-ask budget, the bf16 draft-head fix, the
 int4 contract suite with the tolerance branch's allowance, controls and gate-4 margin, the asked-cache split the
-composed gate forced, the prompt K-slice tile, the direct int4 draft head with the loader's packers, and the shared
-expert's stitched gate/up with its early fork. One directory,
+composed gate forced, the prompt K-slice tile, the OTS-34 pair, the single-slice native lane and the per-part
+round profiler, with 0041's gate finding and their serving-pin rows, and the direct int4 draft head with the
+loader's packers and its pins. One directory,
 one series, unique numbers, and the tree a device build reads when it applies a patch directory in glob order.
 
-    ./apply.sh --check TREE     # all 48 apply in order, nothing written
+    ./apply.sh --check TREE     # all 47 apply in order, nothing written
     ./apply.sh TREE             # apply them on a pristine checkout at 1ece6e6d
 
 Base: upstream TensorFold `main` `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`. An image of this series serves
@@ -75,7 +76,6 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0045 | `serving-pins` | the three serving-pin rows 0042 and 0043 moved, regenerated from the merged bytes |
 | 0046 | `draft-head-int4` | the draft head's rows gathered straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafted on `fn_int4.cu`'s dense kernels (`TF_FLASHNEXT_DRAFT_HEAD=int4`; `affine4` stays the default, `bf16` the exact rows), and the INT4 experts packed on a worker pool a staged chunk at a time |
 | 0047 | `draft-head-int4-pins` | 0046's five `gradient-serving.tsv` rows (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), regenerated from the merged bytes |
-| 0048 | `shared-gu-fork` | the shared expert's `[gate; up]` stitched into one `2W×2560` weight at load (one `qmmf<3>` GEMM and one `s.mixed` read a layer fewer, the same K slices and per-element sums, so the act rows and the y slot's bytes are the two weights'), plus `TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0) forking it onto the side stream before the router in decode windows of at most N rows on one GPU |
 
 ## The serve shape, and the env and launcher that carry it
 
@@ -99,7 +99,6 @@ read site in the register:
 | `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | 1 | `cuda_int4.zig:295` |
 | `TF_FLASHNEXT_INT4_TILE` | 16 (`plan_tile`) | `cuda_int4.zig:159` |
 | `TF_FLASHNEXT_INT4_PROMPT_DOWN` | 1 | `cuda_int4.zig:443` |
-| `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS` | 6, the stream gate 0049 adds (0 = no limit; unmeasured, not in the launcher) | `cuda_int4.zig:420` |
 
 The register's two `retired` marks for `TF_FLASHNEXT_HEAD_ROW_TILES` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` are gone,
 and `dev.env`'s own citations pass (`dev-env: 0 setting(s) without a citation`).
@@ -253,9 +252,8 @@ load's own log lines, and the drafter's acceptance rate per arm.
 
 ## What this package does not do
 
-- It adds one engine line of its own (0001-0026), four new levers of its own (0041's prompt tile, the OTS-34 pair
-  (0042's single slice, 0043's profiler), 0046's direct int4 draft head with the loader's packers, and 0048's
-  shared-expert stitch with its early fork): 0001-0026 are
+- It adds one engine line of its own (0001-0026), three new levers of its own (0041's prompt tile and the OTS-34 pair
+  (0042's single slice, 0043's profiler): 0001-0026 are
   their sources' lines, with only the comment condensing and the five pin rows `CHANGES.md` section 8 lists, 0027 and
   0028 are the
   draft-head pair with the one hunk re-cut and the one pin row regenerated, 0029-0032 are PR #4183's contract suite
@@ -263,13 +261,10 @@ load's own log lines, and the drafter's acceptance rate per arm.
   0036 narrows the int4 dense dispatch to the group sizes `fn_int4.cu` builds, and 0034, 0035, 0037, 0038 and 0039
   correct the source tests the full-suite gate proved stale (the pool's named-slots expectation, the int4 shared-width
   fixture, the split test's second `Owned`, the paged-prompt fixture's optionals and the serve-config fixture's file
-  modes); 0040 re-pins the two serving rows 0035 and 0036 moved, 0045 the three 0042 and 0043 moved, and 0047
-  the five rows 0046 moved. 0046 also completes the environment test's valid list for 0041's two `cuda` rows, which
-  the 41-patch gate proved missing.
+  modes); 0040 re-pins the two serving rows 0035 and 0036 moved, and 0045 the three 0042 and 0043 moved.
 - No device result is claimed for this composition. The contract suite's device receipt belongs to the tolerance
   branch's head; the suite runs here on the host (`test-int4-host`, `test-kernel-contract`) and its kernels are the same
-  groups-of-128 symbols the branch proved. 0042's speed, 0043's attribution, 0046's direct-int4 A/B and 0048's
-  shared-expert device qualification and early-fork A/B are host-gated only; all wait for their GPU windows
-  (`AB-PLAN.md`, OTS-38 and OTS-57).
+  groups-of-128 symbols the branch proved. 0042's speed and 0043's attribution are host-gated only and wait for their
+  GPU windows (`AB-PLAN.md`, OTS-34).
 - It does not close the INT4 package's gap against the maintainer's steps on issue #3368, the tier's design items 8
   to 10 (staging ring, store pin, block-name lineage), or the env and launcher gaps above.

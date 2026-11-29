@@ -20,13 +20,16 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
 
 ## Our arm (`main`)
 
-- **Series.** The dev engine is `patches/main-1ece6e6db-r5-dev`: one directory of 41 patches on upstream main
+- **Series.** The dev engine is `patches/main-1ece6e6db-r5-dev`: one directory of 47 patches on upstream main
   `1ece6e6db`, the r5 core levers (0001 to 0020), the INT4-AutoRound port and its serving pins (0021, 0022), the NVMe
   KV tier with the pool's cache refusal and the whole-ask budget (0023 to 0026), the bf16 draft-head fix (0027, 0028),
   the int4 contract suite with the tolerance branch's three commits (0029 to 0032), the merged serving pins (0033),
   the composed-gate corrections (0034 to 0036), the green-up fixes for the int4 fixtures, the regenerated
-  serving pins and the CLI fixture mode (0037 to 0040), and 0041, the captured prompt-tile lever — measured
-  2026-11-25 and refuted, both of its settings staying 0 (`docs/receipts/PrefillKernelPort/RESULTS.md`).
+  serving pins and the CLI fixture mode (0037 to 0040), 0041, the captured prompt-tile lever — measured
+  2026-11-25 and refuted, both of its settings staying 0 (`docs/receipts/PrefillKernelPort/RESULTS.md`) — the
+  OTS-34 pair, the single-slice native lane (0042) and the per-part round profiler (0043), with 0041's gate
+  finding (0044) and their three serving-pin rows (0045), and the int4 draft head with the loader's chunked
+  packers (0046) and its five pin rows (0047), re-landed 2026-11-27 (OTS-127).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
   composition, boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
   drafts, `SUMMARY int4: 8 kernels, 8 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted`,
@@ -44,12 +47,12 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   set, `TF_FLASHNEXT_DRAFT_HEAD=bf16` failed every request with `error (FormatMismatch)` because the drafter's recode
   window covered the draft head's rows. Stock for a series A/B is upstream main at the base built with no patches;
   the last full A/B of the series is `patches/main-964174ea05/README.md`.
-- **Current image: `tensorfold-qwen38:ks41n`**, the forty-one-patch composition (`sha256:27b7f3b70d9cb25a...`, its
-  windows' provenance in `docs/receipts/DecodeGapScreen/RESULTS.md`, `DecodeLeversAB/RESULTS.md` and
-  `PrefillKernelPort/RESULTS.md`). Every 2026-11-25 window ran on it. Flag: ks41n's own build and boot self-check
-  record is not in this repo — the 1176-of-1176 self-check above is `r5dev40`'s, for forty patches — so a ks41n
-  number stands on its window's own checks (all three receipts read golden 6/6 and reply-hash controls) until the
-  composition's next window records a boot self-check of its own.
+- **Latest image: `tensorfold-qwen38:ks41n`**, built from the composition's 41-patch state (it is 47 patches today;
+  `sha256:27b7f3b70d9cb25a...`, its windows' provenance in `docs/receipts/DecodeGapScreen/RESULTS.md`,
+  `DecodeLeversAB/RESULTS.md` and `PrefillKernelPort/RESULTS.md`). Every 2026-11-25 window ran on it. Flag: ks41n's
+  own build and boot self-check record is not in this repo — the 1176-of-1176 self-check above is `r5dev40`'s, for
+  forty patches — so a ks41n number stands on its window's own checks (all three receipts read golden 6/6 and
+  reply-hash controls) until the composition's next window records a boot self-check of its own.
 - **At production's shape** (8 x 262,144, fp8 KV, production's 54 names plus the page pool) the INT4 arm reads 0.79 of
   production on prose and 0.95 on code at eight streams, level on code at one, two and four; cold prefill is level at 1k
   and 19 to 22 percent behind at 8k and 32k (`docs/receipts/DevVsProd/RESULT.md`).
@@ -87,16 +90,15 @@ The setting-by-setting verdicts and the ranked worklist are in `docs/KNOB-COVERA
 `zig/target/env/check-dev-env.py` fails on a missing setting, on a value carried only by a note in `register.env`, and
 on a worklist line; `update-env-register.py --defaults-from-tree` builds the worklist.
 
-The composition `patches/main-1ece6e6db-r5-dev` adds five rows to that table, and all five
+The composition `patches/main-1ece6e6db-r5-dev` adds four rows to that table, and all four
 are now stated in `dev.env`: `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's
 served values (read at `zig/src/families/flashnext/cuda_int4.zig:297`/`:504` and `:295`/`:487-488`; every exactness cell
 was taken with them - `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), and `TF_FLASHNEXT_INT4_TILE=16` and
 `TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's own defaults (`cuda_int4.zig:159`/`:164` and `:443-444`), both still
-unmeasured here, and 0049's `TF_FLASHNEXT_INT4_PROMPT_MAX_STREAMS=6` (`cuda_int4.zig:420`), the stream gate that bounds
-0021's prompt forms to six admitted streams - unmeasured, and deliberately not in the launcher until the C=7-8 re-measure. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
-are now `measured`. On the applied composition the gate reads `coverage: 103 settings in scope, set 103, missing 0,
-absent 2, annotations 6, worklist markers 0, passage-lost off` against `~/work/DevEnvComp/tree` (the capture and
-its read sites: `work/DevEnvComp/READERS.md`), and
+unmeasured here. The register's two old `retired` marks for the first pair were wrong - 0021 gives both a reader - and
+are now `measured`. On the applied composition at this revision (1ece6e6d + 0001-0045) the gate reads
+`coverage: 101 settings in scope, set 101, missing 0, absent 2, annotations 101, worklist markers 0,
+passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `work/DevEnvComp/READERS.md`), and
 `check-dev-env.py` reads `dev-env: 0 setting(s) without a citation`.
 
 | setting | value | measured or carried | record |
