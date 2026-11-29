@@ -19,13 +19,16 @@ windows, the prose cells, the tier windows, the int4 windows, the audit), `docs/
 `patches/main-1ece6e6db-r5*` READMEs, `docs/receipts/SpeedAudit/REPORT-kimi.md` and
 `docs/receipts/upsubmit/Triage/`, then reads each setting's own read site in the served tree.
 
-The composition's tree (`patches/main-1ece6e6db-r5-dev` applied to `1ece6e6d`) carries **99** rows in those three
-scopes: 0021 adds four `flashnext` rows (`environment.zig:84-87`), and all four are stated in `dev.env` -
-`TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's served values (measured:
-`docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`) and `TF_FLASHNEXT_INT4_TILE=16` and
-`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's defaults (debt). The gate on that applied tree prints
-`coverage: 99 settings in scope, set 99, missing 0, absent 2, annotations 6, worklist markers 0, passage-lost off`
-(`work/DevEnvComp/READERS.md`). The per-row tables below are classified against the fp4 tree named above, not that
+The composition's tree (`patches/main-1ece6e6db-r5-dev` applied to `1ece6e6d`) carries **102** rows in those three
+scopes: 0021 adds four `flashnext` rows (`environment.zig:84-87`), 0041 adds `TF_FLASHNEXT_PROMPT_KS_N` and
+`TF_FLASHNEXT_PROMPT_KS_GROUP`, and 0048 adds `TF_FLASHNEXT_SHARED_EARLY_ROWS`, and all of them are stated in
+`dev.env` - `TF_FLASHNEXT_HEAD_ROW_TILES=2` and `TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1` at production's served values
+(measured: `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md`), `TF_FLASHNEXT_INT4_TILE=16` and
+`TF_FLASHNEXT_INT4_PROMPT_DOWN=1` at the engine's defaults (debt), 0041's two at its off defaults
+(`docs/receipts/PrefillKernelPort/MECHANISM.md`), and 0048's at 0, the engine's default (debt,
+`docs/receipts/SharedGuFork/README.md`). The gate on that applied tree prints
+`coverage: 102 settings in scope, set 102, missing 0, absent 2, annotations 102, worklist markers 0, passage-lost off`
+(2026-11-27, forge). The per-row tables below are classified against the fp4 tree named above, not that
 composition.
 
 ## Counts
@@ -55,7 +58,7 @@ block, six are the recipe's own served values (`GATHER_READ=pread`, `DRAFT_AHEAD
 `HEAD_PIECE=1536`, `PREFILL_TAIL=512`, `PROMPT_GEMM2=1`), and eleven are the engine's own default written out.
 None is on the worklist: each switch's record already settles it.
 
-Section of `dev.env` today: 115 `export` statements, 99 of them rows of the composition's table (13 in the top block and 86
+Section of `dev.env` today: 116 `export` statements, 100 of them rows of the composition's table (13 in the top block and 87
 in `explicit defaults`, the two `unset` lines below the marker), and 16 carried names that no table has. The
 top block's 26 statements hold 13 rows; its thirteen non-rows are `TENSORFOLD_IMAGE_TOKENS`, `TENSORFOLD_MAX_IMAGES`,
 `TENSORFOLD_NO_UPDATE_CHECK`, `TENSORFOLD_VISION_PYTHONPATH`, `TENSORFOLD_VISION_WORKSPACE_MIB`, `TF_FLASHNEXT_DEPTH`,

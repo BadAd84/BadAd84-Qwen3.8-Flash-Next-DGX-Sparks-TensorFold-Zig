@@ -28,7 +28,7 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   0.922 geometric mean decode against
   production, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
   (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`). The latest image is `ks41n` (built from the 41-patch
-  state; the composition is 47 patches today), whose 2026-11-25 windows carry the gap attribution
+  state; the composition is 48 patches today), whose 2026-11-25 windows carry the gap attribution
   (`docs/receipts/DecodeProfile/`), so production stays as the serve while the re-seat and
   the dedicated-box GPU work carry the chase (`HANDOVER-2026-11-25.md`).
 
@@ -45,8 +45,8 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   one verdict a row in the register with its evidence, and a measured winner promoted into the launcher and
   every forwarding driver in the commit that carries its cells. `docs/PROMOTION-COMPLIANCE.md` holds the
   measured state: `prod.env` holds all 116 rows of the production set (54 launcher values, 61 pinned defaults,
-  1 never compared) and `dev.env` has a cited verdict for all 116 of its rows (114 exports + 2 unsets); of the 116
-  production rows `dev.env` omits 93 (the ones the dev engine does not read are `retired` on the dev side rather
+  1 never compared) and `dev.env` has a cited verdict for all 117 of its rows (115 exports + 2 unsets); of the 116
+  production rows `dev.env` omits 92 (the ones the dev engine does not read are `retired` on the dev side rather
   than copied),
   and 93 dev rows are additions with no production counterpart; the two rows the dev file overturns
   (`TENSORFOLD_CUDA_KERNELS`, `TF_FLASHNEXT_PRODUCT_STREAMS`) are resolved per engine; the launcher sync and

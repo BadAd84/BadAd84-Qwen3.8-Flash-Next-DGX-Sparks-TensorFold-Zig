@@ -100,6 +100,17 @@ restore() {
   [ "$RESTORED" = 1 ] && return
   RESTORED=1
   say "RESTORE start"
+  # OTS-374: arm the restore holder detached from this driver BEFORE the boot, so it survives
+  # this driver's death (kill -- -pgid, unit stop, ssh logout). While this driver's own flock
+  # still holds the lock, the holder queues and takes over the moment the driver releases.
+  if [ -x "${HOLDER_TOOL:-$HOME/work/tools/arm-gpu-lock-holder.sh}" ]; then
+    # $$ is this driver's pid: the holder waits for THIS driver to die, then takes the lock,
+    # so the flock process is born after the driver's exit (the RUNBOOK check's requirement).
+    ( "${HOLDER_TOOL:-$HOME/work/tools/arm-gpu-lock-holder.sh}" --after-pid $$ ) >> "$OUT/restore-holder.log" 2>&1 \
+      || say "RESTORE holder arm rc $? (see restore-holder.log)"
+  else
+    say "RESTORE holder NOT armed: ${HOLDER_TOOL:-\$HOME/work/tools/arm-gpu-lock-holder.sh} missing on this box (deploy scripts/qwen38/tools/arm-gpu-lock-holder.sh)"
+  fi
   stop_container
   ( env LOCK_HOLDER=0 timeout 2400 "$PRODSTART" </dev/null ) > "$OUT/restore.log" 2>&1
   say "RESTORE prod rc $?"

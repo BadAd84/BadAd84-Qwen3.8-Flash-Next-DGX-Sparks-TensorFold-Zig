@@ -192,7 +192,7 @@ coverage: 95 settings in scope, set 95, missing 0, absent 1, annotations 2, work
 
 The 95 are the `flashnext`, `cuda` and `common` rows of `zig/src/platform/environment.zig` in that
 served tree. Counted at the current `dev.env` (2026-11-27, independent of which tree the gate runs
-against): 117 statements, 115 `export` and 2 `unset`; against the served tree 8 of them are not rows
+against): 118 statements, 116 `export` and 2 `unset`; against the served tree 8 of them are not rows
 of its table. Those eight were each checked for a reader and classified, because the gate
 can only list them:
 

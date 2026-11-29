@@ -18,7 +18,7 @@ The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-
   The parity figures were read against production 2026-11-24 on the forty-patch build `r5dev40` (arm D of
   `docs/receipts/ParityAB/`, `ParityGap/`, `ParityDivergence/`): 0.922 geometric mean decode, 11 to 18 percent worse
   cold prefill, 1.5 to 12.5 percent worse warm turn. The latest image is `tensorfold-qwen38:ks41n` (built from the
-  composition's 41-patch state; the composition is 47 patches today), whose 2026-11-25 windows carry the gap
+  composition's 41-patch state; the composition is 48 patches today), whose 2026-11-25 windows carry the gap
   attribution: the prefill part is production's captured Triton prompt-matmul staging, the decode part the per-round
   arrangement that spends 41.1 percent of the decode span in the `qmmf<3>` FP8G projections (`docs/receipts/DecodeProfile/`).
   The decision stands: production remains as the live serve while GPU work moves to the dedicated box and the
