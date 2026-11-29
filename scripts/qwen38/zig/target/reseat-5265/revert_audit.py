@@ -17,14 +17,14 @@ def parse(path):
             if line[1:].strip(): out[cur][1][line[1:].strip()] += 1
     return out
 
-def allowed(name, f):
+def allowed(name, f, line):
     here = os.path.dirname(os.path.abspath(__file__)); rules = []
     ap = os.path.join(here, "revert_audit.allow")
     if os.path.exists(ap):
         for l in open(ap):
             if l.strip() and not l.startswith("#"):
-                a = l.rstrip("\n").split("\t"); rules.append((a[0], a[1]))
-    return any((pre == "*" or name.startswith(pre)) and f == fn for pre, fn in rules)
+                a = l.rstrip("\n").split("\t"); rules.append((a[0], a[1], a[2]))
+    return any((pre == "*" or name.startswith(pre)) and f == fn and re.search(rx, line) for pre, fn, rx in rules)
 
 def main():
     out_dir, src_dir = sys.argv[1:3]
@@ -39,7 +39,7 @@ def main():
             for line, k in r.items():
                 standing = adds[f][line]
                 legit = srcr[line]
-                if standing and k > legit and not allowed(name, f):
+                if standing and k > legit and not allowed(name, f, line):
                     n_flags += 1; print(f"{name}: {f}: removes a line an earlier member added, source patch does not: {line[:150]}")
             for line, k in r.items(): adds[f][line] = max(0, adds[f][line] - k)
             for line, k in a.items(): adds[f][line] += k

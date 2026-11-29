@@ -17,7 +17,7 @@ index d61c9cdcd9a52fa6fb6b33674c10b8ab4d9efa1d..bebb00370525b9839728fef80ddaf96c
      pub fn read(f: File, buf: Buffer, offset: u64, len: usize) ![]u8 {
          var ignored: u8 = 0;
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index a6450846b355d4742c531debb7bbcc9eefd3e8f5..b565ffdf87a6155f584402e0187745af964e9c94 100644
+index 635114dd2f915e37c9dd5e711dbd99e1d34e2414..acbc54181fde61478f24d437f13a7118aeaf7e1a 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -6,6 +6,11 @@ pub fn gatherRead() sys.environment.Error!bool {
@@ -29,14 +29,14 @@ index a6450846b355d4742c531debb7bbcc9eefd3e8f5..b565ffdf87a6155f584402e0187745af
 +    return sys.environment.read(bool, "TF_FLASHNEXT_GATHER_DIRECT", true);
 +}
 +
- /// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (default 128, the most; 0 gathers every row itself).
+ /// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (0 to 128, default 128; 0 gathers every row itself).
  pub fn gatherThreads() sys.environment.Error!usize {
      return sys.environment.read(usize, "TF_FLASHNEXT_GATHER_THREADS", 128);
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
-index 8c0b19f7ab93df3356ef5f1a5202c86ab072ae2c..1107ed98d9e236b62516ee51544db9a8727a3222 100644
+index 3b7337bbb8e01b93ccc0a17fd975ba7d11c3c37a..591831b1e0eef39c7666a2d2448cc002ee390984 100644
 --- a/zig/src/families/flashnext/cuda_ple_cache.zig
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
-@@ -72,8 +72,9 @@ pub const Reader = struct {
+@@ -73,8 +73,9 @@ pub const Reader = struct {
          errdefer gpa.free(files);
          var opened: usize = 0;
          errdefer for (files[0..opened]) |*f| f.close();
@@ -48,7 +48,7 @@ index 8c0b19f7ab93df3356ef5f1a5202c86ab072ae2c..1107ed98d9e236b62516ee51544db9a8
          }
          const own_shards = try gpa.dupe(Shard, shards);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index bf4fbe1aa1f0a8a62a64c528b5fa7f672fbb0ac0..50c198dd31cfa91b79d9451246d7e2f72aee70dc 100644
+index dd44d64a89418f404d5d6074c135c243a029bfe4..01ade897106111aa8217608f7bf233ddbf6dff9e 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -85,6 +85,7 @@ const stock_rules = [_]Rule{
@@ -56,7 +56,7 @@ index bf4fbe1aa1f0a8a62a64c528b5fa7f672fbb0ac0..50c198dd31cfa91b79d9451246d7e2f7
      .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
      .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 reads the n-gram row cache through the page cache instead of O_DIRECT)" },
-     .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size reader count (0 disables read-ahead; capped at 128)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .max = 128, .forms = "0 to 128 readers (0 disables read-ahead; above 128 is refused)" },
      .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },
      .{ .name = "TF_FLASHNEXT_DRAFT_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig

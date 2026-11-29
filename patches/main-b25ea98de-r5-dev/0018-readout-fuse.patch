@@ -469,7 +469,7 @@ index 76af86d0ee71cb9fb11740292cd2b440b5c17971..f9cc3f827db93c3898355df0a953ff2d
      pub fn profile() bool {
          // the startup check refused every malformed value already, so a plain default stands here
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index b565ffdf87a6155f584402e0187745af964e9c94..9f69c45f4b036f2c0212982431c6f24115f6324e 100644
+index acbc54181fde61478f24d437f13a7118aeaf7e1a..a521d54a80cb9e4d665d07c890c0d0ffd7cd1e63 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -58,7 +58,12 @@ pub fn mx128MinN() sys.environment.Error!usize {
@@ -509,7 +509,7 @@ index 92058c284424b803a0b1444e3c0aae59d1758291..de0253954a80f861b4151747ec1ae903
          const chunk = try chunks.soloRows(busy, false);
          const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 50c198dd31cfa91b79d9451246d7e2f72aee70dc..6353d75e877ffc9a9bc435c048d358bf1c5bd3ac 100644
+index 01ade897106111aa8217608f7bf233ddbf6dff9e..332cc67de0d004ad37ef63f7c84222b8304288fe 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -95,6 +95,7 @@ const stock_rules = [_]Rule{

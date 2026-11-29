@@ -243,7 +243,7 @@ index 8d2d55638ed3f5b204c4a90f951ca91c377e4ece..a45fec6046ceff92e5dfb66c885bac91
          pub fn sumSlices(self: *Self, part: u64, out: u64, bf16: bool, n: usize, sk: usize) !void {
              return ops.sumSlices(self.k, self.stream, part, out, bf16, n, sk);
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index d43fb985771cb52a5daaf39768ef36a7d6fa428a..a085f6abe0b241173f24be66680a2303a2e1e9e6 100644
+index eb50914aeabfac5e4aca4d222806259d7c6f29ca..6c69b053791f3bb9ae1808c9b4eeb2f6d9583ae1 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -1,5 +1,4 @@
@@ -323,7 +323,7 @@ index bd5171946532a72d5ca23f735a89ef1461f6c772..11c3525e36b6106fe857ae925b74f253
          try stream.d.check(stream.d.api.cuMemsetD8Async(part + bytes, 0, bytes, stream.handle), "cuMemsetD8Async");
          return 2;
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index eb25bf644724dd3e087ff4bdba47dc858203ef20..387e3a05f58a84b8f5183a120e03bfbc3cc7c276 100644
+index cd51076bb4b39bff0d76b23027d45f7beb57dbff..fd6648f9a82e429f31e42fb85a82ff2098f1df7e 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -89,6 +89,8 @@ const stock_rules = [_]Rule{

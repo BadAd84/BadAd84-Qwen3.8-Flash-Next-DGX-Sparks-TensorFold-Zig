@@ -320,7 +320,7 @@ index 86ddbbf6fc86c3eaf1a11ebfbb748c88aa210fd1..f7285f3c70446e79cbe7594098ff845a
      _ = @import("lone_costs_test.zig");
      _ = @import("depth_floor_test.zig");
 diff --git a/zig/src/core/lanes/windows.zig b/zig/src/core/lanes/windows.zig
-index 60d7c4de54707b9e60cfac92e7b054b39fcd4c50..82ab5fc71b5ce80402ea9c8c461253679666317e 100644
+index b1d1c6d349ad2dc6d9db4b3c33e53c60d35d3cd3..434702fdeadf2218b690060eae92a39cd464fa0f 100644
 --- a/zig/src/core/lanes/windows.zig
 +++ b/zig/src/core/lanes/windows.zig
 @@ -315,9 +315,9 @@ pub fn allocate(e: *Engine, plans: []Plan) !void {
@@ -447,7 +447,7 @@ index 0000000000000000000000000000000000000000..af3403f2b96b2959fc4a5a1f2fd88ef5
 +    try std.testing.expectEqual(@as(f64, 0), draftRowMs()); // a split of a table that is not there
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index e94371ce051b9f0631b799d8ec53095edd55395c..bf4fbe1aa1f0a8a62a64c528b5fa7f672fbb0ac0 100644
+index 7914cc58bb6c1c0b54e4cefa87a383ce9d92428f..dd44d64a89418f404d5d6074c135c243a029bfe4 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -4,7 +4,7 @@ const sys = @import("sys.zig");

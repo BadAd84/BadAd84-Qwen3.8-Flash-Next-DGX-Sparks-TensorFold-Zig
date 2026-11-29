@@ -637,7 +637,7 @@ index d71654a7dc415a62b9668b392b6996d1191ec707..e5b82492fb0abae2e594c317dda50e2e
 +    }
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 2437e0e955d452b95101cc889cb7d93a276e2748..61042992f8338c7fceb5c33e30b1ec80ab89f36d 100644
+index fe8a2cf1d71fcc55a976c6276e394f6350d98d5e..59b2cd599d51f66cc97b34fa6ca36b446e7166d2 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -338,6 +338,7 @@ const stock_rules = [_]Rule{
@@ -714,7 +714,7 @@ index 1077d0e4dcaf188837b259397d9f902b6d0d088c..38da6419829953dc3bdda194a1c39055
 +    r.report("MXFP8 shared expert, BF16 projection/activation seams, FP32 down, reserved-slot scatter; rows 1/7/17 equal; the stitched [gate; up] weight's act and y slot byte-equal to the two weights' at the MXFP8 stage shapes (not the FP8G receipt)");
  }
 diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
-index ee4227613b37c5428b2f1519b349d9601bc9f547..f31c5b955115a890271d8fa1172c581c68e77de0 100644
+index 6695d05ee3e6a0f9fd8dc5eb198450a937fbfc28..4e27033a69e77980e3b686385c6893c228e4a6fa 100644
 --- a/zig/tests/fixtures/gradient-serving.tsv
 +++ b/zig/tests/fixtures/gradient-serving.tsv
 @@ -13,7 +13,7 @@ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f0

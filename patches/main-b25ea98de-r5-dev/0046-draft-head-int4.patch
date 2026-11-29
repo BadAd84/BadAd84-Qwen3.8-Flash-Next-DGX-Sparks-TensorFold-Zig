@@ -51,7 +51,7 @@ index dc8667a9a17ebda9c570c007098786bd3834eaf6..809a5a7796842ad39970a35b78fcfbe7
 +    _ = @import("cuda_int4_pad_lane_test.zig");
  }
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
-index e7a42d88fd145dc31c8a07c80c7227163b97a684..638b2f198470e9448c809a9ef017f3fc07f185d8 100644
+index e7a42d88fd145dc31c8a07c80c7227163b97a684..ad550d41ea58ed4bf705a431250090e5ba3b1983 100644
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
 @@ -20,8 +20,11 @@ pub const Experts = struct {
@@ -67,10 +67,11 @@ index e7a42d88fd145dc31c8a07c80c7227163b97a684..638b2f198470e9448c809a9ef017f3fc
  
  pub const checkpoint_group = 128;
  
-@@ -467,6 +470,11 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
+@@ -467,6 +470,12 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
      return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
  }
  
++// The 17-row boundary is QInt4's served-16 receipt (docs/receipts/QInt4/RESULT.md, int4 lm_head at 17+ rows).
 +/// The row tiles of a dense call: 1 up to 16 rows or when the head keeps 16-row items, else 2.
 +pub fn denseTiles(head_mt: usize, rows: usize) usize {
 +    return if (rows <= 16 or head_mt == 1) 1 else 2;
@@ -79,7 +80,7 @@ index e7a42d88fd145dc31c8a07c80c7227163b97a684..638b2f198470e9448c809a9ef017f3fc
  /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
  pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
      if (rows == 0) return;
-@@ -474,7 +482,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
+@@ -474,7 +483,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
          128 => if (f32_out) 1 else 2,
          else => return error.Invalid,
      };
@@ -88,7 +89,7 @@ index e7a42d88fd145dc31c8a07c80c7227163b97a684..638b2f198470e9448c809a9ef017f3fc
      try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
  }
  
-@@ -520,6 +528,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
+@@ -520,6 +529,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
      }
  }
  
@@ -824,7 +825,7 @@ index 7a69522977cedb03c12b3851d9ae0aab127209e8..ac7234c7043f9d64fc23d13466820cc5
  
      pub fn empty(d: *const cuda.Driver) Projection {
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 13b1b00ee298bf30084801bbae2b795452536412..2437e0e955d452b95101cc889cb7d93a276e2748 100644
+index 2a071beaf4a00aa5cf1b2b923a465d579692db0f..fe8a2cf1d71fcc55a976c6276e394f6350d98d5e 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -369,7 +369,7 @@ const stock_rules = [_]Rule{

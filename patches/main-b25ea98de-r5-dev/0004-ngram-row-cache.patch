@@ -161,7 +161,7 @@ index fee2cd4b4ef43c21a61598d0950241c207a14aec..9705d682a191f57d6f7e3a144705944a
 +}
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..d43fb985771cb52a5daaf39768ef36a7d6fa428a
+index 0000000000000000000000000000000000000000..eb50914aeabfac5e4aca4d222806259d7c6f29ca
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -0,0 +1,43 @@
@@ -174,7 +174,7 @@ index 0000000000000000000000000000000000000000..d43fb985771cb52a5daaf39768ef36a7
 +    return (try sys.environment.read(usize, "TF_FLASHNEXT_GATHER_READ", 0)) == 1;
 +}
 +
-+/// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (default 128, the most; 0 gathers every row itself).
++/// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (0 to 128, default 128; 0 gathers every row itself).
 +pub fn gatherThreads() sys.environment.Error!usize {
 +    return sys.environment.read(usize, "TF_FLASHNEXT_GATHER_THREADS", 128);
 +}
@@ -419,7 +419,7 @@ index de41850d86272678b0b730c27a02d02c8e32fc2c..cd59bb3f78c49bf045d7eedca48ad233
      }
      _ = n_l;
 diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
-index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf3fcffead 100644
+index f419deeb5918336fbe279f2076a7fc01ed73a2fa..24ef3d6f39a46e889a37865baa7e085f8dc0a1fc 100644
 --- a/zig/src/families/flashnext/cuda_ple.zig
 +++ b/zig/src/families/flashnext/cuda_ple.zig
 @@ -6,16 +6,18 @@ const core = @import("core");
@@ -455,11 +455,15 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
      pub fn init(gpa: std.mem.Allocator, io: std.Io, model_dir: []const u8) !Ngram {
          const cfg = try readSpec(gpa, io, model_dir);
          var g: Ngram = .{ .gpa = gpa, .hash = try Hash.init(.{
-@@ -430,11 +433,14 @@ pub const Ngram = struct {
+@@ -430,11 +433,18 @@ pub const Ngram = struct {
              }
          }
          g.pool = try ple_pool.Pool.create(gpa, io);
-+        if (g.format == .nvfp4 and knobs.gatherRead() catch false) g.openCache(io) catch |err| std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
++        if (g.format == .nvfp4 and knobs.gatherRead() catch false) g.openCache(io) catch |err| {
++            // a refused setting is a boot failure, not a fallback: the operator asked for something the engine will not run
++            if (err == error.InvalidEnvironment) return err;
++            std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
++        };
 +        try gather_lanes.maybeLockScales(&g, io);
          return g;
      }
@@ -470,7 +474,7 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
          if (g.pool) |p| p.destroy();
          for (g.files.items) |*o| o.close(g.gpa);
          g.files.deinit(g.gpa);
-@@ -481,6 +487,11 @@ pub const Ngram = struct {
+@@ -481,6 +491,11 @@ pub const Ngram = struct {
          return bytes.len;
      }
  
@@ -482,7 +486,7 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
      /// Rows [lo, hi) of a chunk's token-major row ids `ids`, each dequantized into its head's slice of `out`.
      pub fn fill(g: *const Ngram, ids: []const i64, out: []u16, lo: usize, hi: usize) !void {
          const dh = g.hash.dh;
-@@ -489,7 +500,9 @@ pub const Ngram = struct {
+@@ -489,7 +504,9 @@ pub const Ngram = struct {
              const row = out[i * dh ..][0..dh];
              switch (g.format) {
                  .mlx => try @import("cuda_tfq3.zig").dequantPleRow(g.bits[loc.shard], g.w[loc.shard], g.s[loc.shard], g.b[loc.shard], dh, loc.local, row),
@@ -493,7 +497,7 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
                      try g.readers[loc.shard].read(g.gpa, loc.local, row)
                  else if (g.format == .fp8)
                      try g.tables8[loc.shard].gather(&.{loc.local}, row)
-@@ -509,7 +522,14 @@ pub const Ngram = struct {
+@@ -509,7 +526,14 @@ pub const Ngram = struct {
          pub fn part(ctx: *const anyopaque, i: usize) anyerror!void {
              const s: *const Split = @ptrCast(@alignCast(ctx));
              const lo = @min(s.ids.len, i * s.per);
@@ -508,7 +512,7 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
          }
      };
  
-@@ -592,4 +612,5 @@ test {
+@@ -592,4 +616,5 @@ test {
      _ = ple_reader;
      _ = ple_fp8;
      _ = @import("cuda_ple_ahead.zig");
@@ -516,10 +520,10 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..0872ecb0b62adec18898b12a29101edf
  }
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86ab072ae2c
+index 0000000000000000000000000000000000000000..3b7337bbb8e01b93ccc0a17fd975ba7d11c3c37a
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,464 @@
 +//! The n-gram table's rows through a direct-mapped cache, the rows of later passes asked for ahead.
 +const std = @import("std");
 +const core = @import("core");
@@ -533,6 +537,7 @@ index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86a
 +/// Set in a slot's tag while its row is being written: the row's id + 1 is the rest.
 +const busy: u64 = 1 << 63;
 +const batch_ring = 16;
++/// The engine's fixed parked-reader maximum (docs/KNOB-COVERAGE.md:171); 0 gathers every row itself.
 +pub const max_workers = 128;
 +/// Most ids a worker claims at once (fewer when a batch is small, so that it spreads over the workers).
 +const claim_ids = 8;
@@ -875,7 +880,12 @@ index 0000000000000000000000000000000000000000..8c0b19f7ab93df3356ef5f1a5202c86a
 +}
 +
 +fn workers() !usize {
-+    return @min(try knobs.gatherThreads(), max_workers);
++    const want = try knobs.gatherThreads();
++    if (want > max_workers) {
++        std.log.err("TF_FLASHNEXT_GATHER_THREADS {d} exceeds the {d} parked-reader maximum", .{ want, max_workers });
++        return error.InvalidEnvironment;
++    }
++    return want;
 +}
 +
 +/// Joins the prompt read-ahead and closes the table's row cache: the plain reader serves every row after.
@@ -1324,7 +1334,7 @@ index 3b34631bc7770f1a95c5c645e953c0d6b3e61711..d01f0b2c573882fb63c0f7bc2deda9f0
              p.hooks.streams = if (hooks.streams != 0) hooks.streams + at * wide * 2 else 0;
              try p.chunk(ids[at..][0..n], seq.fed + at, if (last and hooks.logits != .none and hooks.host_logits) seq.logits else null);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index f44a4c7eb0788315da52ab75bf80421f4f208b84..eb25bf644724dd3e087ff4bdba47dc858203ef20 100644
+index f44a4c7eb0788315da52ab75bf80421f4f208b84..cd51076bb4b39bff0d76b23027d45f7beb57dbff 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -82,6 +82,13 @@ const stock_rules = [_]Rule{
@@ -1332,7 +1342,7 @@ index f44a4c7eb0788315da52ab75bf80421f4f208b84..eb25bf644724dd3e087ff4bdba47dc85
      .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
      .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
-+    .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size reader count (0 disables read-ahead; capped at 128)" },
++    .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .max = 128, .forms = "0 to 128 readers (0 disables read-ahead; above 128 is refused)" },
 +    .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },
 +    .{ .name = "TF_FLASHNEXT_DRAFT_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
 +    .{ .name = "TF_FLASHNEXT_PREFILL_TAIL", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the plain last chunk)" },
@@ -1341,6 +1351,87 @@ index f44a4c7eb0788315da52ab75bf80421f4f208b84..eb25bf644724dd3e087ff4bdba47dc85
      // Qwen 3.5 CUDA and HIP settings, read through this table:
      .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index 49b6fe47778c059d012d27ededfcb23dee88c848..4084d436b3e65d31d87e8f0789d7099aa5c1a9a9 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -59,41 +59,41 @@ test "environment: valid forms remain raw numbers before existing consumer clamp
+ 
+ test "environment: range, enum, whitespace and native prompt geometry refusals are explicit" {
+     for ([_][2][]const u8{
+-        .{ "TENSORFOLD_MAX_PDF_PAGES", "0" },          .{ "TENSORFOLD_PRESSURE_CACHE_PERCENT", "101" },
+-        .{ "TENSORFOLD_PREFIX_WAIT_MS", "+1" },        .{ "TENSORFOLD_RESTORE_PREFETCH", "+1" },
+-        .{ "TF_CUDA_SEGMENTS", "0" },                  .{ "TF_CUDA_SEGMENTS", "5" },
+-        .{ "TF_CUDA_CARVEOUT", "true" },               .{ "TF_CUDA_CARVEOUT", "01" },
+-        .{ "TF_CUDA_CARVEOUT_MIB", "0" },              .{ "TF_CUDA_CARVEOUT_MIB", "18446744073709551615" },
+-        .{ "TF_ROCE_GID_INDEX", "2147483648" },        .{ "TF_PROMPT_ROWS", "16" },
+-        .{ "TF_PROMPT_ROWS", "129" },                  .{ "TF_PROMPT_ROWS", "2064" },
+-        .{ "TF_PROMPT_ROWS", " 512" },                 .{ "XPU_A8_BITS", "04" },
+-        .{ "XPU_A8_BITS", "16" },                      .{ "XPU_TP", "0" },
+-        .{ "XPU_TP", "3" },                            .{ "XPU_TP", " 4" },
+-        .{ "XPU_CTX", "0" },                           .{ "XPU_CTX", "262145" },
+-        .{ "XPU_CHUNK", "0" },                         .{ "XPU_CHUNK", "2049" },
+-        .{ "XPU_CHUNK_SOLO", "0" },                    .{ "XPU_CHUNK_SOLO", "2049" },
+-        .{ "XPU_MTP_DEPTH", "0" },                     .{ "XPU_MTP_DEPTH", "16" },
+-        .{ "XPU_DEVICE_ID", "0" },                     .{ "XPU_DEVICE_ID", "0xzz" },
+-        .{ "TF_SLIDE_POCKET_KEY", "AUTO" },            .{ "TF_DRAMA_PREFILL_ROWS", "4096x" },
+-        .{ "TF_DRAMA_REFERENCE_CACHE", "4294967296" }, .{ "TF_DSPINE_WINDOW", "0" },
+-        .{ "TF_DSPINE_WINDOW", "15" },                 .{ "TF_DSPINE_WINDOW", "8193" },
+-        .{ "TF_QWEN_KV_PAGE_TEST", "2147483648" },     .{ "TF_QWEN_KV_PAGE_TEST", "0" },
+-        .{ "TF_Q27_GEMM", "wide" },                    .{ "TF_Q27_GEMM", "NARROW" },
+-        .{ "TF_Q27_TAIL", "on" },                      .{ "TF_Q27_TAIL", "OFF" },
+-        .{ "TF_Q27_POCKET_OFF", "no\ncontrol" },       .{ "TF_QWEN_KEEP_LATE", "2" },
+-        .{ "TF_TIMING", "2" },                         .{ "TF_NO_TREES", "true" },
+-        .{ "TF_GEMMA4_ARGMAX_GRAPH", "2" },            .{ "TF_GEMMA4_ARGMAX_GRAPH", "on" },
+-        .{ "TF_Q35_GROUP_PROJ", "2" },                 .{ "TF_Q35_GROUP_PROJ", "on" },
+-        .{ "TF_QMMF_HALF_BN", "2" },                   .{ "TF_QMMF_HALF_BN", "on" },
+-        .{ "TF_MINIMAX_GRAPHS", "2" },                 .{ "TF_MINIMAX_GRAPHS", "on" },
+-        .{ "TF_MTP_TREES", "yes" },                    .{ "TF_MTP_BATCH", "off" },
+-        .{ "TF_QWEN_POOL_LOG", "true" },               .{ "TF_COST_KEY_TRACE", "on" },
+-        .{ "TF_COST_KEY_TRACE", "on" },                .{ "TF_ROCE_HCA", "rocep1s0f0,roceP2p1s0f0,rocep1s0f1" },
+-        .{ "GLM_POOL_TOKENS", "0" },                   .{ "GLM_POOL_TOKENS", "1023" },
+-        .{ "GLM_POOL_TOKENS", "4294967232" },          .{ "GLM_POOL_TOKENS", "2k" },
+-        .{ "GLM_POOL_TOKENS", "+2000000" },            .{ "GLM_POOL_TOKENS", "-1" },
+-        .{ "GLM_POOL_TOKENS", "1e6" },                 .{ "GLM_POOL_TOKENS", "lots" },
+-        .{ "TF_MTP_BITS", "8" },
++        .{ "TENSORFOLD_MAX_PDF_PAGES", "0" },                     .{ "TENSORFOLD_PRESSURE_CACHE_PERCENT", "101" },
++        .{ "TENSORFOLD_PREFIX_WAIT_MS", "+1" },                   .{ "TENSORFOLD_RESTORE_PREFETCH", "+1" },
++        .{ "TF_CUDA_SEGMENTS", "0" },                             .{ "TF_CUDA_SEGMENTS", "5" },
++        .{ "TF_CUDA_CARVEOUT", "true" },                          .{ "TF_CUDA_CARVEOUT", "01" },
++        .{ "TF_CUDA_CARVEOUT_MIB", "0" },                         .{ "TF_CUDA_CARVEOUT_MIB", "18446744073709551615" },
++        .{ "TF_ROCE_GID_INDEX", "2147483648" },                   .{ "TF_PROMPT_ROWS", "16" },
++        .{ "TF_PROMPT_ROWS", "129" },                             .{ "TF_PROMPT_ROWS", "2064" },
++        .{ "TF_PROMPT_ROWS", " 512" },                            .{ "XPU_A8_BITS", "04" },
++        .{ "XPU_A8_BITS", "16" },                                 .{ "XPU_TP", "0" },
++        .{ "XPU_TP", "3" },                                       .{ "XPU_TP", " 4" },
++        .{ "XPU_CTX", "0" },                                      .{ "XPU_CTX", "262145" },
++        .{ "XPU_CHUNK", "0" },                                    .{ "XPU_CHUNK", "2049" },
++        .{ "XPU_CHUNK_SOLO", "0" },                               .{ "XPU_CHUNK_SOLO", "2049" },
++        .{ "XPU_MTP_DEPTH", "0" },                                .{ "XPU_MTP_DEPTH", "16" },
++        .{ "XPU_DEVICE_ID", "0" },                                .{ "XPU_DEVICE_ID", "0xzz" },
++        .{ "TF_SLIDE_POCKET_KEY", "AUTO" },                       .{ "TF_DRAMA_PREFILL_ROWS", "4096x" },
++        .{ "TF_DRAMA_REFERENCE_CACHE", "4294967296" },            .{ "TF_DSPINE_WINDOW", "0" },
++        .{ "TF_DSPINE_WINDOW", "15" },                            .{ "TF_DSPINE_WINDOW", "8193" },
++        .{ "TF_QWEN_KV_PAGE_TEST", "2147483648" },                .{ "TF_QWEN_KV_PAGE_TEST", "0" },
++        .{ "TF_Q27_GEMM", "wide" },                               .{ "TF_Q27_GEMM", "NARROW" },
++        .{ "TF_Q27_TAIL", "on" },                                 .{ "TF_Q27_TAIL", "OFF" },
++        .{ "TF_Q27_POCKET_OFF", "no\ncontrol" },                  .{ "TF_QWEN_KEEP_LATE", "2" },
++        .{ "TF_TIMING", "2" },                                    .{ "TF_NO_TREES", "true" },
++        .{ "TF_GEMMA4_ARGMAX_GRAPH", "2" },                       .{ "TF_GEMMA4_ARGMAX_GRAPH", "on" },
++        .{ "TF_Q35_GROUP_PROJ", "2" },                            .{ "TF_Q35_GROUP_PROJ", "on" },
++        .{ "TF_QMMF_HALF_BN", "2" },                              .{ "TF_QMMF_HALF_BN", "on" },
++        .{ "TF_MINIMAX_GRAPHS", "2" },                            .{ "TF_MINIMAX_GRAPHS", "on" },
++        .{ "TF_MTP_TREES", "yes" },                               .{ "TF_MTP_BATCH", "off" },
++        .{ "TF_QWEN_POOL_LOG", "true" },                          .{ "TF_COST_KEY_TRACE", "on" },
++        .{ "TF_FLASHNEXT_GATHER_THREADS", "129" },                .{ "TF_COST_KEY_TRACE", "on" },
++        .{ "TF_ROCE_HCA", "rocep1s0f0,roceP2p1s0f0,rocep1s0f1" }, .{ "GLM_POOL_TOKENS", "0" },
++        .{ "GLM_POOL_TOKENS", "1023" },                           .{ "GLM_POOL_TOKENS", "4294967232" },
++        .{ "GLM_POOL_TOKENS", "2k" },                             .{ "GLM_POOL_TOKENS", "+2000000" },
++        .{ "GLM_POOL_TOKENS", "-1" },                             .{ "GLM_POOL_TOKENS", "1e6" },
++        .{ "GLM_POOL_TOKENS", "lots" },                           .{ "TF_MTP_BITS", "8" },
+     }) |c| try t.expectError(error.InvalidEnvironment, e.parse(c[0], c[1]));
+     try t.expectEqual(@as(?u64, null), try e.parse("TF_CUDA_DEVICE", "   "));
+     try t.expectEqual(@as(?u64, 0), try e.parse("TF_Q27_COPY_ROWS", "+0"));
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
 index 336cd76249af37e319625e46214bfdfc9ddab85c..d763ddca037d775ab5d0c1ba803d2606d3d0cd62 100644
 --- a/zig/src/platform/environment_valid_cases.zig

@@ -1131,7 +1131,7 @@ index de2b1844f4760902cbac0e7023983c8d6700d4cb..ebd07754fae82b9f35a2ee4d6ae6565c
      if (tensor.dtype == .bf16) {
          if (!tensor.is(.bf16, &.{ wt.vocab, wt.dims })) return error.UnexpectedTensor;
 diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
-index 0872ecb0b62adec18898b12a29101edf3fcffead..d58b1fca37ae58c027a7f0d99d29c3304f7e583c 100644
+index 24ef3d6f39a46e889a37865baa7e085f8dc0a1fc..d7ecc497d4156bd8de74ce2193dd5d52094917a0 100644
 --- a/zig/src/families/flashnext/cuda_ple.zig
 +++ b/zig/src/families/flashnext/cuda_ple.zig
 @@ -255,6 +255,28 @@ fn readScale(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, wm: std.json.O
@@ -1425,7 +1425,7 @@ index bad76b127c2e0fc46bdcf3fa3432cf1237cfc847..4cba9ff138efac9fdd0b3f1cd28b1670
          if (e.dtype != .u8 or e.rank != 2 or bytes % (8 * world) != 0) return error.UnexpectedTensor;
          // NVFP4 device blocks hold 128 code words and 16 scale words; a rank's whole experts average bytes / world.
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 6353d75e877ffc9a9bc435c048d358bf1c5bd3ac..22def17716d5b461feb8d0dfdaeaa6c6b8486551 100644
+index 332cc67de0d004ad37ef63f7c84222b8304288fe..ceeda8922c480159f8b7cd89a694b877fb067c09 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -98,6 +98,11 @@ const stock_rules = [_]Rule{

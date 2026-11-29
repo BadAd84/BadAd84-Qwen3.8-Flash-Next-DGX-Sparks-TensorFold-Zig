@@ -1,9 +1,9 @@
-# patch-prefix<TAB>file<TAB>reason - a removal of an earlier member's line that is a deliberate adaptation, not a revert.
-# Every other flagged line is printed by revert_audit.py and must be explained or fixed.
-*	zig/tests/fixtures/gradient-serving.tsv	the serving-pin rows of changed files are recomputed at each pin seat (pins.py); the hash column changes by design
-0015	zig/src/families/flashnext/cuda_batch_cache.zig	0003's Kv8 launches gain the page-table argument (`pg`) that 0015 adds to them (post_0015 / the 0015 source patch's own change, re-applied to upstream's moved code)
-0015	zig/src/families/flashnext/cuda_images.zig	0015 adds `.prep8_paged` to the state's constructor; the line is 0003's, rewritten on upstream's `from` parameter
-0015	zig/src/families/flashnext/cuda_mtp_prefill_test.zig	the Kv8 stubs of the fake tower take the page-table argument too (post_0015: argument counts of this seat)
-0018	zig/src/families/flashnext/cuda_knobs.zig	0008's `headPiece()` reader gains the refusal above `head_piece_max` (review item 4: refused at read, not clamped)
-0042	zig/src/families/flashnext/cuda_mtp_head_format_test.zig	`Pass.lane` returns `tiles.Result` at this seat; the fake tower's `lane` says so (post_0042)
-0048	zig/src/platform/environment_flashnext_test.zig	0048 adds TF_FLASHNEXT_SHARED_EARLY_ROWS (an integer): the count test says 51 settings / 13 integers
+# patch-prefix<TAB>file<TAB>regex of the REMOVED line<TAB>reason - a removal of an earlier member's line that is a deliberate adaptation, not a revert.
+# A rule exempts only the lines its regex matches, so a future revert in an allowed file still prints.
+*	zig/tests/fixtures/gradient-serving.tsv	^zig/\S+\t[0-9a-f]{64}\traw	the serving-pin rows of changed files are recomputed at each pin seat (pins.py); only the hash column changes
+0015	zig/src/families/flashnext/cuda_batch_cache.zig	attn(Prep|Chunks|Fused)?Kv8	0003's Kv8 launches gain the page-table argument (`pg`) that 0015 adds to them, re-applied to upstream's moved code
+0015	zig/src/families/flashnext/cuda_images.zig	shared\.media\.Media\.init	0015 adds `.prep8_paged` to the state's constructor; the line is 0003's, rewritten on upstream's `from` parameter
+0015	zig/src/families/flashnext/cuda_mtp_prefill_test.zig	pub fn attn(Prep|Chunks|Fused)Kv8	the Kv8 stubs of the fake tower take the page-table argument too (post_0015: argument counts of this seat)
+0018	zig/src/families/flashnext/cuda_knobs.zig	TF_FLASHNEXT_HEAD_PIECE", 256	0008's `headPiece()` reader gains the refusal above `head_piece_max` (review item 4: refused at read, not clamped)
+0042	zig/src/families/flashnext/cuda_mtp_head_format_test.zig	pub fn lane\(_: FakePass	`Pass.lane` returns `tiles.Result` at this seat; the fake tower's `lane` says so (post_0042)
+0048	zig/src/platform/environment_flashnext_test.zig	holds all 50 settings|\[4\]usize\{ 32, 12, 1, 5 \}	0048 adds TF_FLASHNEXT_SHARED_EARLY_ROWS (an integer): the count test says 51 settings / 13 integers

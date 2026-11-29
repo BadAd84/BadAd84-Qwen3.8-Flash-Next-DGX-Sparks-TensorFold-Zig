@@ -11,7 +11,7 @@ pub fn gatherDirect() sys.environment.Error!bool {
     return sys.environment.read(bool, "TF_FLASHNEXT_GATHER_DIRECT", true);
 }
 
-/// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (default 128, the most; 0 gathers every row itself).
+/// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (0 to 128, default 128; 0 gathers every row itself).
 pub fn gatherThreads() sys.environment.Error!usize {
     return sys.environment.read(usize, "TF_FLASHNEXT_GATHER_THREADS", 128);
 }

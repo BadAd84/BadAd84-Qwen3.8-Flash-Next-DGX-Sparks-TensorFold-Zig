@@ -171,7 +171,7 @@ index 40f849a9155b27c28d1e868241f0602d7cb13cdb..cd1a35dcbbf08cbba2fbdbbc824b1ac4
      _ = @import("qmmf_many.zig");
  }
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index a085f6abe0b241173f24be66680a2303a2e1e9e6..f3d1f62f7955c5022c2ae284aeea45134e834c82 100644
+index 6c69b053791f3bb9ae1808c9b4eeb2f6d9583ae1..b39182df69715843942e69aa637c037b72843555 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -50,3 +50,8 @@ pub fn chunkSync() sys.environment.Error!bool {
@@ -196,7 +196,7 @@ index ba341f2598b76168b14d8ddccd4db6e2bf28d2cf..78d193c983db079743aa0ced3ca72bc1
          const chunk = try chunks.soloRows(busy, false);
          const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 387e3a05f58a84b8f5183a120e03bfbc3cc7c276..c2a09a20fac02d914e70ccbdc449ef26065f990e 100644
+index fd6648f9a82e429f31e42fb85a82ff2098f1df7e..0d2ae9b447a12e1698501e9fec27ce68e437a3de 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -91,6 +91,7 @@ const stock_rules = [_]Rule{

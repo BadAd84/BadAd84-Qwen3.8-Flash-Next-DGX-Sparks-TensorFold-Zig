@@ -413,7 +413,7 @@ index d48db9239534403c5ad119f373c7509267cd3099..3a8a5513a4eff2e4160cdc73eaefbbed
                  ptrs(&a, &.{ h, hout, pss, branch, inj });
                  a.add(@as(i64, @intCast(rs)));
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index f3d1f62f7955c5022c2ae284aeea45134e834c82..a6450846b355d4742c531debb7bbcc9eefd3e8f5 100644
+index b39182df69715843942e69aa637c037b72843555..635114dd2f915e37c9dd5e711dbd99e1d34e2414 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -51,7 +51,17 @@ pub fn mx128MinN() sys.environment.Error!usize {
@@ -436,7 +436,7 @@ index f3d1f62f7955c5022c2ae284aeea45134e834c82..a6450846b355d4742c531debb7bbcc9e
      return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
  }
 diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
-index cd59bb3f78c49bf045d7eedca48ad2332aff479d..4f791b2cce34ea235ae1334a05e7549b2fcfd35f 100644
+index cd59bb3f78c49bf045d7eedca48ad2332aff479d..8ab5e684c3793a735fb3c2cd98d610bce0ac42e3 100644
 --- a/zig/src/families/flashnext/cuda_mtp_ops.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
 @@ -43,7 +43,7 @@ const max_chain = mtp.max_chain;
@@ -457,7 +457,7 @@ index cd59bb3f78c49bf045d7eedca48ad2332aff479d..4f791b2cce34ea235ae1334a05e7549b
              if (last) d.prompt_last = d.streams.ptr + (stop - 1 - at) * wide * 2;
          }
  
-@@ -156,23 +156,31 @@ pub fn Ops(comptime Tri: type) type {
+@@ -156,23 +156,32 @@ pub fn Ops(comptime Tri: type) type {
  
          /// A prompt head: scores and the last proposal row are unread; the opt-in keeps only its caches.
          fn forwardPrefill(o: Self, d: *Draft, next: []const u32, rows: u64) !void {
@@ -479,7 +479,8 @@ index cd59bb3f78c49bf045d7eedca48ad2332aff479d..4f791b2cce34ea235ae1334a05e7549b
 +        fn forwardHeadImpl(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, lean: bool, piece_req: usize) !void {
              std.debug.assert(!lean or !scores);
              const e = o.e;
-+            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head
++            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head;
++            // the fit is cuda_scratch_sizes.zig's partRows, held by the "fc_h lane fits part" host test.
 +            const piece_max = @min(if (piece_req == 0) piece_rows else piece_req, @max(piece_rows, e.chunk / 2));
              const tri = o.tri;
              const h = o.h;
@@ -540,7 +541,7 @@ index 327bac9ec14e164ca77dadfb64c5f68453e7af4d..facf5af700e8ed5b1345c0f7f5538640
          m: parts.Model,
          stream: cuda.Stream,
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index c2a09a20fac02d914e70ccbdc449ef26065f990e..e94371ce051b9f0631b799d8ec53095edd55395c 100644
+index 0d2ae9b447a12e1698501e9fec27ce68e437a3de..7914cc58bb6c1c0b54e4cefa87a383ce9d92428f 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -92,6 +92,8 @@ const stock_rules = [_]Rule{

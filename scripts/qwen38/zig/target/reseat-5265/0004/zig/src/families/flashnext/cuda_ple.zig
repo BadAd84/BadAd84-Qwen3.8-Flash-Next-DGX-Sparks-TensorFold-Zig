@@ -433,7 +433,11 @@ pub const Ngram = struct {
             }
         }
         g.pool = try ple_pool.Pool.create(gpa, io);
-        if (g.format == .nvfp4 and knobs.gatherRead() catch false) g.openCache(io) catch |err| std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
+        if (g.format == .nvfp4 and knobs.gatherRead() catch false) g.openCache(io) catch |err| {
+            // a refused setting is a boot failure, not a fallback: the operator asked for something the engine will not run
+            if (err == error.InvalidEnvironment) return err;
+            std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
+        };
         try gather_lanes.maybeLockScales(&g, io);
         return g;
     }

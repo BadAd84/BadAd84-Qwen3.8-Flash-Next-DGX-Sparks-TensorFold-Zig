@@ -171,7 +171,8 @@ pub fn Ops(comptime Tri: type) type {
         fn forwardHeadImpl(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, lean: bool, piece_req: usize) !void {
             std.debug.assert(!lean or !scores);
             const e = o.e;
-            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head
+            // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head;
+            // the fit is cuda_scratch_sizes.zig's partRows, held by the "fc_h lane fits part" host test.
             const piece_max = @min(if (piece_req == 0) piece_rows else piece_req, @max(piece_rows, e.chunk / 2));
             const tri = o.tri;
             const h = o.h;
