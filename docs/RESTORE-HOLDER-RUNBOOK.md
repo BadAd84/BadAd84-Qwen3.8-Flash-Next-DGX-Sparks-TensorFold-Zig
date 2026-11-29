@@ -23,9 +23,11 @@ driver's own pid explicitly (`--after-pid $$` in the driver); the helper default
 caller. `--after-pid 0` (or an already-dead pid) holds NOW, for a manual restore after a
 driver is already gone.
 
-The helper prefers `systemd-run --user ... -p KillMode=process` with the wait in
-ExecStartPre and the hold in ExecStart (the unit is outside the driver's tree, its unit and
-its ssh session, and spark6 runs Linger=yes), falling back to `setsid nohup` with fds closed.
+The helper prefers a `systemd-run --user --collect -p KillMode=mixed` unit whose one wrapper
+waits for the driver's pid to die and then spawns the hold as a fresh child (systemd-run takes
+no `ExecStartPre` via `-p`). The unit is outside the driver's tree, its unit and its ssh
+session, and spark6 runs Linger=yes. The fallback is `setsid nohup` with fds on the log, which
+does not survive a `KillMode=control-group` stop of the driver's own unit.
 The mechanism chosen is printed and logged in `~/work/gpu-lock-holder-<lock>.log`, never
 silently. Between the driver's death and the holder's acquisition there is a short gap in
 which an earlier `flock` waiter wins the lock in FIFO order, which is correct.
@@ -46,10 +48,15 @@ LOCK=$HOME/work/gpu.lock
 EXIT='2026-11-29T16:40:00+00:00'          # the driver's exit, `date -Is` at the kill
 
 stat -c "lock inode=%i" "$LOCK"           # (1) remember the lock's inode
-grep -w FLOCK /proc/locks                 # (2) holder pid is field 5 (field 6 on '->' lines)
+grep -w FLOCK /proc/locks                 # (2) holder pid is field 5; '->' lines are WAITERS (pid field 6)
 ps -o pid,lstart,cmd -p <holder pid>      # (3) holder alive, and its start time is LATER than $EXIT
 echo $(( $(date -d "$EXIT" +%s) - $(date -d '<holder lstart>' +%s) ))   # (4) must be negative
 ```
+
+Only a line without `->` is the holder. A `->` line is a process blocked waiting for the
+lock, never the holder, however old it is. If the holder pid on the plain line is not alive,
+the lock is a ghost: the process that took it is gone, but a child that inherited the fd
+still holds it, and every waiter queues behind it.
 
 Pass means: the `FLOCK` entry's `dev:inode` matches the `stat` inode of `$LOCK` (not a copy
 of the file under another name - that is the ghost-lock case), the holder pid is alive, and

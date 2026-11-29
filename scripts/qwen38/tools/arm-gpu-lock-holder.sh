@@ -62,7 +62,7 @@ MODE=deferred
 if [ "${1:-}" = --after-pid ]; then MODE=now; WAIT_PID=$2; shift 2; fi
 LOCK=${1:-${GPU_LOCK_FILE:-$HOME/work/gpu.lock}}
 CONTAINER=${2:-${GPU_LOCK_CONTAINER:-qwen38-flash-next-tf}}
-SELF=$0
+SELF=$(readlink -f "$0")  # absolute: the systemd unit runs from $HOME, not the caller's cwd
 
 STATE_DIR=$HOME/work
 BASE=$(basename "$LOCK")
@@ -80,8 +80,8 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && [ "${FORCE:-0
   echo "gpu-lock-holder: already running pid $(cat "$PIDFILE") for $LOCK ($PIDFILE); not double-arming (FORCE=1 to override)"
   exit 3
 fi
-if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK" >/dev/null; then
-  pgrep -af "qwen6-gpu-lock-holder -o $LOCK" || true
+if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK " >/dev/null; then
+  pgrep -af "qwen6-gpu-lock-holder -o $LOCK " || true
   echo "gpu-lock-holder: a holder for $LOCK is already on the box (above); not double-arming (FORCE=1 to override)"
   exit 3
 fi
@@ -102,7 +102,7 @@ if [ "$SYSSTATE" = running ] || [ "$SYSSTATE" = degraded ]; then
     # the hold runs in a subshell: bash -c tail-call-optimizes a trailing command into an
     # exec, which would keep the unit main pid (born at arm time) as the holder and fail the
     # RUNBOOK start-time check; a subshell is a fresh process born after the driver's death
-    if systemd-run --user --unit="$UNIT" -p KillMode=mixed \
+    if systemd-run --user --collect --unit="$UNIT" -p KillMode=mixed \
          -p Description="deferred gpu.lock holder for $LOCK (OTS-374)" \
          bash -c "$WAITLINE; ( bash $SELF --hold $LOCK $CONTAINER )" >> "$LOGFILE" 2>&1; then
       sleep 1
@@ -118,7 +118,7 @@ fi
 
 # 2. setsid nohup: one detached waiter that spawns the hold as a fresh child (new pid, born
 #    after the driver's death) and stays on it.
-if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK" >/dev/null; then
+if [ "${FORCE:-0}" != 1 ] && pgrep -f "qwen6-gpu-lock-holder -o $LOCK " >/dev/null; then
   echo "gpu-lock-holder: a holder appeared while arming; not double-arming"
   exit 3
 fi

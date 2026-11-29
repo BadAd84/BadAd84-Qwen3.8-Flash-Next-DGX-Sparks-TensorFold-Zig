@@ -16,7 +16,7 @@
 #
 # The manual form of this check (docs/RESTORE-HOLDER-RUNBOOK.md):
 #   stat -c 'inode=%i' $LOCK
-#   grep -w FLOCK /proc/locks                       # pid is field 5 (6 on '->' conflict lines)
+#   grep -w FLOCK /proc/locks                       # holder pid is field 5; "->" lines are waiters
 #   ps -o pid,lstart,cmd -p <holder pid>
 #   echo $(( $(date -d "$exit" +%s) - $(date -d "$start" +%s) ))   # must be negative
 set -u
@@ -36,10 +36,13 @@ echo "lock=$LOCK inode=$INODE driver_exit=$EXIT_T (epoch $EXIT_EPOCH)"
 
 # /proc/locks FLOCK lines: "1: FLOCK ADVISORY WRITE <pid> <dev>:<inode> 0 EOF"; a conflict
 # chain line inserts "->" after the id, shifting pid to field 6.
-MATCHES=$(awk -v ino=":$INODE " '/FLOCK/ && index($0, ino) {
-  if ($2 == "->") pid=$6; else pid=$5;
-  print pid;
-}' /proc/locks)
+# Only the first form is a holder; a "->" line is a process BLOCKED waiting for the lock, which
+# is printed but never counted as the holder.
+MATCHES=$(awk -v ino=":$INODE " '/FLOCK/ && index($0, ino) && $2 != "->" { print $5 }' /proc/locks)
+WAITERS=$(awk -v ino=":$INODE " '/FLOCK/ && index($0, ino) && $2 == "->" { print $6 }' /proc/locks)
+for W in $WAITERS; do
+  echo "waiter (blocked, not the holder): pid=$W $(ps -o lstart=,args= -p "$W" 2>/dev/null | cut -c1-120)"
+done
 
 if [ -z "$MATCHES" ]; then
   echo "FAIL: no FLOCK entry on /proc/locks matches inode $INODE (lock $LOCK is not held)"
@@ -49,7 +52,7 @@ fi
 
 for PID in $MATCHES; do
   if ! kill -0 "$PID" 2>/dev/null; then
-    echo "FAIL: FLOCK holder pid $PID holds $LOCK but is not alive (ghost lock)"
+    echo "FAIL: FLOCK holder pid $PID holds $LOCK but is not alive (ghost lock: the pid that took it is gone and an inherited fd still holds it)"
     fail=1
     continue
   fi
