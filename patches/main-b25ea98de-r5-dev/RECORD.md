@@ -1,7 +1,7 @@
 # main-b25ea98de-r5-dev - the r5-dev composition re-seated on upstream b25ea98de
 
 Repository: ashhart/TensorFold. Base: `b25ea98de72b708746501b2082a0c77d6932c1eb` (main after #4183; contains `71bc049d2f8989ab73956e5e1a0183909e89fc32`, #5265, which deleted `shared_stop`, `sharedRule()` and `busy()` from `cuda_lanes_draft.zig`; none of the three appears in this package).
-Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 and 0049 out (each becomes its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `1acd5baef80233c254ffb54b19a80e69b871a1a3`; `apply.sh` on a pristine base reproduces it (32 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
+Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 and 0049 out (each becomes its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `c260d42728744b951a83c0d4a94b925660b7c8d9`; `apply.sh` on a pristine base reproduces it (36 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
 
 ## Not carried (do not re-add)
 | old patch | why | source |
@@ -18,7 +18,7 @@ Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl.
 | 0008, the `part`-sizing piece only | the MTP head's `fc_h` lane sized for its own `part` rows, with its test | `1dfcfc6df`, PR merge `cb440a086` (#4801), RETIRED.md; the test file `cuda_part_rows_test.zig` and the guards in `cuda_mtp_pieces.zig` are dropped. 0008's shared-direct write-back and `TF_FLASHNEXT_HEAD_PIECE` stay |
 | 0048, 0049 | not in this package: `main` removed them until they re-land through their own gate (OTS-128) | their own stacked packages, after this one is approved |
 
-Empty after the re-seat (their content is upstream's): 0028, 0033, 0040, 0045 (serving-pin rows taken from upstream), 0047 (its pin rows seat as upstream's).
+Empty after the re-seat (their content is upstream's): 0037 and 0011-class absorbed patches listed above; the serving-pin patches 0020, 0022, 0028, 0033, 0040, 0045 and 0047 are carried because their rows are RECOMPUTED for the files this series changed (`pins.py`, a post hook of each seat): upstream passes `test-gradient-serving` on the base (0 stale rows), and this tree passes it too (0 stale rows at the final seat). Pins at intermediate seats are those of that seat; only the final tree is gated.
 
 ## Partly absorbed
 - 0004: upstream `80261151d` already has `TF_FLASHNEXT_GATHER_EARLY` and `cuda_ple_gather_lanes.zig`; upstream's file wins, ours adds `GATHER_LOG` and `GATHER_LOCK_SCALES`.
@@ -36,7 +36,7 @@ Empty after the re-seat (their content is upstream's): 0028, 0033, 0040, 0045 (s
 ## Debt, stated plainly
 - Every compile and test fix sits in the patch whose seat broke it (post hooks 0001 0003 0004 0008 0015 0018 0021 0035 0036 0042); each prefix builds (table below).
 - `head_piece_max` is a sizing choice of ours, not an upstream constant; a re-cut that sizes `part` separately would remove it.
-- `gradient-serving.tsv`: rows of files this series changed are recomputed, others are upstream's; `test-gradient-serving` is red on upstream main already (#2031); see the issue for the comparison.
+- `gradient-serving.tsv`: see above; the four pin-only patches 0028, 0033, 0040, 0045 change no compiled source, so their prefixes build as their predecessor does (not rebuilt separately).
 - Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
 - Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
