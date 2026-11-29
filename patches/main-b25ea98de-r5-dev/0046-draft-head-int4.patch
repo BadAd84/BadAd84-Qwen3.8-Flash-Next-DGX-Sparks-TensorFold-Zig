@@ -27,12 +27,12 @@ index f0abf33184ea8423bb3161b54f169956f1369959..7f9dc29d7e63fbef8d58b8a480503168
      const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
      b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index bf6bb091e5eef9858db74b0700948eb146a550e7..727124372695e1052373f8ec2b5afa70289fb771 100644
+index dc8667a9a17ebda9c570c007098786bd3834eaf6..22c1e5321d42182c02d0f3af12ad8687bb09036d 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
-@@ -131,6 +131,13 @@ pub fn Pass(comptime Tri: type) type {
-             if (w.int4) |m4| {
-                 if (m4.gs == 128) {
+@@ -132,6 +132,13 @@ pub fn Pass(comptime Tri: type) type {
+                 if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
+                 {
                      if (sk != 1) return error.UnexpectedTensor;
 +                    // a padded draft head writes whole tiles into its staging, then copies the logical columns out
 +                    if (m4.pad) |p| {
@@ -45,7 +45,7 @@ index bf6bb091e5eef9858db74b0700948eb146a550e7..727124372695e1052373f8ec2b5afa70
                      return .rows;
                  }
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
-index 4210ce4f9af061cd5f44e0e9983883883167b7d0..f5b50a4331fe7dc9f577e1d2f85a2361f0df5b84 100644
+index e7a42d88fd145dc31c8a07c80c7227163b97a684..638b2f198470e9448c809a9ef017f3fc07f185d8 100644
 --- a/zig/src/families/flashnext/cuda_int4.zig
 +++ b/zig/src/families/flashnext/cuda_int4.zig
 @@ -20,8 +20,11 @@ pub const Experts = struct {
@@ -61,7 +61,7 @@ index 4210ce4f9af061cd5f44e0e9983883883167b7d0..f5b50a4331fe7dc9f577e1d2f85a2361
  
  pub const checkpoint_group = 128;
  
-@@ -466,6 +469,11 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
+@@ -467,6 +470,11 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
      return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
  }
  
@@ -73,7 +73,7 @@ index 4210ce4f9af061cd5f44e0e9983883883167b7d0..f5b50a4331fe7dc9f577e1d2f85a2361
  /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
  pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
      if (rows == 0) return;
-@@ -473,7 +481,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
+@@ -474,7 +482,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
          128 => if (f32_out) 1 else 2,
          else => return error.Invalid,
      };
@@ -82,7 +82,7 @@ index 4210ce4f9af061cd5f44e0e9983883883167b7d0..f5b50a4331fe7dc9f577e1d2f85a2361
      try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
  }
  
-@@ -519,6 +527,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
+@@ -520,6 +528,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
      }
  }
  
@@ -98,7 +98,7 @@ index 4210ce4f9af061cd5f44e0e9983883883167b7d0..f5b50a4331fe7dc9f577e1d2f85a2361
      try std.testing.expect(zerosAreSymmetric(&z));
 diff --git a/zig/src/families/flashnext/cuda_int4_gather.zig b/zig/src/families/flashnext/cuda_int4_gather.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff75c05d5b4c414dffa220bfbaafa9b462f75c18
+index 0000000000000000000000000000000000000000..a42d52e5fbf54970f8ce5014763a7afe2d6b365a
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_int4_gather.zig
 @@ -0,0 +1,192 @@
@@ -107,9 +107,9 @@ index 0000000000000000000000000000000000000000..ff75c05d5b4c414dffa220bfbaafa9b4
 +const cuda = @import("cuda");
 +const int4 = @import("cuda_int4.zig");
 +
-+/// A gathered matrix's columns: whole n8 tiles, in bounds, groups of 64 or 128 inside the source's groups of 128.
++/// A gathered matrix's columns: whole n8 tiles, in bounds, groups of 128 (a group of 64 has no kernel upstream: refused by name).
 +fn check(src: int4.Source, cols: []const u32, k0: usize, k: usize, gs: usize) !void {
-+    if (gs != 64 and gs != 128) return error.BadSlice;
++    if (gs != int4.checkpoint_group) return error.UnsupportedGroup;
 +    if (cols.len == 0 or cols.len % 8 != 0 or k == 0 or k % gs != 0 or k0 % gs != 0) return error.BadSlice;
 +    if (k0 + k > src.k_full or src.k_full % int4.checkpoint_group != 0) return error.BadSlice;
 +    for (cols) |c| if (c >= src.n_full) return error.BadSlice;
@@ -149,7 +149,7 @@ index 0000000000000000000000000000000000000000..ff75c05d5b4c414dffa220bfbaafa9b4
 +    };
 +}
 +
-+/// Those columns' scales: fp16 bits [cols.len/8][k/gs][8] (a group of 64 repeats its group of 128's scale).
++/// Those columns' scales: fp16 bits [cols.len/8][k/gs][8].
 +pub fn packScales(src: int4.Source, cols: []const u32, k0: usize, k: usize, gs: usize, out: []u16) !void {
 +    try check(src, cols, k0, k, gs);
 +    if (out.len != int4.scalesOf(cols.len, k, gs)) return error.BadLength;

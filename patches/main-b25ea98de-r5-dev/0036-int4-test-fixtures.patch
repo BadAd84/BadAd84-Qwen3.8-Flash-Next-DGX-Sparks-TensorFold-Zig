@@ -1,8 +1,8 @@
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 5dec720aa6f23697e9d47c8b5acf827e37f67cc8..6e618a39efdb4792abbbaf6063ccadc940c9dc41 100644
+index 5dec720aa6f23697e9d47c8b5acf827e37f67cc8..8e27363bf70d4502f954e65ee73308a99e8aba2e 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
-@@ -127,11 +127,13 @@ pub fn Pass(comptime Tri: type) type {
+@@ -127,11 +127,14 @@ pub fn Pass(comptime Tri: type) type {
  
          /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); returns the slices (1 when folded).
          pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !usize {
@@ -12,7 +12,8 @@ index 5dec720aa6f23697e9d47c8b5acf827e37f67cc8..6e618a39efdb4792abbbaf6063ccadc9
 -                if (sk != 1) return error.UnexpectedTensor;
 -                try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
 -                return 1;
-+                if (m4.gs == 128) {
++                if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
++                {
 +                    if (sk != 1) return error.UnexpectedTensor;
 +                    try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
 +                    return 1;

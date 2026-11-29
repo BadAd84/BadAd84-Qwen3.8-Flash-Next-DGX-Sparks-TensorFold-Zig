@@ -34,4 +34,16 @@ t.sub(I, "        for (0..2) |g| for (0..2) |o| {\n            const sm = prompt
 t.sub(I, "    const kind: usize = switch (ex.gs_down) {\n        128 => if (f32_out) 1 else 2,\n        64 => if (f32_out) 3 else 4,\n        else => return error.Invalid,", "    const kind: usize = switch (ex.gs_down) {\n        128 => if (f32_out) 1 else 2,\n        else => return error.Invalid,")
 t.sub(I, "    const g: usize = switch (gs) {\n        128 => 0,\n        64 => 1,\n        else => return error.Invalid,", "    const g: usize = switch (gs) {\n        128 => 0,\n        else => return error.Invalid,")
 t.sub(I, "    const kind: usize = switch (m.gs) {\n        128 => if (f32_out) 1 else 2,\n        64 => if (f32_out) 3 else 4,\n        else => return error.Invalid,", "    const kind: usize = switch (m.gs) {\n        128 => if (f32_out) 1 else 2,\n        else => return error.Invalid,")
+
+# the slice readers accept the checkpoint's group of 128 only, with a named error (a group of 64 has no kernel upstream)
+t.sub(I, "/// A slice the kernels take: groups of 64 or 128 inside the source's groups of 128, whole n8 tiles, in bounds.", "/// A slice the kernels take: groups of 128 (the checkpoint's own; a group of 64 has no kernel in upstream's fn_int4.cu and\n/// is refused by name), whole n8 tiles, in bounds.")
+t.sub(I, "    if (sl.gs != 64 and sl.gs != 128) return error.BadSlice;", "    if (sl.gs != checkpoint_group) return error.UnsupportedGroup;")
+t.sub(I, "/// The scales of the same slice: fp16 bits [n/8][k/gs][8] (a group of 64 repeats its group of 128's scale).", "/// The scales of the same slice: fp16 bits [n/8][k/gs][8].")
+t.sub(I, "    for ([_]usize{ 128, 64 }) |gs| {", "    for ([_]usize{checkpoint_group}) |gs| {")
+t.append(I, """
+test "a group of 64 is refused by name: upstream's kernel builds groups of 128 only" {
+    const src: Source = .{ .qweight = &.{}, .scales = &.{}, .n_full = 8, .k_full = 128 };
+    try std.testing.expectError(error.UnsupportedGroup, checkSlice(src, .{ .n0 = 0, .n = 8, .k0 = 0, .k = 128, .gs = 64 }));
+}
+""")
 t.done()

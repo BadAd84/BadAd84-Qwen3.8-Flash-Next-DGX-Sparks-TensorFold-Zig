@@ -285,10 +285,10 @@ index 0c4a0cf944c75669fb1a6cc6200b807653cf6759..92db1fe6b09270f661d39721a9c20ae8
  }
 diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e9983883883167b7d0
+index 0000000000000000000000000000000000000000..e7a42d88fd145dc31c8a07c80c7227163b97a684
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_int4.zig
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,570 @@
 +//! The checkpoint's GPTQ int4 experts and lm_head packed for fn_int4.cu: 4-bit codes, an fp16 scale a 128 inputs.
 +const std = @import("std");
 +const cuda = @import("cuda");
@@ -341,9 +341,10 @@ index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e998388388
 +
 +pub const Slice = struct { n0: usize, n: usize, k0: usize, k: usize, gs: usize };
 +
-+/// A slice the kernels take: groups of 64 or 128 inside the source's groups of 128, whole n8 tiles, in bounds.
++/// A slice the kernels take: groups of 128 (the checkpoint's own; a group of 64 has no kernel in upstream's fn_int4.cu and
++/// is refused by name), whole n8 tiles, in bounds.
 +fn checkSlice(src: Source, sl: Slice) !void {
-+    if (sl.gs != 64 and sl.gs != 128) return error.BadSlice;
++    if (sl.gs != checkpoint_group) return error.UnsupportedGroup;
 +    if (sl.n == 0 or sl.k == 0 or sl.n % 8 != 0 or sl.k % sl.gs != 0 or sl.k0 % sl.gs != 0) return error.BadSlice;
 +    if (sl.n0 + sl.n > src.n_full or sl.k0 + sl.k > src.k_full or src.k_full % checkpoint_group != 0) return error.BadSlice;
 +    if (src.qweight.len != src.k_full / 8 * src.n_full * 4 or src.scales.len != src.k_full / checkpoint_group * src.n_full * 2) return error.BadLength;
@@ -367,7 +368,7 @@ index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e998388388
 +    };
 +}
 +
-+/// The scales of the same slice: fp16 bits [n/8][k/gs][8] (a group of 64 repeats its group of 128's scale).
++/// The scales of the same slice: fp16 bits [n/8][k/gs][8].
 +pub fn packScales(src: Source, sl: Slice, out: []u16) !void {
 +    try checkSlice(src, sl);
 +    const kg = sl.k / sl.gs;
@@ -792,7 +793,7 @@ index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e998388388
 +    defer gpa.free(sc);
 +    for (0..sc.len / 2) |i| std.mem.writeInt(u16, sc[2 * i ..][0..2], @intCast(i), .little);
 +    const src: Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
-+    for ([_]usize{ 128, 64 }) |gs| {
++    for ([_]usize{checkpoint_group}) |gs| {
 +        const sl: Slice = .{ .n0 = 8, .n = 8, .k0 = 128, .k = 128, .gs = gs };
 +        const out = try gpa.alloc(u32, wordsOf(sl.n, sl.k));
 +        defer gpa.free(out);
@@ -852,6 +853,11 @@ index 0000000000000000000000000000000000000000..4210ce4f9af061cd5f44e0e998388388
 +    // below prompt_pairs nothing is a prompt call, so the plan is the 16-pair tile at either setting
 +    try std.testing.expectEqual(plan_tile, planTile(prompt_pairs - 1, false, plan_tile));
 +    try std.testing.expectEqual(plan_tile, planTile(prompt_pairs - 1, false, prompt_tile));
++}
++
++test "a group of 64 is refused by name: upstream's kernel builds groups of 128 only" {
++    const src: Source = .{ .qweight = &.{}, .scales = &.{}, .n_full = 8, .k_full = 128 };
++    try std.testing.expectError(error.UnsupportedGroup, checkSlice(src, .{ .n0 = 0, .n = 8, .k0 = 0, .k = 128, .gs = 64 }));
 +}
 diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/flashnext/cuda_int4_load.zig
 new file mode 100644

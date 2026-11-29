@@ -33,3 +33,9 @@ def maybe_sub(t, rel, old, new):
         return True
     return False
 Tree.maybe_sub = lambda self, rel, old, new: maybe_sub(self, rel, old, new)
+
+def append(t, rel, text):
+    s = open(t.path(rel)).read()
+    if not s.endswith("\n"): s += "\n"
+    open(t.path(rel), "w").write(s + text); t.n += 1
+Tree.append = lambda self, rel, text: append(self, rel, text)
