@@ -1,0 +1,30 @@
+# update-env-register.py --defaults-from-tree output (the worklist lines, 26 of 26) for the composed tree.
+# Command: python3 scripts/qwen38/zig/target/env/update-env-register.py --table <tree>/zig/src/platform/environment.zig
+#   --dev scripts/qwen38/zig/target/env/dev.env --register <copy> --scopes flashnext,cuda,common
+#   --defaults-from-tree <tree> --source b25ea98de-composed
+# missing TENSORFOLD_KOLIBRI_GRAPHS=true  # literal, read at families/kolibri1/backend.zig; forms 0 or 1 (default 1; 0 runs Kolibri-1's one-row decode steps and multi-row decode rounds eager, with the same tokens)
+# missing TF_CUDA_POOL_AFTER_WARMUP=false  # literal, read at native/cuda_pool_after_warmup.zig; forms 0 or 1 (default 0; size an idle Qwen DFlash2 device pool after warm-up)
+# missing TF_QWEN_KV_HOST_GIB=0  # literal, read at families/qwen3_5/cuda_kv_host.zig; forms positive whole GiB fitting an unsigned 64-bit byte count; blank or unset: one full KV window
+# missing TF_QWEN35_ATTN_ALL_ROWS=???  # no literal default found in the tree; forms 0 or 1 (default 0; 1 runs exact all-length BF16 rows for multi-row Qwen decode windows)
+# missing TENSORFOLD_REQUEST_LOG_REPLIES=???  # no literal default found in the tree; forms 0 or 1 (1 also records each finished reply in TENSORFOLD_REQUEST_LOG's file; default 0)
+# missing TENSORFOLD_PRIORITY_AGE_MS=0  # literal, read at core/lane_host_admit.zig; forms whole milliseconds from 0 to 4294967295 (0 keeps foreground-first FIFO)
+# missing TENSORFOLD_PULL_CONNECT_SECONDS=???  # no literal default found in the tree; forms whole seconds from 1 to 4294967295 (pull's connect timeout; default 30)
+# missing TENSORFOLD_PULL_STALL_SECONDS=???  # no literal default found in the tree; forms whole seconds from 1 to 4294967295 (pull's no-progress timeout; default 60)
+# missing TF_CUDA_SCHED=???  # no literal default found in the tree; forms auto, spin, yield or blocking (how the host waits for the GPU; unset keeps the driver's auto)
+# missing TF_QMMF_HALF_BN=false  # literal, read at cuda/qmmf_half.zig; forms 0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)
+# missing TF_HY4_MEM_FLOOR_GIB=10  # literal, read at families/hy4_flash/cuda_model.zig; forms whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)
+# missing TF_Q35_GROUP_PROJ=false  # literal, read at families/qwen3_5/cuda_group_proj.zig; forms 0 or 1 (1 groups same-input ModelOpt decode projections in one launch; default 0)
+# missing TF_QWEN_KV_SNAPSHOT_GPU=???  # no literal default found in the tree; forms 0 or 1 (default 0; 1 keeps shared-prefix snapshots on the device)
+# missing TF_DFLASH_QL_SPAN=false  # literal, read at families/qwen3_5/cuda_draft_ql_span.zig; forms 0 or 1 (default 0; 1 drafts a ModelOpt NVFP4 or FP8 head over the DFlash2 spans)
+# missing TF_DFLASH_GRAPH=false  # literal, read at families/qwen3_5/cuda_draft_graphs.zig; forms 0 or 1 (default 0; 1 replays DFlash2 holds and live absorbs from CUDA graphs)
+# missing TF_Q35_DFLASH_ABSORB_BATCH=false  # literal, read at families/qwen3_5/cuda_draft_absorb.zig; forms 0 or 1 (default 0)
+# missing TF_Q35_DFLASH_TRACE=???  # no literal default found in the tree; forms a JSONL output path without control characters (unset or blank: no DFlash proposal trace)
+# missing TENSORFOLD_LFM3_KV_PAGES=???  # no literal default found in the tree; forms 0 or 1 (unset leases pool pages)
+# missing TF_ROCE_HCA=???  # no literal default found in the tree; forms one or two RDMA device names, comma-separated (the RoCE all-gather stripes over at most two)
+# missing TF_QWEN_PDL=???  # no literal default found in the tree; forms 0 or 1
+# missing TF_FLASHNEXT_WINDOW_GRAPH_PARITY=false  # literal, read at families/flashnext/cuda_window_graph.zig; forms 0 or 1 (default 0)
+# missing TF_FLASHNEXT_BATCH_GDN_WIDE=false  # literal, read at families/flashnext/engine_load.zig; forms 0 or 1 (default 0)
+# missing TF_FLASHNEXT_GDN_CHAIN_TPR=false  # literal, read at families/flashnext/cuda_gdn.zig; forms 0 or 1 (default 0)
+# missing TF_FLASHNEXT_GRAPH_TAIL=false  # literal, read at families/flashnext/cuda_graph_tail.zig; forms 0 or 1 (1 runs a lone verify's tail copies and greedy row best in its window graph; default 0)
+# missing TF_FLASHNEXT_PREFILL_MTP_LEAN=false  # literal, read at families/flashnext/cuda_mtp.zig; forms 0 or 1 (default 0; 1 keeps only MTP KV/indexer caches during prefill)
+# missing TF_FLASHNEXT_DRAFT_HEAD=???  # no literal default found in the tree; forms bf16, affine4 or int4 (unset or blank keeps affine4, a bf16 language head's draft rows as 4-bit groups of 32; bf16 keeps the rows as stored; int4 keeps an INT4-AutoRound head's own codes)

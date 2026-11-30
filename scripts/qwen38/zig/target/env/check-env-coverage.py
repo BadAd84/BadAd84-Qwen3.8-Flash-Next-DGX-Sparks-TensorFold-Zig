@@ -57,6 +57,8 @@ IMAGE_BAKED = re.compile(r"^#\s*image-baked\s+([A-Z0-9_]+)=([^:]*):\s*(.*)$")
 MISSING = re.compile(r"^#\s*missing\s+([A-Z0-9_]+)=(.*)$")
 CITE = re.compile(r"(work/[A-Za-z0-9_./-]+|docs/[A-Za-z0-9_./-]+|int-docs/[A-Za-z0-9_./-]+|scripts/[A-Za-z0-9_./-]+)")
 SERVE_NAMES = re.compile(r"^(TF_|TENSORFOLD_)")
+# Register verdicts that make a carried name outside the table a deliberate statement, not an UNREAD gap.
+CARRIED_OUTSIDE_TABLE = {"raw", "launcher"}
 
 
 def table(path: Path, scopes: set[str]) -> dict[str, tuple[str, str]]:
@@ -240,6 +242,12 @@ def main() -> int:
                             f"here ({where}) never reaches the engine; state it through a route the container "
                             f"reads, or record that route in the register")
     served_unknown = sorted(n for n in carried if SERVE_NAMES.match(n) and n not in rows)
+    # A name read outside the table on purpose (a raw getenv, or a value the boot script computes) is not a gap, so
+    # its register verdict carries it. Any other verdict, retired and none included, leaves it an UNREAD finding.
+    outside_ok = [n for n in served_unknown if verdicts.get(n) in CARRIED_OUTSIDE_TABLE]
+    served_unknown = [n for n in served_unknown if n not in outside_ok]
+    if outside_ok and args.strict_carried:
+        print("carried outside the table with a raw or launcher verdict (not a gap): " + ", ".join(outside_ok))
     if served_unknown and args.strict_carried:
         for name in served_unknown:
             problems.append(f"UNREAD {name}: the launcher sets it and this tree's table does not have it")

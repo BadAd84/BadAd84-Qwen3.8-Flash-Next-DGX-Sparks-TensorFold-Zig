@@ -7,7 +7,7 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 
 | file | rows | what it currently is |
 |---|---:|---|
-| `scripts/qwen38/zig/target/env/dev.env` | 115 exports + 2 unsets | the dev arm, complete against the SERVED DEV tree's table (gate `coverage: 102 settings in scope, set 102, missing 0, absent 2, passage-lost 0`; the tree carries 0041's two rows and 0048's one) |
+| `scripts/qwen38/zig/target/env/dev.env` | 133 exports + 9 unsets | the dev arm, complete against the composed main tree's table (gate `coverage: 128 settings in scope, set 128, missing 0`, `--strict-carried` rc 0; the 26 engine defaults of OTS-482 are receipted in `docs/receipts/EnvDefaults482/`) |
 | `scripts/qwen38/zig/target/env/prod.env` | 116 (99 exports + 17 unsets) | the production engine's complete record: 54 launcher values, 61 pinned engine defaults with read sites, 1 never compared (`TENSORFOLD_API_KEY`); the derived table and its provenance are in `docs/receipts/ProdEnvAudit/` |
 
 ## The rule's tests, against those files
@@ -37,8 +37,8 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    requires an evidence path on the verdict's own line, and exempts `retired`, `raw`, `launcher` and `absent` from
    table-row staleness test (those kinds exist for names without a row). The production table is read now: 116
    `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 17 `inert`, 7 `absent`), all cited, and the 93
-   dev-only names are additions. The dev arm is complete: 117 of 117 `dev.env` rows (115 exports + 2 unsets)
-   carry one verdict (12 `measured`, 58 `inert`, 29 `debt`, 13 `launcher`, 3 `absent`, 2 `raw`), the one legacy
+   dev-only names are additions. The dev arm is complete: 142 of 142 `dev.env` rows (133 exports + 9 unsets)
+   carry one verdict (11 `measured`, 67 `inert`, 46 `debt`, 13 `launcher`, 3 `absent`, 2 `raw`), the one legacy
    `default-ok` line is
    `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 102`. Two moves since the
    2026-11-26 pass account for the difference from that pass's 116: `TF_FLASHNEXT_HC_Q12=0` joined `dev.env`

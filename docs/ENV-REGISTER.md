@@ -203,7 +203,7 @@ can only list them:
 | `TENSORFOLD_PARALLEL` | none: no occurrence anywhere in `zig/src` |
 | `TENSORFOLD_VISION_PYTHONPATH` | none: a vision launcher convention, not an engine setting |
 | `TF_FLASHNEXT_DEPTH`, `TF_FLASHNEXT_WINDOW` | none: production-engine names, carried for parity (`docs/receipts/ProseDraft/POLICY.md`) |
-| `TF_HY4_MEM_FLOOR_GIB` | none: the `hy4_flash` family is not in this tree |
+| `TF_HY4_MEM_FLOOR_GIB` | read, `zig/src/families/hy4_flash/cuda_model.zig:227`: another model family this serve never runs (inert) |
 | `TF_FLASHNEXT_HC_Q12` | read, a raw getenv outside the table (`zig/src/families/flashnext/cuda_hc_q12.zig:17`); stated in `dev.env` by PR #3 (OTS-32) on 2026-11-26 (`c85999629`, merge `9e6950c17`) |
 
 ## Stated is delivered

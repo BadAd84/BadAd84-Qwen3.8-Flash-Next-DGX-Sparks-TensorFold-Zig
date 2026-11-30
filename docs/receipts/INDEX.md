@@ -838,6 +838,9 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/SharedDraftsMain/sd_score.py` | `work/SharedDraftsMain/sd_score.py` | `4c8182888c2750e3` | (index only) |
 | `docs/receipts/SharedDraftsMain/sd_tables.py` | `work/SharedDraftsMain/sd_tables.py` | `ea76e329995aa378` | (index only) |
 | `docs/receipts/SharedGuFork/README.md` | (authored here) | `7d909489ed6901a0` | `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/EnvDefaults482/RESULT.md` | (authored here) | `5149c26555613e62` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/EnvDefaults482/defaults-worklist.txt` | (authored here) | `5d966906a57d163e` | `scripts/qwen38/zig/target/env/update-env-register.py` output (not read by a gate) |
+| `docs/receipts/EnvDefaults482/sites.txt` | (authored here) | `db8c2374c672d5ea` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
 
 ## Already tracked elsewhere
 
