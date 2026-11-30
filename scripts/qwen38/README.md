@@ -111,7 +111,6 @@ passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `w
 | `TF_FLASHNEXT_CHUNK` | `4096` | +3.6 to +4.1 percent cold TTFT at 1k, 8k and 32k | `docs/receipts/GapArms/RESULT.md` |
 | `TF_FLASHNEXT_WINDOW_CHECK` | `1` | +26 and +12 percent on verbatim and one-word copy turns, fail-closed at 32 rows | `docs/receipts/upsubmit/PrCopyWindow/pr-body-g.md` |
 | `TF_FLASHNEXT_KV_PAGES` | `4096` | the shape needs it (39.90 GiB against 31.00 without it) and it is the tier's page pool | `docs/receipts/KvTierShip/RESULT.md` |
-| `TF_FLASHNEXT_SHARED_DRAFTS` | `0` | +7 to +11 percent at 2 to 8 streams; prose 229.0 against 207.8 tokens a second at four | `docs/receipts/ProseDraft/RESULT.md` |
 | `TF_FLASHNEXT_CONFIDENCE` | `-0.15` | production's launcher value, not a measured lever on this tree (-0.20 is level on prose); the FP4 1.2.7 stack's own optimum was -0.4 (`patches/1.2.7/README.md`), so the value is checkpoint-specific | `docs/receipts/ProseDraft/RESULT.md`, `docs/receipts/ProseDraft/POLICY.md` |
 | `TF_FLASHNEXT_BATCH_DRAWS`, `TF_FLASHNEXT_DEPTH`, `TF_FLASHNEXT_WINDOW`, `TENSORFOLD_MEMORY_RESERVE_GIB`, `TENSORFOLD_NO_UPDATE_CHECK`, `TENSORFOLD_VIDEO_TOKENS` | `1`, `15`, `64`, `10`, `1`, `16384` | production's launcher values carried unchanged; `DEPTH` and `WINDOW` have no reader in this tree | `docs/receipts/ProseDraft/POLICY.md` |
 | `TF_FLASHNEXT_HEAD_ROW_TILES`, `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | `2`, `1` | production's launcher values carried; every exactness cell ran with them (32-row head items past 16 rows, `int4_prompt_kernel` for the routed gate/up) | `docs/receipts/QInt4/RESULT.md`, `docs/INT4-PORT.md` |
@@ -165,23 +164,13 @@ together with `--prompt-cache-disk`, so a window that needs only the in-RAM cach
 
 ## The prose gap
 
-Upstream's hard-coded `shared_stop = 0.6` (`zig/src/families/flashnext/cuda_lanes_draft.zig:26`, applied at `:30`) makes
-a greedy chain beside another open stream stop on a per-draft threshold whatever `CONFIDENCE` says; it arrived upstream
-on 2026-11-10 and the production engine predates it, so production drafted 3.03 tokens a round where ours drafted 1.92
-and the difference read as an engine gap. `TF_FLASHNEXT_SHARED_DRAFTS=0` restores the product stop in shared rounds:
-
-| measure (prose, four streams) | baseline | `SHARED_DRAFTS=0` | production |
-|---|---|---|---|
-| drafted a round | 1.9 | **2.8** | 3.03 |
-| acceptance | 0.760 | **0.718** | 0.750 |
-| tokens a round | 2.46 | **3.01** | 3.28 |
-| ms a round | 46.2 | **51.1** | 51.5 |
-| decode, tokens a second | 207.8 | **229.0** | 247.0 |
-
-That is +10.2 percent on prose at four streams and 54 percent of the four-stream prose gap to production, exact
-on every arm (drafted equals `"draft": false`, concurrent equals solo, resumed equals fresh) and 7 to 11 percent at
-two to eight streams. The residual is drafting volume left in the drafter, not the round: 2.8 drafted a round against
-production's 3.03 with acceptance 0.718 against 0.750 (`docs/receipts/ProseDraft/RESULT.md`).
+Upstream's hard-coded `shared_stop = 0.6` made a greedy chain beside another open stream stop on a per-draft threshold
+whatever `CONFIDENCE` says. Upstream #5265 (`71bc049d`, merged 2026-11-27) deleted that rule, so on `b25ea98de` and later
+a greedy chain keeps the configured `CONFIDENCE` (-0.15 here) at every stream count. The override that restored this
+on the older base is retired and no longer set anywhere in `dev.env`. The measured gain on that base is the record in
+`docs/receipts/ProseDraft/RESULT.md`: +10.2 percent on prose at four streams, 54 percent of the four-stream prose gap to
+production, exact on every arm, and 7 to 11 percent at two to eight streams. The residual is drafting volume left in the
+drafter: 2.8 drafted a round against production's 3.03 with acceptance 0.718 against 0.750.
 
 ## RigMark + TTFT: `zig/bench/`
 
