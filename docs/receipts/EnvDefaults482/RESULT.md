@@ -10,9 +10,11 @@ check passes). The tree is not in the repo. Rebuild it with:
     git -C <dir>/tree checkout b25ea98de72b708746501b2082a0c77d6932c1eb
     bash patches/main-b25ea98de-r5-dev/apply.sh <dir>/tree      # "37 patches applied on b25ea98de..."
 
-`git add -A` into a scratch index on that tree gives the result tree `b03945379e78aa1edfdd993ea8c9aa98bdbb41a0`.
-`patches/main-b25ea98de-r5-dev/RECORD.md` line 99 names `ae27306d7137dab7497f7add353e96924cfd1779` for the same
-apply. That does not match. The patches verify and apply cleanly, and this receipt does not explain the difference.
+The composed tree is `ae27306d7137dab7497f7add353e96924cfd1779`, the tree `patches/main-b25ea98de-r5-dev/RECORD.md`
+records for this apply. Senior review reproduced it two ways on the scratch tree: `git apply --cached` of the 37
+patches into a scratch index read from `b25ea98de` (the `apply.sh --check` route), and `git add -A` of the applied
+working tree into a fresh scratch index. Both `git write-tree` results are `ae27306d7137`. An earlier draft of this
+receipt reported `b03945379e78`; that hash did not come from the applied tree.
 
 ## What was written
 
