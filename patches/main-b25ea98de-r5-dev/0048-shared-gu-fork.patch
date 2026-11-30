@@ -11,10 +11,10 @@ index 7f9dc29d7e63fbef8d58b8a480503168d5854bf9..4c5daf82847b14d5be83983d05a385fa
      const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
      b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
 diff --git a/zig/kernels/cuda/flashnext_hc.cu b/zig/kernels/cuda/flashnext_hc.cu
-index 911e9adc62f6c563ac4b2de19f602c7469563dad..3d04ae5beb00f130805d402a57a74dc986e60290 100644
+index 6f3cebe795ff1b89ab22129b01f535c36619dc54..f468a2aa3f7d529f9ff64f817e0d00db8963458c 100644
 --- a/zig/kernels/cuda/flashnext_hc.cu
 +++ b/zig/kernels/cuda/flashnext_hc.cu
-@@ -443,6 +443,14 @@ extern "C" __global__ void fn_shared_swiglu(const __nv_bfloat16* GATE, const __n
+@@ -444,6 +444,14 @@ extern "C" __global__ void fn_shared_swiglu(const __nv_bfloat16* GATE, const __n
      ACT[at] = __float2bfloat16_rn(__fmul_rn(bsilu(bf(GATE[at])), bf(UP[at])));
  }
  
@@ -714,15 +714,15 @@ index 1077d0e4dcaf188837b259397d9f902b6d0d088c..38da6419829953dc3bdda194a1c39055
 +    r.report("MXFP8 shared expert, BF16 projection/activation seams, FP32 down, reserved-slot scatter; rows 1/7/17 equal; the stitched [gate; up] weight's act and y slot byte-equal to the two weights' at the MXFP8 stage shapes (not the FP8G receipt)");
  }
 diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
-index 6695d05ee3e6a0f9fd8dc5eb198450a937fbfc28..4e27033a69e77980e3b686385c6893c228e4a6fa 100644
+index fc0c508451948e9e6d14114c5e435cb91fffcef1..d7ba514d69165b65c8c98ee5e696bca71fb8e925 100644
 --- a/zig/tests/fixtures/gradient-serving.tsv
 +++ b/zig/tests/fixtures/gradient-serving.tsv
 @@ -13,7 +13,7 @@ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f0
  zig/kernels/cuda/flashnext_attn.cu	ba4532a855a39fb40e85cf565be5c735cc1c0bf97463d719e04717df8617a1a7	raw
- zig/kernels/cuda/flashnext_batch.cu	95260b964fb633d23df28970672d87688f21cdd9073e44f92a1523b54b4ecd99	raw
+ zig/kernels/cuda/flashnext_batch.cu	62119b0923064688c65ce76b51cdc9dfa20ad14373f04f7a78bf19e1967dc93c	raw
  zig/kernels/cuda/flashnext_gdn.cu	c7b9712626778d452e18234e2dfc3b26f8112618cdc492957c4b5f5454d64126	raw
--zig/kernels/cuda/flashnext_hc.cu	240a68de655a759cfa5c55d82a52887f1b4175714b0771a72dd879b114db8cb3	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
-+zig/kernels/cuda/flashnext_hc.cu	ba7ca2765ea7750f1979f172c8afc08a5656aefb1ff4bab00a47281ecb0ebc82	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
+-zig/kernels/cuda/flashnext_hc.cu	d4b12c359e0415e2bb51c54e61d13c637daf24f4a0f829e85a3c0b4b33c14c97	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
++zig/kernels/cuda/flashnext_hc.cu	eb788ac1320704ec726278ef0cfcd47294d16c2785bfa43396c7ca6a78b0f442	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
  zig/kernels/cuda/flashnext_mtp.cu	a9c21f52cd00d9aa05e9cf1dae5b0168e5e48f87cb3a4a226221b89037acd6d9	raw	#2927, the MTP rows' row best split over 32 blocks a row (fn_row_best_max, fn_row_best_sum), fn_row_best's bits
  zig/kernels/cuda/flashnext_hc_norm.cuh	cdce0edc85d215a6f807f6844cc194fac7b7edebe89e1031eb46ad60ccc110c3	raw	0008's writeback-with-normalize family, included in place by flashnext_hc.cu
  zig/kernels/cuda/fp8_experts.cu	156aa7337b41c67d200d8b58a24422cc96cfa032c9fd0711080f09ddc733baee	raw

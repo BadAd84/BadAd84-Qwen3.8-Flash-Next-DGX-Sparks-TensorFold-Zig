@@ -1,5 +1,5 @@
 diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
-index 379b8bf56a97ff8f5c3a7e9125f8b48c90ec1ba3..6695d05ee3e6a0f9fd8dc5eb198450a937fbfc28 100644
+index 27148cf17b421bee0a031268ea072a5d14f22eb6..fc0c508451948e9e6d14114c5e435cb91fffcef1 100644
 --- a/zig/tests/fixtures/gradient-serving.tsv
 +++ b/zig/tests/fixtures/gradient-serving.tsv
 @@ -118,7 +118,7 @@ zig/src/cuda/tp_watch.zig	19ed1d12bc56f804b5d207d04226e9f6131a517aaf7aec4c4b2d0b

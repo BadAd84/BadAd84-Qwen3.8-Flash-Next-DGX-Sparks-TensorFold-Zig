@@ -18,7 +18,7 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   branch: a branch of `BadAd84/TensorFold` cut from upstream `main` when the leverage is to be upstreamed, or a local
   test branch when it is only ours. It is developed and measured there. The moment the measurement says it is
   beneficial, it JOINS `main`: its content is added to the single dev composition
-  (`patches/main-1ece6e6db-r5-dev/`) as a numbered patch, its env row and launcher default are promoted in the same
+  (`patches/main-b25ea98de-r5-dev/`) as a numbered patch, its env row and launcher default are promoted in the same
   commit (`PROMOTION-RULES.md`), and the branch is deleted with its sha recorded in the package RECORD. No measured
   win may live only on a branch: five patches that never run together are worth nothing. When upstream merges an
   upstream branch, the patch retires and the name check runs before deletion.
@@ -61,7 +61,7 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   `main-1ece6e6db-r5-kvtier/` (the NVMe KV tier) on top. `build_patches.sh TAG git://192.168.99.16/up-pr/tf <base-sha>
   <package>`. `patches/1.2.6/` and `patches/1.2.7/` carry the same levers cut against v1.2.6 (`6e9af9302`) and v1.2.7
   (`93a2e93ec`).
-- `patches/main-1ece6e6db-r5-dev/` is the dev engine: the r5 series with every measured candidate appended in one
+- `patches/main-b25ea98de-r5-dev/` is the dev engine (37 patches on upstream `b25ea98de`, which contains #5265; `patches/main-1ece6e6db-r5-dev/` stays as the source series it is re-seated from): the r5 series with every measured candidate appended in one
   numbered composition (INT4 and pins, the KV tier, the bf16 draft head, the int4 contract suite and its tolerance
   commits). A new beneficial patch lands by joining it - its numbered patch, its RECORD row and its pins - never as a
   side package.

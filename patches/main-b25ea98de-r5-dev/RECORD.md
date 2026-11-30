@@ -1,5 +1,7 @@
 # main-b25ea98de-r5-dev - the r5-dev composition re-seated on upstream b25ea98de
 
+This is the dev engine: the one directory a device build applies (`build_patches.sh`, `reseat.py`'s default series). The source series stays at `patches/main-1ece6e6db-r5-dev` as the input of the next re-seat.
+
 Repository: ashhart/TensorFold. Base: `b25ea98de72b708746501b2082a0c77d6932c1eb` (main after #4183; contains `71bc049d2f8989ab73956e5e1a0183909e89fc32`, #5265, which deleted `shared_stop`, `sharedRule()` and `busy()` from `cuda_lanes_draft.zig`; none of the three appears in this package).
 Source series: `origin/main`'s `patches/main-1ece6e6db-r5-dev` (47 patches incl. the repaired 0046/0047, base `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`), with 0048 IN at `origin/main`'s bytes (`14eb3cf92`, OTS-57/OTS-39, landed 11:38Z while this re-cut ran; the EM rule for 0046/0047 applies: the spark6 control is `main` as served, so the only difference between the arms is the base) and 0049 out (its own stacked package with its own receipt). Re-seated by `scripts/qwen38/zig/target/reseat-5265/` (`run.sh`; tree-level three-way merges; the numbered directories hold the hand resolutions, `post_NNNN.py` the fixes that are not conflict resolutions). Result tree `ade28a9801004fe76fa83719427f4c3fd47218c5`; `apply.sh` on a pristine base reproduces it (37 patches). The text of every patch that conflicted was edited; none is upstream's verbatim.
 

@@ -20,8 +20,8 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
 
 ## Our arm (`main`)
 
-- **Series.** The dev engine is `patches/main-1ece6e6db-r5-dev`: one directory of 48 patches on upstream main
-  `1ece6e6db`, the r5 core levers (0001 to 0020), the INT4-AutoRound port and its serving pins (0021, 0022), the NVMe
+- **Series.** The dev engine is `patches/main-b25ea98de-r5-dev`: one directory of 37 patches on upstream main
+  `b25ea98de`, the r5 core levers (0001 to 0020), the INT4-AutoRound port and its serving pins (0021, 0022), the NVMe
   KV tier with the pool's cache refusal and the whole-ask budget (0023 to 0026), the bf16 draft-head fix (0027, 0028),
   the int4 contract suite with the tolerance branch's three commits (0029 to 0032), the merged serving pins (0033),
   the composed-gate corrections (0034 to 0036), the green-up fixes for the int4 fixtures, the regenerated

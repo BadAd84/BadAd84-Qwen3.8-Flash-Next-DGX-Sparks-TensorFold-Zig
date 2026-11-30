@@ -1,13 +1,16 @@
 diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
-index cd6070147c530ee116c8c7042798d40b3a9cc04b..379b8bf56a97ff8f5c3a7e9125f8b48c90ec1ba3 100644
+index cd6070147c530ee116c8c7042798d40b3a9cc04b..27148cf17b421bee0a031268ea072a5d14f22eb6 100644
 --- a/zig/tests/fixtures/gradient-serving.tsv
 +++ b/zig/tests/fixtures/gradient-serving.tsv
-@@ -13,7 +13,7 @@ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f0
+@@ -11,9 +11,9 @@ zig/kernels/cuda/experts_pack.cu	578e9a607f678f0547aaeb312d18252ea0608bad7fe71bb
+ zig/kernels/cuda/experts_prefill.cu	5f325dc6d8134624b30b5e99c5764f75beb3c344b5f949d38bfaa41bc8dfe5dc	raw
+ zig/kernels/cuda/experts_rows.cu	714b76ad72ff45715c5ebf6b57365f0f41789ad301871f07168a016412df13a7	raw
  zig/kernels/cuda/flashnext_attn.cu	ba4532a855a39fb40e85cf565be5c735cc1c0bf97463d719e04717df8617a1a7	raw
- zig/kernels/cuda/flashnext_batch.cu	95260b964fb633d23df28970672d87688f21cdd9073e44f92a1523b54b4ecd99	raw
+-zig/kernels/cuda/flashnext_batch.cu	95260b964fb633d23df28970672d87688f21cdd9073e44f92a1523b54b4ecd99	raw
++zig/kernels/cuda/flashnext_batch.cu	62119b0923064688c65ce76b51cdc9dfa20ad14373f04f7a78bf19e1967dc93c	raw
  zig/kernels/cuda/flashnext_gdn.cu	c7b9712626778d452e18234e2dfc3b26f8112618cdc492957c4b5f5454d64126	raw
 -zig/kernels/cuda/flashnext_hc.cu	54fa2cfa22e483341835f6349cf0a8f508459ed1b65804728cb1358ac82b24f1	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
-+zig/kernels/cuda/flashnext_hc.cu	240a68de655a759cfa5c55d82a52887f1b4175714b0771a72dd879b114db8cb3	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
++zig/kernels/cuda/flashnext_hc.cu	d4b12c359e0415e2bb51c54e61d13c637daf24f4a0f829e85a3c0b4b33c14c97	raw	main 5c7cf5c117, d88c1ed57d (sum_rn and rms_scale shared; same SASS)
  zig/kernels/cuda/flashnext_mtp.cu	a9c21f52cd00d9aa05e9cf1dae5b0168e5e48f87cb3a4a226221b89037acd6d9	raw	#2927, the MTP rows' row best split over 32 blocks a row (fn_row_best_max, fn_row_best_sum), fn_row_best's bits
  zig/kernels/cuda/flashnext_hc_norm.cuh	cdce0edc85d215a6f807f6844cc194fac7b7edebe89e1031eb46ad60ccc110c3	raw	0008's writeback-with-normalize family, included in place by flashnext_hc.cu
  zig/kernels/cuda/fp8_experts.cu	156aa7337b41c67d200d8b58a24422cc96cfa032c9fd0711080f09ddc733baee	raw
