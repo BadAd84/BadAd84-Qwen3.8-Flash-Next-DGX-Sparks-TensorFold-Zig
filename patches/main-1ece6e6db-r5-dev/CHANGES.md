@@ -382,14 +382,21 @@ and `sumSlices` read that one slice.
 pre-zeroed second slice at cap stride, and with the memset gone there is nothing to skip. `part_zero`, `zero_slices`,
 `zs.lane`, `zs.slices` and `zs.usable` go with it; `clearsY` moves beside its only caller in `cuda_moe_native.zig`.
 
-The one bit-level difference is a negative zero: the old sum was `x + 0.0`, which is `+0` for `x = -0`, and the single
-slice is `-0`. Every other value, NaNs included, is bit-identical (the test walks `-0`, `+0`, a NaN payload, both
-infinities, and finite values of either sign). `cuda_single_slice_test.zig` states that contract: a native lane at
-`sk > 1` issues no memset, writes one slice, reports one; a legacy lane still writes and reports `sk`; and the
-writeback over one slice equals the two-slice sum except a negative zero.
+There is no bit-level difference: the old sum was `x + 0.0`, and the readers of the one reduced slice (`fn_sum_slices` at
+`sk == 0`, `fn_hc_writeback_slices` at `WORLD == 0`) now apply `__fadd_rn(x, 0.0f)` in a register, so `-0` still becomes `+0`
+and a NaN stays canonical, for every value. `cuda_single_slice_test.zig` states that contract on the host: a native lane at
+`sk > 1` issues no memset, writes one slice, reports count 0; a legacy lane still writes and reports `sk`; and the reduced
+read equals the old slice-plus-zero sum over `-0`, `+0`, NaN payloads, infinities, denormals and normals. The device-side
+bitwise test (old memset path against the new, on the GPU) is `flashnext-reduced-slice` (`tests/cuda/flashnext_reduced_slice_tests.zig`, in 0042), run in the OTS-176 spark6 window.
 
 `part`'s reservation is unchanged: `partRows` still reserves the second slice the old clear needed. It is now dead
 space, not a correctness requirement; shrinking it is a separate sizing change with its own measurement.
+
+Seat on `main` `1aefaf6d9` (OTS-176, branch `ots-176/0042-fadd-rn-parity-r2`): 0042 stays in its own slot, not after 0048,
+because 0043, 0046 and 0048 are built on 0042's tree (with 0042 moved, all three stop applying). 0042, 0045 and 0047 are
+unchanged from the approved `fc26825ff`. 0048's `gradient-serving.tsv` hunk is regenerated on the composed tree
+(`repin.py`): the `flashnext_hc.cu` pin carries 0042's `__fadd_rn` line and the `flashnext_batch.cu` row follows 0045;
+nothing else in 0048 changed.
 
 ### 0043, the per-part round profiler
 

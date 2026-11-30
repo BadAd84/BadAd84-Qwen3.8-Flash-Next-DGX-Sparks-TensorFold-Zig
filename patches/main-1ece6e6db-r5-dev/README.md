@@ -196,11 +196,16 @@ then read back). 0042 replaces the count with `tiles.Result` (`.rows`, `.reduced
 the native `sk > 1` branch returns `.reduced` with no memset, and `hcWriteback`/`sumSlices` read the one slice.
 `cuda_zero_slice.zig`, its test, `part_zero`, `zero_slices` and the `zs.*` calls go with it: the module existed only
 to skip that memset by reading the pre-zeroed second slice, and there is nothing left to skip. `cuda_single_slice_test.zig`
-states the contract, including the one bit-level difference (a negative zero stays `-0` instead of becoming `+0`).
+states the contract. The old second slice was a roundabout `x + 0.0f` (`-0` to `+0`, NaN canonical), so the reduced slice's readers
+(`fn_sum_slices` at `sk == 0`, `fn_hc_writeback_slices` at `WORLD == 0`) now add `__fadd_rn(x, 0.0f)` in a register: the output is bit for bit
+the old one for every value, with no memset and no second slice. `tiles.count(.reduced)` is 0 for that; a folded tile is `.folded`, count 1.
 
 0043 adds `cuda_round_prof.zig`: a `Part` enum (input, attn, readout, moe, head), a `Times` accumulator, and a `Prof`
 that records timing events on the pass's stream and prints one line a round plus a totals line at release. It is behind
-`TF_FLASHNEXT_PROFILE`, default off: with it off no event is created, no mark runs, and the pass is byte-identical. With
+`TF_FLASHNEXT_PROFILE`, default off: with it off no event is created, no mark runs, and the pass is byte-identical.
+(The upstream submission of this profiler, OTS-176 (b), uses its own knob `TF_FLASHNEXT_ROUND_PROFILE`, because upstream's
+`TF_FLASHNEXT_PROFILE` already means the per-chunk wall time. This local 0043 keeps `TF_FLASHNEXT_PROFILE`: `dev.env`, `prod.env`
+and the launcher pin that name, and renaming it here is an env-row change under `PROMOTION-RULES.md`, not done in this package.) With
 it on, `forwardGraph` and `round_graph` stand down so the marks land on the chunk's own launches. The tests pin the
 part sums, the shares summing to 1, the totals across rounds and the silence of a round with no marks.
 
