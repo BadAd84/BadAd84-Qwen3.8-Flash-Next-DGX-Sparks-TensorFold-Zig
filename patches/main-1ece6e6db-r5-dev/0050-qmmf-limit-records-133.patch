@@ -1,0 +1,110 @@
+diff --git a/zig/src/core/contract/measurements/pending_133.zig b/zig/src/core/contract/measurements/pending_133.zig
+index dccc116f6..af7ff0207 100644
+--- a/zig/src/core/contract/measurements/pending_133.zig
++++ b/zig/src/core/contract/measurements/pending_133.zig
+@@ -89,4 +89,18 @@ pub const records = [_]Override{
+     .{ .name = "fn_int4 prompt down fp32", .usage = .{ .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 126, .static = 512, .bound = 256 }, .{ .regs = 126, .static = 512, .bound = 256 } } },
+     .{ .name = "fn_int4 prompt down bf16", .usage = .{ .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 152, .static = 512, .bound = 256 }, .{ .regs = 126, .static = 512, .bound = 256 }, .{ .regs = 126, .static = 512, .bound = 256 } } },
+     .{ .name = "fn_int4 prompt gate-up SwiGLU", .usage = .{ .{ .regs = 226, .static = 512, .bound = 256 }, .{ .regs = 226, .static = 512, .bound = 256 }, .{ .regs = 226, .static = 512, .bound = 256 }, .{ .regs = 230, .static = 512, .bound = 256 }, .{ .regs = 230, .static = 512, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt 128x128 bf16 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 101, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt 128x128 bf16 fused slices", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt 128x128 fp32 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 95, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt 128x128 fp32 fused slices", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt K32 128x128 bf16 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 120, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf BF16 prompt K32 128x128 fp32 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 120, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf MXFP8 prompt 128x128 bf16", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 175, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf MXFP8 prompt 128x128 fp32", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 175, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf MXFP8 prompt 128x128 two-stage bf16", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 128, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf MXFP8 prompt 128x128 two-stage fp32", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 128, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf shared down half16 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf shared down 16 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 38, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf shared down 32 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 56, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf shared down 64 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 72, .static = 0, .bound = 128 } } },
+ };
+diff --git a/zig/src/core/contract/moetile_records.zig b/zig/src/core/contract/moetile_records.zig
+index be36d3765..fa37d3cd0 100644
+--- a/zig/src/core/contract/moetile_records.zig
++++ b/zig/src/core/contract/moetile_records.zig
+@@ -15,7 +15,13 @@ pub const records = [_]registry.CudaRecord{
+     .{ .launch = .{ .name = "qmmf shared down 64 stride", .symbol = "tf_qmmf_shared64", .image = "qmmf", .threads = 128, .dynamic = 65536, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 118, 118, 118, 72, 72 }), .later_pending = true },
+ };
+ 
+-test "shared down records hold nvcc 13.0 resources and keep later compilers pending" {
++/// nvcc 13.3's receipt for a launch of this file, from the limits audit on the GB10 (measurements/pending_133.zig).
++fn receipt133(name: []const u8) [limits.sms.len]limits.Usage {
++    for (@import("measurements/pending_133.zig").records) |r| if (std.mem.eql(u8, r.name, name)) return r.usage;
++    unreachable;
++}
++
++test "shared down records hold nvcc 13.0 resources and keep 13.2 pending and hold 13.3's receipt" {
+     try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, &records, true));
+     for (records) |record| {
+         try std.testing.expectEqual(record.usage, registry.usageFor(record, .{ .major = 13, .minor = 0 }));
+@@ -24,7 +30,7 @@ test "shared down records hold nvcc 13.0 resources and keep later compilers pend
+             try std.testing.expectEqual(@as(u32, 0), u.static);
+             try std.testing.expectEqual(@as(u32, 128), u.bound);
+         }
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |release|
+-            try std.testing.expectEqual(registry.none, registry.usageFor(record, release));
++        try std.testing.expectEqual(registry.none, registry.usageFor(record, .{ .major = 13, .minor = 2 }));
++        try std.testing.expectEqualDeep(receipt133(record.launch.name), registry.usageFor(record, .{ .major = 13, .minor = 3 }));
+     }
+ }
+diff --git a/zig/src/core/contract/qmmf_prompt_records.zig b/zig/src/core/contract/qmmf_prompt_records.zig
+index 94326a1d7..622e55eb1 100644
+--- a/zig/src/core/contract/qmmf_prompt_records.zig
++++ b/zig/src/core/contract/qmmf_prompt_records.zig
+@@ -54,19 +54,25 @@ pub const records = [_]registry.CudaRecord{
+     mxRecord("qmmf MXFP8 prompt 128x128 bf16", "tf_qmmf_prompt_mx_bf16", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 fp32", "tf_qmmf_prompt_mx_f32", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 two-stage bf16", "tf_qmmf_prompt_mx2_bf16", 49664, 128), mxRecord("qmmf MXFP8 prompt 128x128 two-stage fp32", "tf_qmmf_prompt_mx2_f32", 49664, 128),
+ };
+ 
+-test "qmmf prompt launch records hold nvcc 13.0's usage on sm_12x, later releases pending" {
++/// nvcc 13.3's receipt for a launch of this file, from the limits audit on the GB10 (measurements/pending_133.zig).
++fn receipt133(name: []const u8) [limits.sms.len]limits.Usage {
++    for (@import("measurements/pending_133.zig").records) |r| if (std.mem.eql(u8, r.name, name)) return r.usage;
++    unreachable;
++}
++
++test "qmmf prompt launch records hold nvcc 13.0's usage on sm_12x, 13.2 pending, 13.3's receipt" {
+     try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, records[0..4], true));
+     for (records[0..4]) |r| {
+         try std.testing.expectEqual(@as(u32, 256), r.launch.threads);
+         try std.testing.expectEqual(@as(u32, 98432), r.launch.dynamic);
+         try std.testing.expect(r.launch.opt_in and !r.geometry_pending);
+         try std.testing.expect(registry.usageFor(r, .{ .major = 13, .minor = 0 })[4].regs > 0);
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |rel|
+-            try std.testing.expectEqual(registry.none, registry.usageFor(r, rel));
++        try std.testing.expectEqual(registry.none, registry.usageFor(r, .{ .major = 13, .minor = 2 }));
++        try std.testing.expectEqualDeep(receipt133(r.launch.name), registry.usageFor(r, .{ .major = 13, .minor = 3 }));
+     }
+ }
+ 
+-test "qmmf prompt K32 records hold nvcc 13.0 usage and keep later compilers pending" {
++test "qmmf prompt K32 records hold nvcc 13.0 usage and keep 13.2 pending, 13.3's receipt" {
+     for (records[4..6]) |r| {
+         try std.testing.expectEqual(@as(u32, 256), r.launch.threads);
+         try std.testing.expectEqual(@as(u32, 49152), r.launch.dynamic);
+@@ -79,18 +85,18 @@ test "qmmf prompt K32 records hold nvcc 13.0 usage and keep later compilers pend
+             try std.testing.expectEqual(@as(u32, 0), u.static);
+             try std.testing.expectEqual(@as(u32, 256), u.bound);
+         }
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |release|
+-            try std.testing.expectEqual(registry.none, registry.usageFor(r, release));
++        try std.testing.expectEqual(registry.none, registry.usageFor(r, .{ .major = 13, .minor = 2 }));
++        try std.testing.expectEqualDeep(receipt133(r.launch.name), registry.usageFor(r, .{ .major = 13, .minor = 3 }));
+     }
+ }
+ 
+-test "qmmf MXFP8 prompt records hold nvcc 13.0 usage on sm_12x, later releases pending" {
++test "qmmf MXFP8 prompt records hold nvcc 13.0 usage on sm_12x, 13.2 pending, 13.3's receipt" {
+     for (records[6..]) |r| {
+         try std.testing.expectEqual(@as(u32, 256), r.launch.threads);
+         try std.testing.expect(r.launch.opt_in and !r.geometry_pending);
+         try std.testing.expect(registry.usageFor(r, .{ .major = 13, .minor = 0 })[4].regs > 0);
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |rel|
+-            try std.testing.expectEqual(registry.none, registry.usageFor(r, rel));
++        try std.testing.expectEqual(registry.none, registry.usageFor(r, .{ .major = 13, .minor = 2 }));
++        try std.testing.expectEqualDeep(receipt133(r.launch.name), registry.usageFor(r, .{ .major = 13, .minor = 3 }));
+     }
+     try std.testing.expectEqual(@as(u32, 74496), records[6].launch.dynamic);
+     try std.testing.expectEqual(@as(u32, 49664), records[8].launch.dynamic);

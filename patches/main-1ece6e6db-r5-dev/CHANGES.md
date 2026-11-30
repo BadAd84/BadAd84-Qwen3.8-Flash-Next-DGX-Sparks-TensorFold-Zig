@@ -31,6 +31,7 @@ One directory of 48 patches, applied in filename order to `1ece6e6dbbc073582d507
 | 0046 | the direct int4 draft head (`TF_FLASHNEXT_DRAFT_HEAD=int4`) and the INT4 expert loader's worker pool | this package (section 11) |
 | 0047 | the serving-pin rows 0046 moved | this package (regenerated from the merged bytes, section 3) |
 | 0048 | the shared expert's stitched [gate; up] weight and early side-stream fork | this package (section 12) |
+| 0050 | nvcc 13.3's launch-limit receipts for 14 stale qmmf rows | this package (section 13) |
 
 There is no number collision: the int4-kvtier package's `0028` (the whole-ask patch) is `0026` here, the draft-head
 package's `0026`/`0027` are `0027`/`0028` here, and every appended patch has a number no other directory of this r5
@@ -521,3 +522,15 @@ the keep-row citations (E6, E7, E8a, E12, E13, E15, E18, E19a, E23, E24), `TF_HY
 Senior fix after the merge with `main` `1aefaf6d9`: that merge's `docs/KNOB-COVERAGE.md` edit moved every row below
 line 80 down three lines, so the thirteen keep-row citations in `dev.env` and `0004`'s `max_workers` doc comment
 (`:168` -> `:171`) were renumbered to the rows that name their settings; no value or code changed.
+
+## 13. OTS-454: nvcc 13.3's limit receipts for 14 qmmf launches (0050)
+
+`tf-cuda-test kernel-contract qmmf` exited 1 on `main` because 14 live limit rows carried no nvcc 13.3 record
+(`(recorded 0, 0)`), with 0 gate failures and 0 planted controls missed: BF16 prompt 128x128 x4, K32 x2, MXFP8 prompt
+128x128 x4 (175 regs / 74496 B and 128 regs / 49664 B) and shared down x4. 0050 appends their 13.3 receipts to
+`measurements/pending_133.zig`, the file for launches pending at 13.3, using the `RECORD` text the audit printed on the
+GB10 (sm_121, driver 580.178.04) from `limits.log` sha256 `68ec6a93671bc9dada63b4790b5b41cc7fe0c30ffcfd69ecaea772211fbad71d`;
+nothing is hand-edited but the trailing comma `zig fmt` removes. The bundle was sm_121-only, so the four other SMs' entries
+read `regs = 0` exactly as before this change (13.2 and 13.3 resolved to `none` for them already); a five-SM rebuild
+fills them. The four tests that asserted "13.3 resolves to none" for these launches now assert 13.2 stays `none` and
+13.3 equals the receipt. Records and tests only. The number 0049 stays reserved for OTS-32's re-landing.

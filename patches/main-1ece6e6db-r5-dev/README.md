@@ -8,7 +8,7 @@ round profiler, with 0041's gate finding and their serving-pin rows, the direct 
 loader's packers and its pins, and the shared expert's stitched gate/up with its early fork. One directory,
 one series, unique numbers, and the tree a device build reads when it applies a patch directory in glob order.
 
-    ./apply.sh --check TREE     # all 48 apply in order, nothing written
+    ./apply.sh --check TREE     # all 49 apply in order, nothing written
     ./apply.sh TREE             # apply them on a pristine checkout at 1ece6e6d
 
 Base: upstream TensorFold `main` `1ece6e6dbbc073582d50738ce8e73e3c3261a73b`. An image of this series serves
@@ -77,6 +77,7 @@ edited in the port, so removing a source package or branch cannot lose the recor
 | 0046 | `draft-head-int4` | the draft head's rows gathered straight from the checkpoint's GPTQ `lm_head` into one int4 matrix and drafted on `fn_int4.cu`'s dense kernels (`TF_FLASHNEXT_DRAFT_HEAD=int4`; `affine4` stays the default, `bf16` the exact rows), and the INT4 experts packed on a worker pool a staged chunk at a time |
 | 0047 | `draft-head-int4-pins` | 0046's five `gradient-serving.tsv` rows (`cuda_batch.zig`, `cuda_projection.zig`, `cuda_mtp.zig`, `cuda_mtp_load.zig`, `cuda_mtp_draft.zig`), regenerated from the merged bytes |
 | 0048 | `shared-gu-fork` | the shared expert's `[gate; up]` stitched into one `2W×2560` weight at load (one `qmmf<3>` GEMM and one `s.mixed` read a layer fewer, the same K slices and per-element sums, so the act rows and the y slot's bytes are the two weights'), plus `TF_FLASHNEXT_SHARED_EARLY_ROWS` (default 0) forking it onto the side stream before the router in decode windows of at most N rows on one GPU |
+| 0050 | `qmmf-limit-records-133` | nvcc 13.3's launch-limit receipts for the 14 stale qmmf rows (BF16 prompt 128x128 x4, K32 x2, MXFP8 prompt 128x128 x4, shared down x4), taken verbatim from the GB10 `kernel-contract-limits` run (OTS-454); records and their tests only, no runtime path |
 
 ## The serve shape, and the env and launcher that carry it
 
