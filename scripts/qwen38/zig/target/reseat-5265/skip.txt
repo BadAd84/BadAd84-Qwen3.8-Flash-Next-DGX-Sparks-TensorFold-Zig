@@ -1,0 +1,10 @@
+# NNNN reason  - patches not carried onto b25ea98de (their content is upstream's, or they are on hold)
+0011 absorbed whole by upstream 174cfff34 (decode ModelOpt MXFP8 and NVFP4 vision tower linears at load); upstream's version is the superset
+0017 absorbed by upstream: TF_FLASHNEXT_FUSED_SPLIT, fused_split.zig and the lane field fuse_split_n are on b25ea98de (qmmf.zig:192, cuda_prompt.zig:143, environment.zig:325)
+0019 absorbed by upstream: contract_lane_half.zig keep_fuse and contract_tests.zig halves[12] fused rows are on b25ea98de
+0029 absorbed by upstream #4183 (b25ea98de): zig/src/cuda/int4.zig, int4_test.zig, contract entries, int4_ref.zig, controls header (RETIRED.md on OTS-113)
+0030 absorbed by upstream #4183: 59c8eead1a
+0031 absorbed by upstream #4183: 09abf041bd, 535f3f8ff8
+0032 absorbed by upstream #4183: ed39d049d7 (docs/int4-contract-allowances.md comes from upstream's own copy)
+0037 retired by upstream dfb333e43 (#3523): RETIRED.md of main-1ece6e6db-r5-dev (OTS-211); empty after the re-seat anyway
+0039 retired by upstream d5263b9a (OTS-193): upstream cli_config_test.zig writes serve.toml/big.toml with owner_only; RETIRED.md

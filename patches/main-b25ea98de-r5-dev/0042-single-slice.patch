@@ -1,0 +1,638 @@
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 8e27363bf70d4502f954e65ee73308a99e8aba2e..7b40c9246d26ef350d0b0388ea3fb33a162f7ead 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -15,7 +15,6 @@ const batch_lanes = @import("cuda_batch_lanes.zig");
+ const tiles = @import("cuda_tiles.zig");
+ const tk = @import("cuda_tile_kernels.zig");
+ const moe_native = @import("cuda_moe_native.zig");
+-const zs = @import("cuda_zero_slice.zig");
+ const ops = @import("cuda_batch_ops.zig");
+ const split_lane = @import("cuda_split_lane.zig");
+ 
+@@ -116,8 +115,6 @@ pub fn Pass(comptime Tri: type) type {
+         /// The pending write-back's branch sits in fp32 in moe_f32 (something added to it, or it is kept).
+         pending_f32: bool = false,
+         shared_direct: bool = false, // the pending MoE write-back reads the shared expert's output in place (mode 3)
+-        /// This layer's out projection leaves part's other slices alone; its writeback adds the zero slice once.
+-        zero_slices: bool = false,
+         /// stageWindow queued the pass's uploads (ids, positions, n-gram rows): it launches kernels alone (graphs).
+         staged: bool = false,
+         /// This round's lanes take their attention in one launch a kernel (batch_lanes, TF_FLASHNEXT_ATTN_LANES).
+@@ -125,27 +122,26 @@ pub fn Pass(comptime Tri: type) type {
+ 
+         // ---- launches ----------------------------------------------------------------------------------------
+ 
+-        /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); returns the slices (1 when folded).
+-        pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !usize {
++        /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); the result names which, and how many.
++        pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !tiles.Result {
+             // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows, for the group sizes the kernel builds
+             if (w.int4) |m4| {
+                 if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
+                 {
+                     if (sk != 1) return error.UnexpectedTensor;
+                     try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
+-                    return 1;
++                    return .rows;
+                 }
+             }
+             if (w.tail) |t| {
+                 // block-FP8 rows with zero codes where the BF16 tail goes, then the tail's rows copied into place
+                 if (sk != 1) return error.UnexpectedTensor;
+                 const used = try tiles.matmul(self.k, self.stream, x, xs, w, out, part, self.s.native_part, m, sk, self.hooks.prompt);
+-                if (used != 1) return error.UnexpectedTensor;
++                if (tiles.count(used) != 1) return error.UnexpectedTensor;
+                 try self.k.nativeMatmul(self.stream, x, w.k, m, t.native, self.s.tail, self.s.native_part, .bf16);
+                 try ops.copyCols(self.k, self.stream, self.s.tail, t.n, out + t.at * 2, w.n, t.n, m);
+-                return 1;
++                return .rows;
+             }
+-            if (try zs.lane(self.k, self.stream, self.s, self.zero_slices, x, w, part, m, sk)) |one| return one;
+             return tiles.matmul(self.k, self.stream, x, xs, w, out, part, self.s.native_part, m, sk, self.hooks.prompt);
+         }
+         pub fn sumSlices(self: *Self, part: u64, out: u64, bf16: bool, n: usize, sk: usize) !void {
+@@ -243,7 +239,7 @@ pub fn Pass(comptime Tri: type) type {
+             // the rows' n-gram embeddings (host gathers from the mapped table) are already uploaded by `stage`
+             _ = ids;
+             _ = try self.lane(s.ple_emb, s.ple_xs, lw.key, s.ple_keys, s.dummy, n, 1);
+-            const vsk = try self.lane(s.ple_emb, s.ple_xs, lw.val, s.dummy, s.ple_part, n, 4);
++            const vsk = tiles.count(try self.lane(s.ple_emb, s.ple_xs, lw.val, s.dummy, s.ple_part, n, 4));
+             try self.sumSlices(s.ple_part, s.ple_vals, true, n * dims, vsk);
+             try self.tri.pleGate(s.ple_keys, s.ple_vals, s.h, lw.nk.ptr, lw.nq.ptr, s.ple_gated, s.ple_pss, eps, n, dims, streams);
+             if (self.lanes.len == 0) {
+@@ -569,21 +565,19 @@ pub fn Pass(comptime Tri: type) type {
+                     try self.writeback(0, n);
+                     try self.readoutKeep(lw.attn_hc, 0, n, keep.attn_hc);
+                 }
+-                self.zero_slices = zs.usable(self.s.part_zero, keep.mix_branch, self.m.collective != null, lw.out.native != null);
+                 if (lw.linear) {
+                     try self.gdnBlock(lw, layer, wt.linearIndex(layer), keep);
+                 } else {
+                     try self.attnBlockKeep(lw, wt.attnIndex(layer), keep);
+                 }
+                 if (keep.mix_branch != 0) try self.sumSlices(s.part, keep.mix_branch, true, n * dims, self.out_slices);
+-                const sl = zs.slices(self.zero_slices, s.cap, n, self.out_slices);
+-                self.zero_slices = false;
++                const rs = n * dims;
+                 if (layer + 1 == self.m.layers.len and self.unreadTail()) break; // head(.none) reads none of these rows
+                 if (hc.fuses(self, lw.mlp_hc, n, keep.mlp_hc)) {
+-                    try self.tri.hcWritebackNorm(s.h, s.h, s.pss, s.part, s.inj, s.dummy, s.dummy, lw.mlp_hc.scale.ptr, s.norm, eps, sl.stride, n, dims, streams, 4, 1, 1, sl.count);
++                    try self.tri.hcWritebackNorm(s.h, s.h, s.pss, s.part, s.inj, s.dummy, s.dummy, lw.mlp_hc.scale.ptr, s.norm, eps, rs, n, dims, streams, 4, 1, 1, self.out_slices);
+                     try hc.readoutNative(self, lw.mlp_hc, 0, n);
+                 } else {
+-                    try self.tri.hcWriteback(s.h, s.h, s.pss, s.part, "*fp32", s.inj, s.dummy, "*bf16", s.dummy, "*bf16", sl.stride, n, dims, streams, 4, 1, 1, sl.count);
++                    try self.tri.hcWriteback(s.h, s.h, s.pss, s.part, "*fp32", s.inj, s.dummy, "*bf16", s.dummy, "*bf16", rs, n, dims, streams, 4, 1, 1, self.out_slices);
+                     try self.readoutKeep(lw.mlp_hc, 0, n, keep.mlp_hc);
+                 }
+                 try self.moeBlockKeep(lw, keep);
+@@ -626,4 +620,6 @@ test {
+ 
+ test {
+     // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
++    _ = @import("cuda_single_slice_test.zig");
++    _ = @import("cuda_part_rows_test.zig");
+ }
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index ed69261dce446e19ef0722f13776adab619015c2..f270d65136546a02b947c12b0d57e9dbfe5bea52 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -268,8 +268,6 @@ pub const Scratch = struct {
+     rank_gather: u64 = 0,
+     rank_output: u64 = 0,
+     rank_result: u64 = 0,
+-    /// part's second cap-stride slice is zeros (native lanes write only the first): a writeback adds it once.
+-    part_zero: bool = false,
+     gout: u64 = 0,
+     gxs: u64 = 0,
+     ys: u64 = 0,
+@@ -441,7 +439,6 @@ pub const Scratch = struct {
+         s.rank_result = try s.add(gpa, d, cap * dims * 4);
+         s.part = try s.add(gpa, d, partRows(cap) * dims * 4);
+         try s.bufs.items[s.bufs.items.len - 1].fill8(0, stream.handle);
+-        s.part_zero = true;
+         s.gout = try s.add(gpa, d, cap * gdn.value_dim * 2);
+         s.gxs = try s.add(gpa, d, cap * (gdn.value_dim / 32) * 4);
+         s.ys = try s.add(gpa, d, cap * gdn.value_dim * 4);
+diff --git a/zig/src/families/flashnext/cuda_batch_train.zig b/zig/src/families/flashnext/cuda_batch_train.zig
+index 5e6daf45bc9872b56f428be26dcd21b708d09620..9b0aa314d7ea37bfd5a2fbb5c0e34d4e722e3e15 100644
+--- a/zig/src/families/flashnext/cuda_batch_train.zig
++++ b/zig/src/families/flashnext/cuda_batch_train.zig
+@@ -13,7 +13,6 @@ const kv_heads = wt.kv_heads;
+ const head_dim = wt.head_dim;
+ const out_k = wt.out_k;
+ const nch = wt.nch;
+-const out_sk = wt.out_sk;
+ const state_n = wt.state_n;
+ const ple_layer = wt.ple_layer;
+ const ple_tail_n = wt.ple_tail_n;
+@@ -92,8 +91,8 @@ pub fn spans(comptime Tri: type, p: *batch.Pass(Tri), ids: []const u32, list: []
+             } else {
+                 try p.attnBlockKeep(lw, wt.attnIndex(layer), k);
+             }
+-            if (keep.mix_branch != 0) try p.sumSlices(base.part, keep.mix_branch + sp.at * dims * 2, true, sp.rows * dims, out_sk);
+-            try p.tri.hcWriteback(base.h + sp.at * wide * 2, base.h + sp.at * wide * 2, base.pss + sp.at * pss_n * 4, base.part, "*fp32", base.inj + sp.at * streams * 2, base.dummy, "*bf16", base.dummy, "*bf16", sp.rows * dims, sp.rows, dims, streams, 4, 1, 1, out_sk);
++            if (keep.mix_branch != 0) try p.sumSlices(base.part, keep.mix_branch + sp.at * dims * 2, true, sp.rows * dims, p.out_slices);
++            try p.tri.hcWriteback(base.h + sp.at * wide * 2, base.h + sp.at * wide * 2, base.pss + sp.at * pss_n * 4, base.part, "*fp32", base.inj + sp.at * streams * 2, base.dummy, "*bf16", base.dummy, "*bf16", sp.rows * dims, sp.rows, dims, streams, 4, 1, 1, p.out_slices);
+             p.s = base;
+             p.rows = n;
+         }
+diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
+index 7741393a799cb34ed65ae43ff4d2ef4c635d8402..beb84ed2e7e1f3fddd17455932794bcf8703b2bc 100644
+--- a/zig/src/families/flashnext/cuda_moe_native.zig
++++ b/zig/src/families/flashnext/cuda_moe_native.zig
+@@ -3,7 +3,6 @@ const cuda = @import("cuda");
+ const wt = @import("cuda_prompt_wt.zig");
+ const mixed = @import("cuda_mixed_experts.zig");
+ const nvfp4_tile = @import("cuda_nvfp4_tile.zig");
+-const zs = @import("cuda_zero_slice.zig");
+ const shared = @import("cuda_batch_side.zig");
+ const exchange = @import("cuda_moe_exchange.zig");
+ const Kernels = @import("cuda_batch_kernels.zig").Kernels;
+@@ -17,7 +16,7 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+     if (native.tfq3) |*tl| {
+         const tk = if (self.k.tfq3) |*t| t else return error.UnsupportedQuantization;
+         const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
+-        if (zs.clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
++        if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
+         const side = try shared.fork(self, native, n);
+         const sl: u32 = @intCast(s.slots);
+         try tk.moe(self.stream, tl.layer, s.mixed, dims, s.picks, sl, s.y, sl, n, sl - 1, 0.0, 1, true);
+@@ -30,7 +29,7 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+     const skip: i32 = @intCast(owned.count);
+     const picks = if (native.world == 1) s.picks else try ownPicks(self, s.picks, s.picks_ep, pairs, owned.first, owned.count);
+     const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
+-    if (zs.clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
++    if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
+     const side = try shared.fork(self, native, n);
+     if (native.int4) |q| {
+         // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
+@@ -67,6 +66,11 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+     }
+ }
+ 
++/// One rank's down kernel and sharedScatter write every MoE slot; another rank needs y cleared for the rank sum.
++pub fn clearsY(world: usize, rank: usize) bool {
++    return world != 1 or rank != 0;
++}
++
+ /// `picks` as this rank's expert ids into `out`: its own experts from 0, every other id (and the shared slot) `count`.
+ fn ownPicks(self: anytype, picks: u64, out: u64, pairs: usize, first: usize, count: usize) !u64 {
+     var a: cuda.Args = .{};
+diff --git a/zig/src/families/flashnext/cuda_mtp_head_format_test.zig b/zig/src/families/flashnext/cuda_mtp_head_format_test.zig
+index 91c293917b9e14e1a12a1578ba6c0694324f51f7..fa51f33fb83d917b0347f017b8b9e86d78f7dace 100644
+--- a/zig/src/families/flashnext/cuda_mtp_head_format_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_head_format_test.zig
+@@ -9,7 +9,7 @@ const FakePass = struct {
+     stream: cuda.Stream,
+     s: struct { native_part: u64, dummy: u64 },
+ 
+-    pub fn lane(_: FakePass, _: u64, _: u64, _: anytype, _: u64, _: u64, _: usize, _: usize) !usize {
++    pub fn lane(_: FakePass, _: u64, _: u64, _: anytype, _: u64, _: u64, _: usize, _: usize) !@import("cuda_tiles.zig").Result {
+         return error.LaneNotReached;
+     }
+ };
+diff --git a/zig/src/families/flashnext/cuda_mtp_pieces.zig b/zig/src/families/flashnext/cuda_mtp_pieces.zig
+index 5d099d93316efe6c8431518e6e41016c6d822b97..cf84eb37edc0e19164b323e3bf6139dabfc79444 100644
+--- a/zig/src/families/flashnext/cuda_mtp_pieces.zig
++++ b/zig/src/families/flashnext/cuda_mtp_pieces.zig
+@@ -3,6 +3,7 @@ const std = @import("std");
+ const wt = @import("cuda_prompt_wt.zig");
+ const mtp = @import("cuda_mtp.zig");
+ const sizes = @import("cuda_scratch_sizes.zig");
++const tiles = @import("cuda_tiles.zig");
+ const window_graph = @import("cuda_window_graph.zig");
+ 
+ const dims = wt.dims;
+@@ -41,11 +42,11 @@ pub fn Piece(comptime O: type, comptime P: type) type {
+             }
+             try @import("cuda_media.zig").injectNext(r.d.media, ee.stream.*, ps.ple_keys, r.d.len, m);
+             try t.rmsnorm(ps.ple_keys, hh.norm_e.ptr, ps.mixed, ps.xsm, eps, wide, m, dims, dims);
+-            const esk = try pp.lane(ps.mixed, ps.xsm, hh.fc_e, ps.dummy, ps.part, m, fc_sk);
++            const esk = tiles.count(try pp.lane(ps.mixed, ps.xsm, hh.fc_e, ps.dummy, ps.part, m, fc_sk));
+             try pp.sumSlices(ps.part, ps.branch, true, m * dims, esk);
+             // the hidden branch: the four streams normed as one row, fc_hidden on each stream
+             try t.rmsnorm(r.input, hh.norm_h.ptr, ps.norm, ps.gq, eps, wide, m, wide, wide);
+-            const hsk = try pp.lane(ps.norm, ps.gq, hh.fc_h, ps.dummy, ps.part, streams * m, fc_sk);
++            const hsk = tiles.count(try pp.lane(ps.norm, ps.gq, hh.fc_h, ps.dummy, ps.part, streams * m, fc_sk));
+             try pp.sumSlices(ps.part, ps.ple_gated, true, streams * m * dims, hsk);
+             try t.addStreams(ps.branch, ps.ple_gated, ps.h, m, dims, streams);
+             // the layer: attention over the head's own cache, its experts
+@@ -109,7 +110,7 @@ pub fn Group(comptime O: type, comptime P: type, comptime G: type) type {
+                 try t.embed(ps.ids, ee.table.w.ptr, ee.table.s.ptr, ee.table.b.ptr, ps.ple_keys, dims, streams, tot);
+             }
+             try t.rmsnorm(ps.ple_keys, hh.norm_e.ptr, ps.mixed, ps.xsm, eps, wide, tot, dims, dims);
+-            const esk = try pp.lane(ps.mixed, ps.xsm, hh.fc_e, ps.dummy, ps.part, tot, fc_sk);
++            const esk = tiles.count(try pp.lane(ps.mixed, ps.xsm, hh.fc_e, ps.dummy, ps.part, tot, fc_sk));
+             try pp.sumSlices(ps.part, ps.branch, true, tot * dims, esk);
+             // each lane's rows of main-model streams, side by side (the head reads them as one block of rows)
+             var row0: usize = 0;
+@@ -118,7 +119,7 @@ pub fn Group(comptime O: type, comptime P: type, comptime G: type) type {
+                 row0 += nx.len;
+             }
+             try t.rmsnorm(ps.ple_nrow, hh.norm_h.ptr, ps.norm, ps.gq, eps, wide, tot, wide, wide);
+-            const hsk = try pp.lane(ps.norm, ps.gq, hh.fc_h, ps.dummy, ps.part, streams * tot, fc_sk);
++            const hsk = tiles.count(try pp.lane(ps.norm, ps.gq, hh.fc_h, ps.dummy, ps.part, streams * tot, fc_sk));
+             try pp.sumSlices(ps.part, ps.ple_gated, true, streams * tot * dims, hsk);
+             try t.addStreams(ps.branch, ps.ple_gated, ps.h, tot, dims, streams);
+             try pp.writeback(0, tot);
+diff --git a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+index 6051168cefc383a03514c2f026cacf9be94dad3d..e0a81e470ba06fc577a7192d9d28e6c19cddede6 100644
+--- a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
+@@ -180,9 +180,9 @@ const PiecePass = struct {
+     rows: usize = 0,
+     out_slices: usize = 0,
+ 
+-    pub fn lane(self: *@This(), _: anytype, _: anytype, _: anytype, out: u64, _: anytype, _: anytype, sk: usize) !usize {
++    pub fn lane(self: *@This(), _: anytype, _: anytype, _: anytype, out: u64, _: anytype, _: anytype, sk: usize) !@import("cuda_tiles.zig").Result {
+         if (out == self.dlogits) fill(out, 32, 0x88);
+-        return sk;
++        return if (sk == 1) .rows else .{ .slices = sk };
+     }
+     pub fn sumSlices(_: *@This(), _: anytype, _: anytype, _: anytype, _: anytype, _: anytype) !void {}
+     pub fn writeback(_: *@This(), _: anytype, _: anytype) !void {}
+diff --git a/zig/src/families/flashnext/cuda_part_rows_test.zig b/zig/src/families/flashnext/cuda_part_rows_test.zig
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b60a4cf450dd56e998c88ff33286558de13f894
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_part_rows_test.zig
+@@ -0,0 +1,54 @@
++//! The MTP head's fc_h lane needs its fp32 stream slices in part; part also reserves the second slice the old clear wrote.
++const std = @import("std");
++const sizes = @import("cuda_scratch_sizes.zig");
++const wt = @import("cuda_prompt_wt.zig");
++
++/// partRows as the first 0008 left it: two cap slices, or a legacy lane tile's out_sk slices below 64 rows.
++fn partRowsBefore(cap: usize) usize {
++    return @max(2 * cap, wt.out_sk * @min(cap, 63));
++}
++
++/// The rows part reserves for a lane at sk > 1: the lane's stream slices and the second slice the old clear wrote.
++fn laneRows(streams: usize, piece: usize) usize {
++    return 2 * streams * piece;
++}
++
++/// The head's piece on a pass of `cap` rows, as forwardHeadPieces bounds it: the request, and the pass's half.
++fn pieceOf(request: usize, cap: usize) usize {
++    return @max(@as(usize, 1), @min(request, cap / 2));
++}
++
++test "the MTP head's fc_h lane fits part: the recipe's 1536-row piece at cap 3072 and main's 256 across caps" {
++    // the measured failure: the resume probe's prompt pass (cap 3,072) with the recipe's TF_FLASHNEXT_HEAD_PIECE
++    const cap: usize = 3072;
++    try std.testing.expectEqual(@as(usize, 1536), pieceOf(1536, cap));
++    try std.testing.expectEqual(@as(usize, 6144), partRowsBefore(cap)); // the buffer the labelled build overran
++    const need = laneRows(wt.streams, pieceOf(1536, cap));
++    try std.testing.expectEqual(@as(usize, 12288), need); // 2 x 4 x 1536 rows of dims
++    try std.testing.expect(need > partRowsBefore(cap)); // fails on the first 0008's partRows
++    try std.testing.expect(need <= sizes.partRows(cap)); // holds on the fix
++    try std.testing.expectEqual(@as(usize, 12288), sizes.partRows(cap));
++
++    // main's own 256-row bound, over every cap: the range where the old buffer overruns, computed not assumed
++    var first: usize = 0;
++    var last: usize = 0;
++    var c: usize = 1;
++    while (c <= 4096) : (c += 1) {
++        if (laneRows(wt.streams, pieceOf(256, c)) > partRowsBefore(c)) {
++            if (first == 0) first = c;
++            last = c;
++        }
++        try std.testing.expect(laneRows(wt.streams, pieceOf(256, c)) <= sizes.partRows(c));
++    }
++    try std.testing.expectEqual(@as(usize, 128), first);
++    try std.testing.expectEqual(@as(usize, 1023), last);
++    // the range's own ends: 127 fits the old buffer, and main's 1,024-row cap fills it exactly
++    try std.testing.expect(laneRows(wt.streams, pieceOf(256, 127)) <= partRowsBefore(127));
++    try std.testing.expectEqual(laneRows(wt.streams, pieceOf(256, 1024)), partRowsBefore(1024));
++
++    // the recipe's piece on the caps a serve meets: the head pass's own 32-row floor to the engine's 3,072 chunk
++    for ([_]usize{ 32, 48, 126, 512, 1024, 2048, 3071, 3072, 4096 }) |at| {
++        try std.testing.expect(laneRows(wt.streams, pieceOf(1536, at)) <= sizes.partRows(at));
++    }
++    try std.testing.expectEqual(@as(usize, 504), sizes.partRows(63)); // 8 x 63: the legacy tile's floor unchanged
++}
+diff --git a/zig/src/families/flashnext/cuda_zero_slice_test.zig b/zig/src/families/flashnext/cuda_single_slice_test.zig
+similarity index 54%
+rename from zig/src/families/flashnext/cuda_zero_slice_test.zig
+rename to zig/src/families/flashnext/cuda_single_slice_test.zig
+index cb6266f1d7957f4ced0526fb5b193d34b7d9a7cb..4f2514ee281bbdd3f105a9d356269536e392136e 100644
+--- a/zig/src/families/flashnext/cuda_zero_slice_test.zig
++++ b/zig/src/families/flashnext/cuda_single_slice_test.zig
+@@ -1,10 +1,12 @@
+-//! The zero slice against the old clears: Pass.lane over an emulated part buffer, poisoned, reused across passes.
++//! One reduced fp32 slice against the old slice-plus-zero: Pass.lane writes one slice, clears none, and the
++//! writeback reads that slice alone.
+ const std = @import("std");
+ const cuda = @import("cuda");
+ const wt = @import("cuda_prompt_wt.zig");
+ const parts = @import("cuda_batch_state.zig");
+ const batch = @import("cuda_batch.zig");
+-const zs = @import("cuda_zero_slice.zig");
++const tiles = @import("cuda_tiles.zig");
++const moe_native = @import("cuda_moe_native.zig");
+ 
+ const dims = wt.dims;
+ const cap = 8;
+@@ -66,8 +68,6 @@ const Emu = struct {
+     }
+ };
+ 
+-const Path = enum { old, new };
+-
+ const Rig = struct {
+     d: cuda.Driver,
+     k: parts.Kernels,
+@@ -96,7 +96,6 @@ const Rig = struct {
+         r.s.cap = cap;
+         r.s.part = base;
+         r.s.native_part = base + mem.len * 4;
+-        r.s.part_zero = true;
+         const z: cuda.DeviceBuffer = .{ .d = &r.d, .ptr = 0, .len = 0 };
+         r.native = .{ .w = z, .s = z, .b = z, .n = dims, .k = 2048, .native = cuda.modelopt.bf16Weight(0x2000, dims, 2048) };
+         r.legacy = .{ .w = z, .s = z, .b = z, .n = dims, .k = 2048 };
+@@ -109,88 +108,70 @@ const Rig = struct {
+         return .{ .gpa = std.testing.allocator, .io = undefined, .stream = .{ .d = &r.d, .handle = null }, .tri = {}, .k = &r.k, .s = &r.s, .m = undefined, .seq = undefined, .hooks = undefined };
+     }
+ 
+-    /// One layer's out projection and writeback as cuda_batch.zig's chunk runs them; out: each value's slice sum.
+-    fn layer(r: *Rig, path: Path, n: usize, kept: bool, collective: bool, out: *std.ArrayList(u32)) !void {
+-        var p = r.pass();
+-        p.zero_slices = path == .new and zs.usable(r.s.part_zero, @intFromBool(kept), collective, true);
+-        p.out_slices = try p.lane(0x10, 0x20, r.native, 0, r.s.part, n, wt.out_sk);
+-        try r.writeback(zs.slices(p.zero_slices, cap, n, p.out_slices), n, out);
+-    }
+-
+     /// fn_hc_writeback_slices' branch sum over part: slice 0, then each further slice added in fp32.
+-    fn writeback(r: *Rig, sl: zs.Slices, n: usize, out: *std.ArrayList(u32)) !void {
++    fn writeback(r: *Rig, stride: usize, count: usize, n: usize, out: *std.ArrayList(u32)) !void {
+         _ = r;
+         for (0..n * dims) |i| {
+             var acc: f32 = @bitCast(Emu.mem[i]);
+-            for (1..sl.count) |j| acc += @as(f32, @bitCast(Emu.mem[j * sl.stride + i]));
++            for (1..count) |j| acc += @as(f32, @bitCast(Emu.mem[j * stride + i]));
+             try out.append(std.testing.allocator, @bitCast(acc));
+         }
+     }
+ };
+ 
+-const Step = union(enum) { layer: struct { n: usize, kept: bool = false, collective: bool = false }, mtp: usize, legacy: usize };
+-
+-/// A sequence of passes over one part buffer; `undo`: put the zero slice back after each spending call (the control).
+-fn run(path: Path, steps: []const Step, undo: bool, out: *std.ArrayList(u32)) !usize {
++test "single slice: a native lane at sk > 1 writes one fp32 slice, clears nothing, and reports one" {
+     const a = std.testing.allocator;
+     const mem = try a.alloc(u32, wt.out_sk * cap * dims);
+     defer a.free(mem);
+     @memset(mem, poison);
+-    @memset(mem[cap * dims ..][0 .. cap * dims], 0);
+     var r: Rig = undefined;
+     r.init(mem);
+-    for (steps) |st| switch (st) {
+-        .layer => |l| try r.layer(path, l.n, l.kept, l.collective, out),
+-        .mtp => |m| {
+-            var p = r.pass();
+-            _ = try p.lane(0x10, 0x20, r.native, 0, r.s.part, wt.streams * m, 4);
+-            if (undo) r.s.part_zero = true;
+-        },
+-        .legacy => |m| {
+-            var p = r.pass();
+-            _ = try p.lane(0x10, 0x20, r.legacy, 0, r.s.part, m, 4);
+-            if (undo) r.s.part_zero = true;
+-        },
+-    };
+-    return Emu.memsets;
++    var p = r.pass();
++    const n = 5;
++    const res = try p.lane(0x10, 0x20, r.native, 0, r.s.part, n, wt.out_sk);
++    try std.testing.expectEqual(tiles.Result.reduced, std.meta.activeTag(res));
++    try std.testing.expectEqual(@as(usize, 1), tiles.count(res));
++    try std.testing.expectEqual(@as(usize, 0), Emu.memsets);
++    try std.testing.expectEqual(@as(u32, 1), Emu.writes);
++    var one: std.ArrayList(u32) = .empty;
++    defer one.deinit(a);
++    try r.writeback(n * dims, tiles.count(res), n, &one);
++    for (0..n * dims) |i| try std.testing.expectEqual(Emu.mem[i], one.items[i]);
+ }
+ 
+-fn same(steps: []const Step) !usize {
++test "single slice: the lane tile below 64 rows still writes and reports every slice, and clears nothing" {
+     const a = std.testing.allocator;
+-    var old: std.ArrayList(u32) = .empty;
+-    defer old.deinit(a);
+-    var new: std.ArrayList(u32) = .empty;
+-    defer new.deinit(a);
+-    const cleared = try run(.old, steps, false, &old);
+-    const kept = try run(.new, steps, false, &new);
+-    try std.testing.expectEqualSlices(u32, old.items, new.items);
+-    return cleared - kept;
+-}
+-
+-test "zero slice: native passes at part and full capacity give the old clears' bits and skip their fills" {
+-    try std.testing.expectEqual(@as(usize, 3), try same(&.{ .{ .layer = .{ .n = 3 } }, .{ .layer = .{ .n = cap } }, .{ .layer = .{ .n = 1 } } }));
+-}
+-
+-test "zero slice: an MTP head pass or a legacy lane between native passes spends it, and the old path runs" {
+-    try std.testing.expectEqual(@as(usize, 1), try same(&.{ .{ .layer = .{ .n = 5 } }, .{ .mtp = 3 }, .{ .layer = .{ .n = cap } }, .{ .layer = .{ .n = 2 } } }));
+-    try std.testing.expectEqual(@as(usize, 1), try same(&.{ .{ .layer = .{ .n = cap } }, .{ .legacy = cap / 2 }, .{ .layer = .{ .n = 4 } } }));
++    const mem = try a.alloc(u32, wt.out_sk * cap * dims);
++    defer a.free(mem);
++    @memset(mem, poison);
++    var r: Rig = undefined;
++    r.init(mem);
++    var p = r.pass();
++    const n = 5;
++    const res = try p.lane(0x10, 0x20, r.legacy, 0, r.s.part, n, wt.out_sk);
++    try std.testing.expectEqual(@as(usize, wt.out_sk), tiles.count(res));
++    try std.testing.expectEqual(tiles.Result{ .slices = wt.out_sk }, res);
++    try std.testing.expectEqual(@as(usize, 0), Emu.memsets);
++    try std.testing.expectEqual(@as(u32, wt.out_sk), Emu.writes);
+ }
+ 
+-test "zero slice: a kept branch or two ranks keep the old path; only another rank clears the MoE output" {
+-    try std.testing.expectEqual(@as(usize, 1), try same(&.{ .{ .layer = .{ .n = 4, .kept = true } }, .{ .layer = .{ .n = 4, .collective = true } }, .{ .layer = .{ .n = 4 } } }));
+-    try std.testing.expect(!zs.clearsY(1, 0));
+-    try std.testing.expect(zs.clearsY(2, 0) and zs.clearsY(2, 1));
++test "single slice: the one slice sums to the slice-plus-zero bits, except a negative zero" {
++    const cases = [_]u32{ 0x8000_0000, 0, 0x7fc0_1234, 0x7f80_0000, 0xff80_0000, 0x3f80_0000, 0xbf80_0000, 0x0000_0001, 0x7f7f_ffff };
++    for (cases) |bits| {
++        const one: f32 = @bitCast(bits);
++        const two: f32 = one + @as(f32, 0.0);
++        if (std.math.isNan(one)) {
++            try std.testing.expect(std.math.isNan(two));
++        } else if (bits == 0x8000_0000) {
++            try std.testing.expect(one == two);
++            try std.testing.expectEqual(@as(u32, 0), @as(u32, @bitCast(two)));
++        } else {
++            try std.testing.expectEqual(bits, @as(u32, @bitCast(two)));
++        }
++    }
+ }
+ 
+-test "zero slice control: with the spending calls' invalidation undone, the new path's sums leave the old path's" {
+-    const a = std.testing.allocator;
+-    for ([_][3]Step{ .{ .{ .layer = .{ .n = 5 } }, .{ .mtp = 3 }, .{ .layer = .{ .n = cap } } }, .{ .{ .layer = .{ .n = cap } }, .{ .legacy = cap / 2 }, .{ .layer = .{ .n = 4 } } } }) |steps| {
+-        var old: std.ArrayList(u32) = .empty;
+-        defer old.deinit(a);
+-        var new: std.ArrayList(u32) = .empty;
+-        defer new.deinit(a);
+-        _ = try run(.old, &steps, false, &old);
+-        _ = try run(.new, &steps, true, &new);
+-        try std.testing.expect(!std.mem.eql(u32, old.items, new.items));
+-    }
++test "single slice: only another rank clears the MoE output" {
++    try std.testing.expect(!moe_native.clearsY(1, 0));
++    try std.testing.expect(moe_native.clearsY(2, 0) and moe_native.clearsY(2, 1));
+ }
+diff --git a/zig/src/families/flashnext/cuda_split_lane.zig b/zig/src/families/flashnext/cuda_split_lane.zig
+index 72b35fd3fa9c7a71024440a8198c04138c7c379c..502d8a95546a67bb68cafb57851cb189d4e355a3 100644
+--- a/zig/src/families/flashnext/cuda_split_lane.zig
++++ b/zig/src/families/flashnext/cuda_split_lane.zig
+@@ -1,6 +1,7 @@
+ //! Exact output-column projections: gather BF16 heads, compute full dot products, then gather FP32 outputs.
+ const wt = @import("cuda_prompt_wt.zig");
+ const ops = @import("cuda_batch_ops.zig");
++const tiles = @import("cuda_tiles.zig");
+ const Layer = @import("cuda_prompt_load.zig").Layer;
+ 
+ const dims = wt.dims;
+@@ -10,7 +11,7 @@ const out_sk = wt.out_sk;
+ pub fn out(self: anytype, x: u64, xs: u64, lw: *const Layer) !usize {
+     const s = self.s;
+     const n = self.rows;
+-    const cut = lw.dense_cut orelse return self.lane(x, xs, lw.out, s.dummy, s.part, n, out_sk);
++    const cut = lw.dense_cut orelse return tiles.count(try self.lane(x, xs, lw.out, s.dummy, s.part, n, out_sk));
+     const native = lw.out.native orelse return error.UnexpectedTensor;
+     const c = self.m.collective orelse return error.TensorParallelUnavailable;
+     if (n == 0 or n > s.cap or !lw.heads.eql(.half) or cut.width() != dims / 2 or
+diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
+index facf5af700e8ed5b1345c0f7f55386407b7cb6c7..d71654a7dc415a62b9668b392b6996d1191ec707 100644
+--- a/zig/src/families/flashnext/cuda_split_lane_test.zig
++++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
+@@ -6,6 +6,7 @@ const wt = @import("cuda_prompt_wt.zig");
+ const parts = @import("cuda_batch_state.zig");
+ const batch = @import("cuda_batch.zig");
+ const split_lane = @import("cuda_split_lane.zig");
++const tiles = @import("cuda_tiles.zig");
+ const Layer = @import("cuda_prompt_load.zig").Layer;
+ const Cut = @import("cuda_modelopt_experts.zig").Cut;
+ const Collective = @import("cuda_collective.zig").Collective;
+@@ -115,7 +116,6 @@ const Rig = struct {
+         r.s.part = part_at;
+         r.s.native_part = native_part_at;
+         r.s.dummy = 0x99;
+-        r.s.part_zero = true;
+         r.s.rank_input = 0x5000_0000;
+         r.s.rank_gather = 0x6000_0000;
+         r.s.rank_output = 0x7000_0000;
+@@ -217,7 +217,7 @@ test "split out lane: an unsplit layer launches exactly what Pass.lane launches,
+         const lw = r.layer(out_k, native, null);
+         var p = r.pass(n, collective);
+         Rec.n = 0;
+-        const lane_slices = try p.lane(x_at, 0x20, lw.out, r.s.dummy, r.s.part, n, wt.out_sk);
++        const lane_slices = tiles.count(try p.lane(x_at, 0x20, lw.out, r.s.dummy, r.s.part, n, wt.out_sk));
+         const count = Rec.n;
+         @memcpy(want[0..count], recorded());
+         Rec.n = 0;
+diff --git a/zig/src/families/flashnext/cuda_tiles.zig b/zig/src/families/flashnext/cuda_tiles.zig
+index 11c3525e36b6106fe857ae925b74f2533e8f4707..e81217da07c880890af2afd5120117c01f05781b 100644
+--- a/zig/src/families/flashnext/cuda_tiles.zig
++++ b/zig/src/families/flashnext/cuda_tiles.zig
+@@ -32,18 +32,34 @@ fn sweepOf(m: usize, bm: usize, k: usize) usize {
+     return @max(@as(usize, 1), @min(cdiv(m, bm), (12 << 20) / (bm * k * 2)));
+ }
+ 
++/// What a matmul left: the bf16 rows in `out`, or the fp32 slices in `part` a caller reduces.
++pub const Result = union(enum) {
++    /// sk == 1: the rows are bf16 in `out`, nothing to reduce.
++    rows,
++    /// The lane reduced its own K slices into `part`'s first slice: one slice read, nothing written beside it.
++    reduced,
++    /// `part`'s `sk` fp32 slices, one a K slice, added in order.
++    slices: usize,
++};
++
++/// The fp32 slices a caller reduces in `part`: one for a reduced lane or a folded tile, `sk` for the lane tile.
++pub fn count(r: Result) usize {
++    return switch (r) {
++        .rows, .reduced => 1,
++        .slices => |n| n,
++    };
++}
++
+ /// x [m, k] times w: the native lane (the relaxed prompt tile on prompt rows), or the 16-row/prompt tiles.
+-pub fn matmul(k: *const Kernels, stream: cuda.Stream, x: u64, xs: u64, w: Q4, out: u64, part: u64, native_part: u64, m: usize, sk: usize, prompt: bool) !usize {
++pub fn matmul(k: *const Kernels, stream: cuda.Stream, x: u64, xs: u64, w: Q4, out: u64, part: u64, native_part: u64, m: usize, sk: usize, prompt: bool) !Result {
+     if (w.native) |native| {
+         if (sk == 1) {
+             if (prompt) try k.native_lane.matmulPrompt(stream, x, w.k, m, native, out, .bf16, native_part) else try k.nativeMatmul(stream, x, w.k, m, native, out, native_part, .bf16);
+-            return 1;
++            return .rows;
+         }
+-        // the native lane has reduced its own slices: that slice and one zero slice give the old sums' bits (-0 to +0)
++        // the native lane reduces its own K slices into one fp32 slice: the caller reads that slice alone
+         if (prompt) try k.native_lane.matmulPrompt(stream, x, w.k, m, native, part, .f32, native_part) else try k.nativeMatmul(stream, x, w.k, m, native, part, native_part, .f32);
+-        const bytes = m * w.n * 4;
+-        try stream.d.check(stream.d.api.cuMemsetD8Async(part + bytes, 0, bytes, stream.handle), "cuMemsetD8Async");
+-        return 2;
++        return .reduced;
+     }
+     // from 64 rows the prompt tile (flashnext_fact.cu), bit for bit the 16-row lane tile
+     const big = m >= 64;
+@@ -57,7 +73,7 @@ pub fn matmul(k: *const Kernels, stream: cuda.Stream, x: u64, xs: u64, w: Q4, ou
+     const shared: u32 = if (big) tk.fact_smem else qmm_smem;
+     const z: usize = if (fold) 1 else sk;
+     try cuda.launch.launch(f, .{ .grid = .{ .x = @intCast(cdiv(m, bm) * cdiv(w.n, bn)), .z = @intCast(z) }, .block = .{ .x = if (big) 256 else 128 }, .shared = shared }, stream, &a);
+-    return z;
++    return if (fold) .reduced else Result{ .slices = sk };
+ }
+ 
+ /// Rows [r0, r0 + n)'s read-out on flashnext_hcf.cu: down with its K slices folded, the reduce, up in bf16, the mix.
+diff --git a/zig/src/families/flashnext/cuda_zero_slice.zig b/zig/src/families/flashnext/cuda_zero_slice.zig
+deleted file mode 100644
+index 17e91dc66fa7ccb81c604af985ca15e23a2f981c..0000000000000000000000000000000000000000
+--- a/zig/src/families/flashnext/cuda_zero_slice.zig
++++ /dev/null
+@@ -1,42 +0,0 @@
+-//! Part's cap-stride zero slice: a one-rank native out projection's writeback adds it once, not sk - 1 cleared slices.
+-const cuda = @import("cuda");
+-const wt = @import("cuda_prompt_wt.zig");
+-const parts = @import("cuda_batch_state.zig");
+-
+-const dims = wt.dims;
+-
+-/// A lane write into part that reaches the zero slice: a legacy tile's slices, or a native slice past cap rows.
+-pub fn spends(native: bool, sk: usize, m: usize, n: usize, cap: usize) bool {
+-    return sk > 1 and (!native or m * n > cap * dims);
+-}
+-
+-/// Pass.lane into s.part: spends the zero slice as it must; `zero` and native: one slice, no clears (1), else null.
+-pub fn lane(k: *const parts.Kernels, stream: cuda.Stream, s: *parts.Scratch, zero: bool, x: u64, w: wt.Q4, part: u64, m: usize, sk: usize) !?usize {
+-    if (part != s.part) return null;
+-    if (spends(w.native != null, sk, m, w.n, s.cap)) s.part_zero = false;
+-    const native = w.native orelse return null;
+-    if (!zero or sk == 1) return null;
+-    try k.nativeMatmul(stream, x, w.k, m, native, part, s.native_part, .f32);
+-    return 1;
+-}
+-
+-/// A layer's out projection may skip its clears: the zero slice intact, nothing kept, one rank, a native projection.
+-pub fn usable(intact: bool, mix_branch: u64, collective: bool, native_out: bool) bool {
+-    return intact and mix_branch == 0 and !collective and native_out;
+-}
+-
+-pub const Slices = struct { stride: usize, count: usize };
+-
+-/// The layer writeback's slices of part: the projection's and the zero slice at cap rows, else its own at n rows.
+-pub fn slices(zero: bool, cap: usize, n: usize, out_slices: usize) Slices {
+-    return if (zero) .{ .stride = cap * dims, .count = 2 } else .{ .stride = n * dims, .count = out_slices };
+-}
+-
+-/// One rank's down kernel and sharedScatter write every MoE slot; another rank needs y cleared for the rank sum.
+-pub fn clearsY(world: usize, rank: usize) bool {
+-    return world != 1 or rank != 0;
+-}
+-
+-test {
+-    _ = @import("cuda_zero_slice_test.zig");
+-}

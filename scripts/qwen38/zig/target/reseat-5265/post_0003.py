@@ -1,0 +1,6 @@
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import edit
+t = edit.Tree(sys.argv[1])
+edit.kv8_stubs(t, "zig/src/families/flashnext/cuda_mtp_prefill_test.zig", 14, 14, 10)
+t.done()

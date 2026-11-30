@@ -1,0 +1,25 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e449b5e96b9958f91d0b5f5f881a963533ac41d2..9c94e787164890bc7270a446634ca4bd44a15f51 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -26,6 +26,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
+ 
+ - Flash Next on CUDA: the relaxed 128 x 128 prompt tile also runs as a two-stage, two-blocks-an-SM variant (`TF_FLASHNEXT_PROMPT_GEMM2=1`) with the same arithmetic and bits: one block's output stores and pipeline fill overlap the other block's K loop (#9999).
+ 
++- Flash Next on CUDA: the MTP draft head's rows load as 4-bit affine rows by default, like the GLM family's head, with `TF_FLASHNEXT_DRAFT_HEAD=bf16` for the exact rows (#9999).
++
+ - CUDA: an int4 W4A16 kernel serves GPTQ group-128 routed experts and the LM head (#4183). Thanks @BadAd84.
+ 
+ - Flash Next on CUDA, TP=2: plain decode stages its inputs before graph capture and before every replay, and frees its decode graph before aborting the NCCL communicator (fixes #2974).
+diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
+index 638b772be1f450ce68aa404a20eeb661ccd2f756..5f2551650ce5bfa2c533afd89cf71aa14afbfa16 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draft.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
+@@ -437,3 +437,7 @@ test "the saved pieces follow one another at the model's heads, and the spares h
+         try std.testing.expectEqual(saved[1], Draft.Layout.of(.half).saved);
+     }
+ }
++
++test "the draft head's rows are 4-bit unless the environment asks for the exact rows" {
++    try std.testing.expectEqual(.affine4, @import("cuda_mtp_load.zig").default_mode);
++}

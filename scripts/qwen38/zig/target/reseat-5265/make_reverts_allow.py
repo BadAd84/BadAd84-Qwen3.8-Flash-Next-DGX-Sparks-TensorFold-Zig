@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Writes patches/main-b25ea98de-r5-dev/REVERTS.allow from `check-patch-reverts.py --raw`: one reason per finding,
+each naming the hunk of this series that explains it. A finding no rule covers stays unexplained and the script fails."""
+import re, sys, os
+raw, out = sys.argv[1], sys.argv[2]
+R = []
+def rule(patch, base, pat, why): R.append((patch, base, re.compile(pat), why))
+PG = "0015 gives the fp8 attention entry points a trailing `pg: Pg` page-table argument (and a paged kernel variant), so the signature or call line is rewritten with it appended"
+rule("0002", "engine.zig", r".", "the lone copy ramp moved into `win.rampCopy(e, s, p.recalled, own_kept, own)` (0002's windows.zig hunk), which keeps the `e.alone` test and the same doubling")
+rule("0002", "proposer.zig", r".", "the suffix lookup is kept inside `if (s.index.get(key)) |list|` (0002's proposer.zig hunk) so a miss can go on to resyncFrom")
+rule("0003", "cuda_glue.zig", r"prep_paged|chunks_ahead|chunks_one|paged else f", "0003's attnChunksOn / attnPrepOn hunks: the paged-or-plain kernel choice and the launch moved into the shared helper, which the fp8 cache's kernels call too")
+rule("0003", "cuda_lanes_load.zig", r".", "0003's streamBytes hunk: the per-stream bytes (own sequence, MTP head, drafts at tp 2, vision) moved into streamBytes, which prices the same parts by the cache's format")
+rule("0003", "cuda_media.zig", r".", "0003's View.attn hunk: the paged-or-plain choice moved in front of attnWith")
+rule("0003", "cuda_snap.zig", r"pub fn order", "0003's cuda_snap.zig hunk: `order` is now `orderFor(format, ...)` returning the named type Order")
+rule("0004", "cuda_batch.zig", r"thread = null", "0004's gather_log hunk: `thread = try gather_log.join(thread, ...)` joins the thread and returns null")
+rule("0004", "environment_test.zig", r"TF_MTP_BITS", "zig fmt realignment of the bad-value table: the line is still in the file at environment_test.zig:96")
+rule("0005", "cuda_tiles.zig", r"nativeMatmul", "0005 puts the same call as the else branch of the prompt-tile choice on one line (`if (prompt) ...matmulPrompt(...) else try k.nativeMatmul(...)`)")
+rule("0006", "qmmf.cu", r".", "0006's TF_PROMPT_MX macro hunk: the two launch lines are one macro taking a MINB argument; the instances keep their tile and add the trailing 1, and the two-stage twin is added beside them")
+rule("0006", "qmmf_prompt_records.zig", r".", "0006's mxRecord hunk: the records list is rebuilt with the two-stage records added")
+rule("0006", "qmmf.zig", r".", "0006's mx2 hunk: the prompt tile's shared bytes are split into prompt_mx_stage, and the launch picks prompt_mx2 / prompt_mx2_shared when mx2_tile")
+rule("0008", "cuda_mtp_ops.zig", r"pss_n", "0008 imports the knobs module at the same place; pss_n is still referenced as mtp.pss_n where it is used")
+rule("0008", "contract_flashnext_wbnorm.zig", r".", "0008's wbnorm contract hunk: the rule and replaces strings gain a mode == .moe_sh arm and keep the old text as the else arm")
+rule("0012", "cuda_ple_cache.zig", r"direct_io.File.open", "0012's hunk: `f.* = if (direct) try direct_io.File.open(p) else try direct_io.File.openBuffered(p)`; direct stays the open mode")
+rule("0015", "flashnext_attn.cu", r".", "0015's paged fp8 hunk in flashnext_attn.cu: the fp8 store and tile staging are templated on PAGED (kv8_store_row<PAGED>, stage_kv8_tile<PAGED>), so the contiguous-only assertion and calls are replaced")
+rule("0015", "flashnext_kv8.cuh", r".", "0015's paged fp8 hunk in flashnext_kv8.cuh: stage_kv8_tile reads a key's page and slot (key_page, key_slot) when PAGED, else the old contiguous slot")
+rule("0015", "flashnext_kv8_pending.zig", r"regs", "0015 re-measured the paged fp8 kernels' register count (96 to 80), as the added `.regs = 80` lines")
+rule("0015", "cuda_images.zig", r".", "0015 adds prep8_paged to Vision and View beside prep8; the load and init lines carry the added field")
+rule("0015", "cuda_media.zig", r".", "0015 adds prep8_paged to View beside prep8; attnKv8 takes pg and picks the paged kernel")
+rule("0015", "cuda_lanes_explain.zig", r"Fp8KvUnsupported", "0015's refusal text no longer lists the KV pages: fp8 now runs with them (same error, shorter text)")
+rule("0015", "cuda_lanes_load.zig", r"Fp8KvUnsupported", "0015 lets fp8 caches run with KV pages, so the page_tokens and kv8 refusal is removed on purpose; `--kv-cache fp8` with pages is the feature")
+rule("0015", "cuda_lanes_load.zig", r"vision = try images", "0015 passes the paged fp8 prep function to Vision.load as an added argument")
+rule("0015", "cuda_lanes_load.zig", r"seqBytes", "0015's seqBytesOf(kv, ...) prices the pages by the cache's format, replacing the bf16-only seqBytesPaged calls")
+rule("0015", "cuda_pages.zig", r".", "0015's cuda_pages.zig hunk: row bytes come from the cache's format (kv.keyRow / valueRow / kvRow) and pageBytesOf(kv, ...) replaces the bf16 layer bytes")
+rule("0015", "cuda_snap.zig", r"attnBytes", "0015's tail(n, format) prices the state's attention caches by their format instead of bf16")
+rule("0015", "cuda_glue.zig", r"return attn\w+On\(g\.f\.\w+_kv8", PG + "; the return picks the `_kv8_paged` kernel when pg.pt != 0")
+rule("0015", r"cuda_(batch|batch_cache|glue|launch|mtp_prefill_test|paging_batch_test)\.zig|flashnext_kv8_tests\.zig", r"Kv8", PG)
+rule("0016", "qmmf_body.cuh", r"warp_tiles", "0016's warp_load / warp_decode split: the Q12 body loads the group's raw blocks and decodes them separately, replacing the one warp_tiles call")
+rule("0016", "qmmf_q12.cuh", r".", "0016 replaces warp_tiles with warp_load (loads all NT blocks of a group) and the separate warp_decode; each removed line has its load or decode counterpart there")
+rule("0018", "cuda_knobs.zig", r"HEAD_PIECE", "0018 keeps the read with its default 256 and checks the value against head_piece_max (cuda_scratch_sizes.zig) before returning it")
+rule("0021", "cuda_config.zig", r"modelopt", "0021's config hunk: the modelopt arm also accepts a GPTQ quantization_config for the int4 checkpoint")
+rule("0021", "cuda_mixed_experts.zig", r"free", "0021's int4 hunk: free() frees the int4 experts when present, else the routed ones; the errdefer is rebuilt around the two-way load")
+rule("0021", "environment_flashnext_test.zig", r"007", "0021's hunk keeps the leading-zeros case but derives the value from the rule's own bounds (inside = 7 or r.max)")
+rule("0023", "cuda_disk.zig", r".", "0023's format-aware image hunk: attention takes the cache format (.bf16 for the MTP head) and copyable(c, st) compares st.kv with the engine's format instead of refusing every non-bf16 state")
+rule("0023", "cuda_kept.zig", r"copyable", "0023 passes the target to copyable: `V.copyable(t, st)`")
+rule("0024", "prompt_cache.zig", r"s.find", "0024's hunk keeps the find and adds the rewind-state check (keptNear's rule) after it: the call is the first line of the new `ram` expression")
+rule("0034", "cuda_cache_capacity_test.zig", r"named8.copied", "0034's capacity hunk: the 6 GiB minus eight copies' bytes is now asserted on `.kept`, and `.copied` is 0")
+rule("0041", "qmmf.zig", r"band", "0041's prompt_ks hunk: band is `if (ks and prompt_ks_group != 0) prompt_ks_group else @max(1, @min(rows_t, ...))`, the old expression is the else arm")
+rule("0042", r"cuda_(batch|batch_state|batch_train|moe_native|mtp_head_format_test|mtp_prefill_test|single_slice_test|split_lane_test|tiles)\.zig", r".", "0042 removes upstream's zero-slice module (cuda_zero_slice.zig, part_zero, zero_slices, out_sk) and has the lane return one reduced slice as tiles.Result (RECORD.md, Partly absorbed); the test file cuda_zero_slice_test.zig is renamed cuda_single_slice_test.zig and rewritten for it")
+rule("0046", "cuda.zig", r"b.step", "0046 rewrites the two build step descriptions to list the new tests (same step names)")
+rule("0046", "cuda_int4.zig", r"Mat = struct", "0046 adds the `pad: ?Pad = null` field to Mat; the rest of the line is unchanged")
+rule("0046", "cuda_int4.zig", r"head_mt", "0046's denseTiles(k.head_mt, rows) replaces the inline row-tile choice and keeps the same rule")
+rule("0046", "cuda_int4_load.zig", r".", "0046's chunked expert loader hunk: the per-expert staging buffers become chunk-sized (staged_experts) and the packing and uploads go through packChunk(...) per chunk")
+rule("0046", "cuda_mtp_load.zig", r".", "0046's draft-head hunk: the int4 branch is preceded by the DraftHeadNotInt4 refusal and uses the int4_load alias")
+rule("0048", "cuda_batch.zig", r"moeRunPromptAware", "0048 passes the new `forked` argument and binds the experts as `native`: `if (native) |*x| return hc.moeRunPromptAware(self, x, ..., forked)`")
+rule("0048", "cuda_batch_hc.zig", r"moeRun|moe_native", "0048 adds the `forked` parameter to moeRunPromptAware and passes it to cuda_moe_native.run")
+rule("0048", "cuda_mixed_experts.zig", r"return \.\{", "0048 formats the struct literal over several lines when it adds a field; every field stays")
+rule("0048", "environment_flashnext_test.zig", r"50 settings|32, 12, 1, 5", "0048 adds one integer setting: the table count is 51 (32, 13, 1, 5)")
+rule("0042", "cuda_zero_slice.zig", r".", "0042 deletes upstream's cuda_zero_slice.zig whole (the file's own lines are the findings); its job, one slice for a native out projection, is done by the lane returning tiles.Result (cuda_tiles.zig hunk), and its test file is renamed cuda_single_slice_test.zig")
+n = 0
+with open(out, "w") as o:
+    o.write("# Reviewed findings of scripts/check-patch-reverts.py for this series, written from scratch for b25ea98de (no line copied from another package):\n# patch, path, the stripped line, why it is right (the hunk of this series that explains it). Tab-separated.\n")
+    for line in open(raw, encoding="utf-8"):
+        num, path, s, _ = line.rstrip("\n").split("\t")
+        why = next((w for p, b, pat, w in R if p == num and re.search(b, os.path.basename(path)) and pat.search(s)), None)
+        if why is None:
+            print("NO RULE", num, path, s[:100]); n += 1; continue
+        o.write(f"{num}\t{path}\t{s}\t{why}\n")
+sys.exit(1 if n else 0)

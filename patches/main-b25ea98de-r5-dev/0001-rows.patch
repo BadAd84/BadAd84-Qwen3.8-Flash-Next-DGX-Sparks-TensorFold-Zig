@@ -1,0 +1,39 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8e0471b3aa1a27bcc189cf41351f0ec36af59065..317fe2c81060567f50c86c9ce006c286ad1c7a9c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
+ 
+ ## Unreleased
+ 
++- Flash Next on CUDA: a lone stream's copy window grows past the MTP chain's drafts to the boot self-check's largest row-exact width (#9999); on GB10 that is 48 rows against the 32-row upstream default, and a verify window carrying a pending-row log takes the row-by-row DeltaNet path, which the fused kernel it replaced does not serve.
++
+ - CUDA: an int4 W4A16 kernel serves GPTQ group-128 routed experts and the LM head (#4183). Thanks @BadAd84.
+ 
+ - Flash Next on CUDA, TP=2: plain decode stages its inputs before graph capture and before every replay, and frees its decode graph before aborting the NCCL communicator (fixes #2974).
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index 0e28ea83b2d9cdf503846ce7761b51603fdf860b..49b6fe47778c059d012d27ededfcb23dee88c848 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -17,7 +17,7 @@ const Env = struct {
+ test "environment: every strict reader refuses bad text before opening a model, naming value and accepted forms" {
+     for (e.rules) |r| {
+         try t.expectEqual(@as(?u64, null), try e.parse(r.name, null));
+-        const bad: []const []const u8 = if (r.kind == .path) &.{ "key\nfile", "key\x1b[2Kfile", "\x7f" } else if (r.kind == .names) &.{ "a,b,c", ",", "1\nwrong" } else if (e.isReal(r.kind)) &.{ "typo", "nan", "-inf", "1\nwrong" } else &.{ "typo", "-1", "18446744073709551616", "1\nwrong" };
++        const bad: []const []const u8 = if (r.kind == .path) &.{ "key\nfile", "key\x1b[2Kfile", "\x7f" } else if (r.kind == .text) &.{ "a\tb", "bad\x7f" } else if (r.kind == .names) &.{ "a,b,c", ",", "1\nwrong" } else if (e.isReal(r.kind)) &.{ "typo", "nan", "-inf", "1\nwrong" } else &.{ "typo", "-1", "18446744073709551616", "1\nwrong" };
+         for (bad) |raw| {
+             try t.expectError(error.InvalidEnvironment, e.parse(r.name, raw));
+             const why = (try e.refusal(a, Env{ .name = r.name, .raw = raw }, all)).?;
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 51b55f27572b42a7623c684bf274d1579b2f393d..336cd76249af37e319625e46214bfdfc9ddab85c 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -98,6 +98,8 @@ pub const valid = [_]Case{
+     .{ .name = "TF_DRAFT_NODES", .raw = "0", .n = 0 },
+     .{ .name = "TF_DRAFT_NODES", .raw = "64", .n = 64 },
+     .{ .name = "TF_QMMF_HALF_BELOW", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_WINDOW_CHECK", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_WINDOW_CHECK", .raw = "1", .n = 1 },
+     .{ .name = "TF_QMMF_HALF_BN", .raw = "0", .n = 0 },
+     .{ .name = "TF_QMMF_HALF_BN", .raw = "1", .n = 1 },
+     .{ .name = "TF_HY4_MEM_FLOOR_GIB", .raw = "10", .n = 10 },
