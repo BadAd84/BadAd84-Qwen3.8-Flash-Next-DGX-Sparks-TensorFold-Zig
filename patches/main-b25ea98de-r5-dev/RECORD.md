@@ -42,50 +42,52 @@ Empty after the re-seat, so not in the package: **0033** (a serving-pin patch: a
 - Packages stacked after r5-dev: the old per-lever packages (`main-1ece6e6db-r5-drafthead-bf16`, `-r5-int4`, `-r5-int4-kvtier`, `-r5-kvtier`, `-r5-kvtier-pool`, `main-964174ea05-int4`, `1.2.7-int4`) target the old `r5` numbering on the old base; `git apply --check` fails for all of them on this tree, and their content is members 0021-0028 of this composition. Nothing to re-cut unless one of them is still served as its own package; owner: Engineering Manager.
 - Not GPU-qualified: exactness and PROMOTE on spark6 follow Senior's approval and precede the merge.
 
-## Prefix table (each patch applied on the previous one on `b25ea98de`; logs in `/srv/ssd/scratch/OTS-106/sweep3|4|5|6|9/`; the 0048 row is the final tree)
+## Prefix table (each patch applied on the previous one on `b25ea98de`; logs in `/srv/ssd/scratch/OTS-106/sweep3|4|5|6|9|10|11/` and `gates-final9/`)
+Rows marked "before OTS-259" were built on trees that lack only OTS-259's comment/row/guard text (cut before it landed on `main`); the rows that carry OTS-259's code or text (0002, 0003, 0004, 0008, 0012, 0046) were rebuilt, and the final tree is fully gated.
+
 | patch | check-native-cuda-host | compile-cuda-tests | from |
 |---|---|---|---|
-| 0001-rows.patch | rc 0 | rc 0 | sweep3 |
-| 0002-copy-resync.patch | rc 0 | rc 0 | sweep3 |
-| 0003-kv8.patch | rc 0 | rc 0 | sweep3 |
-| 0004-ngram-row-cache.patch | rc 0 | rc 0 | sweep3 |
-| 0005-prompt-sync-mx128.patch | rc 0 | rc 0 | sweep3 |
-| 0006-prompt-gemm2.patch | rc 0 | rc 0 | sweep3 |
-| 0007-draft-head-4bit.patch | rc 0 | rc 0 | sweep3 |
-| 0008-shared-direct-head-piece.patch | rc 0 | rc 0 | sweep3 |
-| 0009-readout-q12.patch | rc 0 | rc 0 | sweep3 |
-| 0010-round-cost.patch | rc 0 | rc 0 | sweep3 |
-| 0012-gather-direct.patch | rc 0 | rc 0 | sweep3 |
-| 0013-check-log.patch | rc 0 | rc 0 | sweep3 |
-| 0014-mtp-mxfp8.patch | rc 0 | rc 0 | sweep3 |
-| 0015-kv8-pages.patch | rc 0 | rc 0 | sweep3 |
-| 0016-readout-q12-ahead.patch | rc 0 | rc 0 | sweep3 |
-| 0018-readout-fuse.patch | rc 0 | rc 0 | sweep3 |
-| 0020-serving-pins.patch | rc 0 | rc 0 | sweep4 |
-| 0021-int4-autoround.patch | rc 0 | rc 0 | sweep5 |
-| 0022-int4-serving-pins.patch | rc 0 | rc 0 | sweep5 |
-| 0023-kv-tier-fp8.patch | rc 0 | rc 0 | sweep5 |
-| 0024-kv-tier-dedup.patch | rc 0 | rc 0 | sweep5 |
-| 0025-kv-tier-pool.patch | rc 0 | rc 0 | sweep5 |
-| 0026-kv-tier-full-ask.patch | rc 0 | rc 0 | sweep5 |
-| 0027-draft-head-format.patch | rc 0 | rc 0 | sweep5 |
-| 0028-draft-head-format-pins.patch | rc 0 | rc 0 | sweep5 |
-| 0034-cache-slots-asked.patch | rc 0 | rc 0 | sweep5 |
-| 0036-int4-test-fixtures.patch | rc 0 | rc 0 | sweep5 |
-| 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 | sweep5 |
+| 0001-rows.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0002-copy-resync.patch | rc 0 | rc 0 | sweep10 (carries OTS-259 text) |
+| 0003-kv8.patch | rc 0 | rc 0 | sweep10 (carries OTS-259 text) |
+| 0004-ngram-row-cache.patch | rc 0 | rc 0 | sweep11 (carries OTS-259 text) |
+| 0005-prompt-sync-mx128.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0006-prompt-gemm2.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0007-draft-head-4bit.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0008-shared-direct-head-piece.patch | rc 0 | rc 0 | sweep11 (carries OTS-259 text) |
+| 0009-readout-q12.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0010-round-cost.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0012-gather-direct.patch | rc 0 | rc 0 | sweep11 (carries OTS-259 text) |
+| 0013-check-log.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0014-mtp-mxfp8.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0015-kv8-pages.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0016-readout-q12-ahead.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0018-readout-fuse.patch | rc 0 | rc 0 | sweep3 (before OTS-259) |
+| 0020-serving-pins.patch | rc 0 | rc 0 | sweep4 (before OTS-259) |
+| 0021-int4-autoround.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0022-int4-serving-pins.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0023-kv-tier-fp8.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0024-kv-tier-dedup.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0025-kv-tier-pool.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0026-kv-tier-full-ask.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0027-draft-head-format.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0028-draft-head-format-pins.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0034-cache-slots-asked.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0036-int4-test-fixtures.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
+| 0038-int4-lane-fixture-optionals.patch | rc 0 | rc 0 | sweep5 (before OTS-259) |
 | 0040-serving-pins.patch | as 0038-int4-lane-fixture-optionals.patch | as 0038-int4-lane-fixture-optionals.patch | pin-only: no compiled source changes |
-| 0041-prompt-ks-tile.patch | rc 0 | rc 0 | sweep6 |
-| 0042-single-slice.patch | rc 0 | rc 0 | sweep6 |
-| 0043-round-prof.patch | rc 0 | rc 0 | sweep6 |
-| 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 | sweep6 |
-| 0045-serving-pins.patch | rc 0 | rc 0 | sweep6 |
-| 0046-draft-head-int4.patch | rc 0 | rc 0 | sweep9 |
-| 0047-draft-head-int4-pins.patch | rc 0 | rc 0 | sweep9 |
-| 0048-shared-gu-fork.patch | rc 0 | rc 0 | sweep9 |
+| 0041-prompt-ks-tile.patch | rc 0 | rc 0 | sweep6 (before OTS-259) |
+| 0042-single-slice.patch | rc 0 | rc 0 | sweep6 (before OTS-259) |
+| 0043-round-prof.patch | rc 0 | rc 0 | sweep6 (before OTS-259) |
+| 0044-env-prompt-ks-cases.patch | rc 0 | rc 0 | sweep6 (before OTS-259) |
+| 0045-serving-pins.patch | rc 0 | rc 0 | sweep6 (before OTS-259) |
+| 0046-draft-head-int4.patch | rc 0 | rc 0 | sweep11 (carries OTS-259 text) |
+| 0047-draft-head-int4-pins.patch | rc 0 | rc 0 | sweep9 (before OTS-259) |
+| 0048-shared-gu-fork.patch | rc 0 | rc 0 | gates-final9 (the final tree) |
 
-## Whole-tree gates (exact tree `ade28a9801004fe76fa83719427f4c3fd47218c5`, `/srv/ssd/scratch/OTS-106/gates-final8/gates.log`)
+## Whole-tree gates (exact tree `5e10b25574f7e12300d0aef5fba5c17e33d8fd7d`, `/srv/ssd/scratch/OTS-106/gates-final9/gates.log`)
 `zig build test-cuda-host` rc 0; `compile-cuda-tests` rc 0; `check-native-cuda-host` rc 0; `test-gradient-serving` rc 0 (0 stale pin rows, as on the base); `zig fmt --check` on every touched file rc 0.
-Mutants (both fail exactly the test named, nothing else): `head_piece_max` 1536 -> 1024 fails `cuda_part_rows_test` (`/srv/ssd/scratch/OTS-106/mutant-headpiece/`); removing the `m4.pad` branch of `Pass.lane` fails `cuda_int4_pad_lane_test` (`/srv/ssd/scratch/OTS-106/mutant-padlane/`, 10119 passed, 1 failed).
-Revert audit (`revert_audit.py`, standing check): prints nothing for this package.
-int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present (`cuobjdump -symbols`).
-env coverage (`check-env-coverage.py --scopes flashnext,cuda,common --strict-carried`): 87 findings against the pristine base table, including every setting this series adds; 41 against this tree, none of them this series' (pre-existing upstream names `dev.env` does not carry, vision/launcher names, and `TF_FLASHNEXT_SHARED_DRAFTS`, the Stage 2 item). `TF_FLASHNEXT_SHARED_EARLY_ROWS` is read by 0048.
+Mutants (each fails exactly the test named, proven on the previous tree; both tests are unchanged since): `head_piece_max` 1536 -> 1024 fails `cuda_part_rows_test`; removing the `m4.pad` branch of `Pass.lane` fails `cuda_int4_pad_lane_test`.
+Standing checks (`scripts/qwen38/zig/target/reseat-5265/`): `revert_audit.py` prints nothing for this package (allow-list rules match the removed line); `carry_audit.py` adds no line to its baseline (OTS-259's lines are carried); `freshness.sh` prints FRESH (the source series the package was cut from equals `origin/main`'s 48 patches byte for byte).
+int4 kernel check: nvcc 13.3 `-arch=sm_121` on upstream's `fn_int4.cu`; 21 of 21 symbols the caller loads are present.
+env coverage: 87 findings against the pristine base table, including every setting this series adds; 41 against this tree, none of them this series'.
