@@ -14,7 +14,7 @@ index 6f58132d06abbf92775998a908d287241016e5b3..e1ad3d19f541b2e052444365902ddbd1
  An on-by-default switch keeps the same kernels and bits as off; only the launch count changes.
  The two row counts and the two draft counts keep their existing clamps after parsing.
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 20eb28e3918c1bd394ad5525929514b998b78563..27d2e0149cfe4b645d9a62fd72e0f13893c4eaf3 100644
+index 20eb28e3918c1bd394ad5525929514b998b78563..6c1d321696c016187c929ebc0262d77480c1f739 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -325,6 +325,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
@@ -29,9 +29,9 @@ index 20eb28e3918c1bd394ad5525929514b998b78563..27d2e0149cfe4b645d9a62fd72e0f138
          if (host.result.os.tag == .windows and m == native) continue;
          step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
      }
-+    // the routed int4 dispatch's forms, plan tiles and fail-closed fallbacks (cuda_int4.zig)
-+    const int4_prompt = b.addRunArtifact(b.addTest(.{ .root_module = flashnextModule(b, host, .debug, cuda, mods.core, mods.lanes, mods.qwen_vision, mods.api), .filters = &.{ "a routed int4 call takes the prompt forms", "a prompt gate/up plans at 64 pairs" } }));
-+    b.step("test-flashnext-int4-prompt-host", "The routed int4 prompt dispatch, its plan tiles and its fail-closed fallbacks, without a GPU").dependOn(&int4_prompt.step);
++    // the routed int4 dispatch's forms, plan tiles and fail-closed fallbacks (cuda_int4.zig), and its order (cuda_moe_native.zig)
++    const int4_prompt = b.addRunArtifact(b.addTest(.{ .root_module = flashnextModule(b, host, .debug, cuda, mods.core, mods.lanes, mods.qwen_vision, mods.api), .filters = &.{ "a routed int4 call takes the prompt forms", "a prompt gate/up plans at 64 pairs", "the int4 dispatch's steps" } }));
++    b.step("test-flashnext-int4-prompt-host", "The routed int4 prompt dispatch, its plan tiles, its fail-closed fallbacks and its order, without a GPU").dependOn(&int4_prompt.step);
 +    step.dependOn(&int4_prompt.step);
      const selected = b.option([]const u8, "modelopt-host-filter", "One portable ModelOpt regression") orelse "modelopt host:";
      const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
@@ -992,14 +992,15 @@ index 0000000000000000000000000000000000000000..c20782a61fd1f121b5a62bcd4cbb6762
 +    return out;
 +}
 diff --git a/zig/src/families/flashnext/cuda_launch.zig b/zig/src/families/flashnext/cuda_launch.zig
-index bca177225ee1854329efa04c6ac2d06cf90d2706..76c105a5dcab460c856a446ff7ac7b30b6195c94 100644
+index bca177225ee1854329efa04c6ac2d06cf90d2706..b2bf72afdcfb4636504979ced6262a2be2c828e3 100644
 --- a/zig/src/families/flashnext/cuda_launch.zig
 +++ b/zig/src/families/flashnext/cuda_launch.zig
-@@ -513,6 +513,7 @@ test {
+@@ -513,6 +513,8 @@ test {
      _ = @import("cuda_head.zig");
      _ = @import("cuda_heads.zig");
      _ = @import("cuda_batch_kernels.zig");
 +    _ = @import("cuda_int4.zig");
++    _ = moe_native;
      _ = @import("cuda_mtp_draft.zig");
      _ = fn_back;
      _ = pocket;
@@ -1067,10 +1068,10 @@ index 7bae50f6cf97ac3a3b02eb15fb81257d9e3fea48..8bd06cef9ee9f0c1f4c348d6982986aa
      };
  }
 diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
-index 50d549782b47692a5b0d0781667ab7f028140949..7741393a799cb34ed65ae43ff4d2ef4c635d8402 100644
+index 50d549782b47692a5b0d0781667ab7f028140949..30eafac3993abc31a5e5e1a937d301b0fa7ddec3 100644
 --- a/zig/src/families/flashnext/cuda_moe_native.zig
 +++ b/zig/src/families/flashnext/cuda_moe_native.zig
-@@ -32,7 +32,23 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
+@@ -32,7 +32,27 @@ pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, pl
      const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
      if (zs.clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
      const side = try shared.fork(self, native, n);
@@ -1079,22 +1080,91 @@ index 50d549782b47692a5b0d0781667ab7f028140949..7741393a799cb34ed65ae43ff4d2ef4c
 +        // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
 +        // forms are decided before the plan is made: a prompt gate/up routes 64-pair items (the prompt down reuses
 +        // that plan), a decode gate/up routes the 16-pair tile and a prompt down re-plans at 64 after gate/up read
-+        // it, the same control flow as production's moeRowsInt4 and int4Down.
++        // it, the same control flow as production's moeRowsInt4 and int4Down. The whole sequence is dispatch below,
++        // and run executes exactly its steps; the host test pins the order, not just the decision terms.
 +        const int4 = @import("cuda_int4.zig");
 +        const k = &self.k.int4;
-+        const pgu = int4.gateUpForm(pairs, k.pgu, int4.gateUpPromptFits(q.ex, s.mixed, dims, s.moe_act)) == .prompt;
-+        const pdn = int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y)) == .prompt;
-+        const tile = int4.planTile(pairs, pgu, int4.wantedTile());
-+        try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
-+        if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile);
-+        if (pdn) {
-+            if (int4.downReplan(tile)) try self.k.router.route(self.stream, picks, pairs, e, int4.prompt_down_tile, plan);
-+            try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip);
-+        } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile);
++        var tile: usize = undefined;
++        const d = dispatch(pairs, k.pgu, int4.gateUpPromptFits(q.ex, s.mixed, dims, s.moe_act), int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y), int4.wantedTile());
++        for (d.slice()) |step| switch (step) {
++            .route => |t| {
++                tile = t;
++                try self.k.router.route(self.stream, picks, pairs, e, t, plan);
++            },
++            .gate_up_prompt => try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip),
++            .gate_up => try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile),
++            .down_prompt => try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip),
++            .down => try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile),
++        };
 +    } else switch (owned.format) {
          .nvfp4 => {
              const pt = nvfp4_tile.size(self.k, n);
              try self.k.router.route(self.stream, picks, pairs, e, pt, plan);
+@@ -72,3 +92,64 @@ pub fn fp8(k: *const Kernels, stream: cuda.Stream, picks: u64, x: u64, layer: cu
+     try k.fp8.run(stream, .up, .{ .x = x, .stride = layer.dims, .slots = slot_n }, layer, plan, prompt, act, items, experts_n);
+     try k.fp8.run(stream, .down_f32, .{ .x = act, .stride = layer.width }, layer, plan, prompt, out, items, experts_n);
+ }
++
++/// One int4 call's step: a router plan at a tile, or the kernel form one half of the call takes.
++pub const Step = union(enum) {
++    route: usize,
++    gate_up_prompt,
++    gate_up,
++    down_prompt,
++    down,
++};
++
++/// One int4 call's whole dispatch, decided before anything launches: one route at the plan tile, the gate/up's
++/// form, then a prompt down's re-plan route (only after a decode gate/up) and the down's form.
++pub const Dispatch = struct {
++    steps: [4]Step = undefined,
++    n: usize = 0,
++
++    pub fn slice(self: *const Dispatch) []const Step {
++        return self.steps[0..self.n];
++    }
++
++    fn push(self: *Dispatch, step: Step) void {
++        self.steps[self.n] = step;
++        self.n += 1;
++    }
++};
++
++/// The dispatch of one int4 call: `pgu_ready`/`pgu_fits` are the prompt gate/up's device and fit terms and
++/// `pdn_on`/`pdn_fits` the prompt down's (cuda_int4.zig's fail-closed readers), `want` is TF_FLASHNEXT_INT4_TILE.
++pub fn dispatch(pairs: usize, pgu_ready: bool, pgu_fits: bool, pdn_on: bool, pdn_fits: bool, want: usize) Dispatch {
++    const int4 = @import("cuda_int4.zig");
++    var d: Dispatch = .{};
++    const pgu = int4.gateUpForm(pairs, pgu_ready, pgu_fits) == .prompt;
++    const tile = int4.planTile(pairs, pgu, want);
++    d.push(.{ .route = tile });
++    d.push(if (pgu) .gate_up_prompt else .gate_up);
++    if (int4.downForm(pairs, pdn_on, pdn_fits) == .prompt) {
++        if (int4.downReplan(tile)) d.push(.{ .route = int4.prompt_down_tile });
++        d.push(.down_prompt);
++    } else d.push(.down);
++    return d;
++}
++
++test "the int4 dispatch's steps are the launch order: the route, the gate/up, a re-plan route, the down" {
++    const std = @import("std");
++    const int4 = @import("cuda_int4.zig");
++    // decode gate/up with a prompt down: the 16-pair route, the decode gate/up, a second route at the prompt tile
++    // and the prompt down -- a prompt kernel never reads a 16-pair plan
++    const r = dispatch(int4.prompt_pairs, false, true, true, true, int4.plan_tile);
++    try std.testing.expectEqualSlices(Step, &.{ .{ .route = int4.plan_tile }, .gate_up, .{ .route = int4.prompt_down_tile }, .down_prompt }, r.slice());
++    // prompt gate/up and prompt down: one route at the prompt tile and no second route
++    const p = dispatch(int4.prompt_pairs, true, true, true, true, int4.plan_tile);
++    try std.testing.expectEqualSlices(Step, &.{ .{ .route = int4.prompt_tile }, .gate_up_prompt, .down_prompt }, p.slice());
++    // a decode down never re-plans, and neither does one with TF_FLASHNEXT_INT4_TILE=64 already the plan tile
++    const x = dispatch(int4.prompt_pairs, false, true, false, true, int4.plan_tile);
++    try std.testing.expectEqualSlices(Step, &.{ .{ .route = int4.plan_tile }, .gate_up, .down }, x.slice());
++    const w = dispatch(int4.prompt_pairs, false, true, true, true, int4.prompt_tile);
++    try std.testing.expectEqualSlices(Step, &.{ .{ .route = int4.prompt_tile }, .gate_up, .down_prompt }, w.slice());
++    // below prompt_pairs nothing is a prompt call at either setting
++    const b = dispatch(int4.prompt_pairs - 1, true, true, true, true, int4.prompt_tile);
++    try std.testing.expectEqualSlices(Step, &.{ .{ .route = int4.plan_tile }, .gate_up, .down }, b.slice());
++}
 diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
 index c39fbc86741bf2511acfe59a2768f83d2c46bba7..df2e5b8ff2e53e7ec3b7f8bca1372d0a8bbc5957 100644
 --- a/zig/src/families/flashnext/cuda_mtp.zig
