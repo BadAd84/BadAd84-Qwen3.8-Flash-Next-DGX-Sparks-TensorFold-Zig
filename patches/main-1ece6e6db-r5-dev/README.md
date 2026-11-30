@@ -245,6 +245,8 @@ forward checks, so the `int4` arm cannot change a reply's tokens; the rounds it 
 words and scales in the same order, so no kernel, no reply and no pin row moves; the load's wall time is the boot half
 of the lever.
 
+OTS-471: a core count that cannot be read (`std.Thread.getCpuCount` failing) no longer falls through silently: `packers()` still returns 1, and logs `int4 loader: the core count is unreadable (<error>); packing on one thread` once (host test `packers: an unreadable core count packs on one thread...`).
+
 The host tests: `test-flashnext-int4-host` runs the four `draft head gather:` cases (a gathered column decodes to the
 checkpoint's row at every input; a production-shaped 79,591-id list pads to 79,592 with its logical count kept; a
 23-id list packs whole tiles and decodes to the checkpoint's rows with the pad column the last id repeated; a column
