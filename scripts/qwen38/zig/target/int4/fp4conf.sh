@@ -12,7 +12,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$HOME/work/fp4stack/conf}
 log=$out.log
-stack="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_HC_Q12=1 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_SHARED_DRAFTS=0 TF_FLASHNEXT_GREEDY_WIDE=8"
+stack="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_HC_Q12=1 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_GREEDY_WIDE=8"
 declare -A arm=([d]="" [n]="${stack/ TF_FLASHNEXT_HC_Q12=1/}" [s]="$stack")
 cells() { # streams first-suffix second-suffix arm... : the arms forward with the first suffix, then backward
   local c=$1 one=$2 two=$3 kv="" a i

@@ -12,7 +12,7 @@ set -u
 OUT=${1:?usage: win3.sh OUT CELL...}; shift
 IMG_DIR=${IMG_DIR:-tensorfold-qwen38}
 mkdir -p "$OUT"
-FP4="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_SHARED_DRAFTS=0 TF_FLASHNEXT_GREEDY_WIDE=8"
+FP4="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_GREEDY_WIDE=8"
 restore() {
   ( cd ~/work/lanes/rpr/recipe && ./stop.sh ) > /dev/null 2>&1
   ( env LOCK_HOLDER=0 ~/qwen6-start-prod.sh </dev/null ) > "$OUT/restore.log" 2>&1

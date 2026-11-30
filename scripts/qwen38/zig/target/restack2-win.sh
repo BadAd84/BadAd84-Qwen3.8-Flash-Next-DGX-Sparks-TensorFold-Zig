@@ -10,7 +10,7 @@ set -u
 OUT=${1:?usage: restack2-win.sh OUT CELL...}; shift
 REF=$HOME/work/restack2/win/ref-win2-rs96-c1-zgold.json
 mkdir -p "$OUT"
-FP4="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_SHARED_DRAFTS=0 TF_FLASHNEXT_GREEDY_WIDE=8"
+FP4="TF_FLASHNEXT_MTP_WEIGHTS=mxfp8 TF_FLASHNEXT_FUSED_SPLIT=1 TF_FLASHNEXT_READOUT_FUSE=1 TF_FLASHNEXT_GREEDY_WIDE=8"
 restore() {
   ( cd ~/work/lanes/rpr/recipe && ./stop.sh 9>&- ) > /dev/null 2>&1
   ( env LOCK_HOLDER=0 ~/qwen6-start-prod.sh </dev/null 9>&- ) > "$OUT/restore.log" 2>&1

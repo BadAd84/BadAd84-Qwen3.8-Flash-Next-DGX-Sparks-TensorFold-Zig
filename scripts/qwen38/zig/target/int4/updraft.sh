@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # updraft.sh BASE [full|rerun] - the multi-stream draft setting on upstream main alone: main at BASE (image
 # tensorfold-qwen38:um<first 8 of BASE>, built by ~/work/merge/build-br.sh when missing, no patch applied), M1 X1 X2 M2,
-# one fresh boot an arm: M with the draft settings unset, X with TF_FLASHNEXT_SHARED_DRAFTS=0 TF_FLASHNEXT_GREEDY_WIDE=8.
+# one fresh boot an arm: M with the draft settings unset, X with TF_FLASHNEXT_GREEDY_WIDE=8.
 # Each arm, with BASE's own tools: bench_openai.py greedy and at temperature 1.0 (seeds 1234 to 1236) and
 # bench_concurrent.py --alone --serial greedy and at temperature 1.0 (seed 1234), 256 tokens, 3 reps, 1/2/4 streams,
 # /metrics around each (M1 first runs bench_concurrent once as a soak). NVFP4, bf16 KV, 131,072 window, --parallel 4,
@@ -20,7 +20,7 @@ fi
 BASE=${1:?upstream main sha}
 MODE=${2:-full}
 IMG=um${BASE:0:8}
-X=(TF_FLASHNEXT_SHARED_DRAFTS=0 TF_FLASHNEXT_GREEDY_WIDE=8)
+X=(TF_FLASHNEXT_GREEDY_WIDE=8)
 OUT=bench/updraft; mkdir -p "$OUT"; LOG=$OUT/run-$MODE.log; : > "$LOG"; rm -f "$OUT/DONE-$MODE"
 UP=up-tools-ud
 T=~/work/lanes/up-pr/tf
@@ -58,7 +58,7 @@ boot() { # dir [env...]
       MEM_CHECK=0 ./start.sh restart </dev/null ) > "$d/boot.log" 2>&1
   local rc=$?
   log "=== $d $(date -Is) boot rc $rc gpu $(gpu)"
-  log "ENV $(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' qwen38-flash-next-tf 2>/dev/null | grep -E '^TF_FLASHNEXT_(SHARED_DRAFTS|GREEDY_WIDE|CONFIDENCE|DRAFTS)' | sed 's/$/|/' | tr '\n' ' ')"
+  log "ENV $(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' qwen38-flash-next-tf 2>/dev/null | grep -E '^TF_FLASHNEXT_(GREEDY_WIDE|CONFIDENCE|DRAFTS)' | sed 's/$/|/' | tr '\n' ' ')"
   [ "$rc" = 0 ] || return 1
   MODEL=$(curl -s $URL/v1/models | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
   [ -n "$MODEL" ]
