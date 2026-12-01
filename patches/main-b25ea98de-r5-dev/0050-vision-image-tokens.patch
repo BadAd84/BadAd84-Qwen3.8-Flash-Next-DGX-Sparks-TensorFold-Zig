@@ -1,0 +1,69 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index 4c5daf82847b14d5be83983d05a385fa2ecf004f..41bccfaa518bd4190da6cfc053365eb3ef36c3c4 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -299,7 +299,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     for ([_]*std.Build.Module{ mods.nemotron, mods.qwen35, flashnextModule(b, host, .debug, cuda, mods.core, mods.lanes, mods.qwen_vision, mods.api) }) |m| skip_drafts.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m, .filters = &.{"zero grant:"} })).step);
+     @import("qmmf_prompt_host.zig").steps(b, cuda, mods.core, step);
+     @import("qwen_contract.zig").host(b, mods.core, step);
+-    @import("qwen_vision_weights_host.zig").host(b, mods.core, step);
++    @import("qwen_vision_weights_host.zig").host(b, mods.core, mods.qwen_vision, step);
+     @import("inc4_host.zig").round(b, cuda, mods.core);
+     @import("inc4_host.zig").rows(b, cuda, mods.core);
+     b.step("test-grammar-time-host", "Host grammar times and unchanged masks without devices").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.lanes, .filters = &.{"grammar timing:"} })).step);
+diff --git a/zig/build/qwen_vision_weights_host.zig b/zig/build/qwen_vision_weights_host.zig
+index 55fe8448c95f80be2aa303ed0d32dc47203b0654..073fd59075c4551ec0a3edc6484f642b420fd8bd 100644
+--- a/zig/build/qwen_vision_weights_host.zig
++++ b/zig/build/qwen_vision_weights_host.zig
+@@ -1,7 +1,7 @@
+ //! Actual tower tensor loading through small synthetic safetensors, without a driver or GPU library.
+ const std = @import("std");
+ 
+-pub fn host(b: *std.Build, core: *std.Build.Module, all: *std.Build.Step) void {
++pub fn host(b: *std.Build, core: *std.Build.Module, qwen_vision: *std.Build.Module, all: *std.Build.Step) void {
+     const diagnostics = b.createModule(.{
+         .root_source_file = b.path("zig/src/vision/qwen_cuda_weights_logs.zig"),
+         .target = b.graph.host,
+@@ -22,4 +22,7 @@ pub fn host(b: *std.Build, core: *std.Build.Module, all: *std.Build.Step) void {
+     const run = b.addRunArtifact(tests);
+     b.step("test-qwen-vision-weights-host", "Both checkpoint names and byte layouts without a device").dependOn(&run.step);
+     all.dependOn(&run.step);
++    const media = b.addRunArtifact(b.addTest(.{ .root_module = qwen_vision, .filters = &.{ "an image plan bounds", "a request may hold" } }));
++    b.step("test-qwen-vision-media-host", "The shared tower's request image limits and image plans, without a GPU").dependOn(&media.step);
++    all.dependOn(&media.step);
+ }
+diff --git a/zig/src/vision/qwen_cuda_media.zig b/zig/src/vision/qwen_cuda_media.zig
+index f14722257e09265365e3b202cd10e02554c3913d..28a290e7aa2e8e30a11569baad47574930402732 100644
+--- a/zig/src/vision/qwen_cuda_media.zig
++++ b/zig/src/vision/qwen_cuda_media.zig
+@@ -4,8 +4,10 @@ const cuda = @import("cuda");
+ const lanes = @import("lanes");
+ const vision = @import("qwen_cuda.zig");
+ pub const Limits = struct { image_tokens: u32 = 4096, max_images: u32 = 4 };
++/// A request's image tokens over all its images at most; each image is one tower call of at most 4,096 tokens.
++pub const max_image_tokens = 16384;
+ pub fn checkLimits(l: Limits) !void {
+-    if (l.image_tokens == 0 or l.image_tokens > 4096 or l.max_images == 0 or l.max_images > 64)
++    if (l.image_tokens == 0 or l.image_tokens > max_image_tokens or l.max_images == 0 or l.max_images > 64)
+         return error.BadImageLimits;
+ }
+ pub const Run = extern struct {
+@@ -201,5 +203,17 @@ test "an image plan bounds its grids, counts and limits, and lays out interleave
+     try std.testing.expectError(error.BadImagePlaceholders, Plan.init(a, 5, &.{.{ .at = 2, .gh = 4, .gw = 4 }}, .{}));
+     try std.testing.expectError(error.BadImageCount, Plan.init(a, 20, &.{ .{ .at = 2, .gh = 2, .gw = 2 }, .{ .at = 8, .gh = 2, .gw = 2 } }, .{ .max_images = 1 }));
+     try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .max_images = 65 }));
+-    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = 4097 }));
++    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = 16385 }));
++}
++
++test "a request may hold 16,384 image tokens over its images, each image still one tower call's 4,096" {
++    const a = std.testing.allocator;
++    const l: Limits = .{ .image_tokens = 16384, .max_images = 50 };
++    try checkLimits(l);
++    var runs: [4]Run = undefined;
++    for (&runs, 0..) |*r, i| r.* = .{ .at = @intCast(1 + i * 4098), .gh = 128, .gw = 128 };
++    var p = try Plan.init(a, 4 * 4098 + 2, &runs, l);
++    defer p.deinit();
++    try std.testing.expectEqual(@as(usize, 16384), p.rows);
++    try std.testing.expectError(error.BadImageGrid, Plan.init(a, 8200, &.{.{ .at = 1, .gh = 128, .gw = 130 }}, l));
+ }

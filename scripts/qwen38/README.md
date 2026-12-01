@@ -20,7 +20,7 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
 
 ## Our arm (`main`)
 
-- **Series.** The dev engine is `patches/main-b25ea98de-r5-dev`: one directory of 37 patches on upstream main
+- **Series.** The dev engine is `patches/main-b25ea98de-r5-dev`: one directory of 38 patches on upstream main
   `b25ea98de`, the r5 core levers (0001 to 0020), the INT4-AutoRound port and its serving pins (0021, 0022), the NVMe
   KV tier with the pool's cache refusal and the whole-ask budget (0023 to 0026), the bf16 draft-head fix (0027, 0028),
   the int4 contract suite with the tolerance branch's three commits (0029 to 0032), the merged serving pins (0033),
@@ -30,7 +30,8 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   OTS-34 pair, the single-slice native lane (0042) and the per-part round profiler (0043), with 0041's gate
   finding (0044) and their three serving-pin rows (0045), the int4 draft head with the loader's chunked
   packers (0046) and its five pin rows (0047), re-landed 2026-11-27 (OTS-127), and the shared expert's stitched
-  `[gate; up]` weight with its opt-in early side-stream fork (0048, OTS-39).
+  `[gate; up]` weight with its opt-in early side-stream fork (0048, OTS-39), and the shared Qwen-VL tower's request
+  image-token cap raised from 4,096 to production's 16,384 (0050, OTS-537).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
   composition, boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
   drafts, `SUMMARY int4: 8 kernels, 8 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted`,
