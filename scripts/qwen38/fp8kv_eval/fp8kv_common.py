@@ -151,10 +151,16 @@ def run_sandboxed(program, image, timeout=10):
     """Run model-written code in a throwaway container. Never on the bare host."""
     if not re.search(r"@sha256:[0-9a-f]{64}$", image):
         raise SystemExit("sandbox image must be pinned by digest (name@sha256:...)")
-    cmd = ["docker", "run", *_SANDBOX_FLAGS, image, "python", "-I", "-"]
+    # The time limit is enforced inside the container: killing only the docker client on a host-side
+    # timeout leaves the container running (seen on forge, OTS-561). The host timeout is a backstop
+    # for a hung daemon, and then the named container is killed explicitly.
+    name = f"fp8kv-sbx-{os.getpid()}-{random.SystemRandom().getrandbits(48):012x}"
+    cmd = ["docker", "run", "--name", name, *_SANDBOX_FLAGS, image,
+           "timeout", "-s", "KILL", str(timeout), "python", "-I", "-"]
     try:
         r = subprocess.run(cmd, input=program, text=True, capture_output=True, timeout=timeout + 20)
     except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         return 0
     return int(r.returncode == 0)
 
