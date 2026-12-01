@@ -11,9 +11,9 @@ The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-
 - **Production (spark6 :8888):** stays. The serve is image `tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7`,
   INT4-AutoRound, fp8 KV, 8 streams at 262,144, its own launcher `~/qwen6-start-prod.sh`; the measured target is the
   `production` branch's `production/SPEED-TARGET.md`.
-- **Our arm (`main`):** the in-dev mainline Zig engine, the 37-patch composition `patches/main-b25ea98de-r5-dev`
+- **Our arm (`main`):** the in-dev mainline Zig engine, the 38-patch composition `patches/main-b25ea98de-r5-dev`
   on upstream main `b25ea98de`, which contains #5265 (INT4, KV tier, the draft-head fix, the int4 contract suite, the gate corrections,
-  the OTS-34 single-slice/round-profiler pair and the re-landed int4 draft head with its pins in one directory),
+  the OTS-34 single-slice/round-profiler pair and the re-landed int4 draft head with its pins and 0050's 16,384-token vision cap in one directory),
   env in `scripts/qwen38/zig/target/env/dev.env`.
   The parity figures were read against production 2026-11-24 on the forty-patch build `r5dev40` (arm D of
   `docs/receipts/ParityAB/`, `ParityGap/`, `ParityDivergence/`): 0.922 geometric mean decode, 11 to 18 percent worse
