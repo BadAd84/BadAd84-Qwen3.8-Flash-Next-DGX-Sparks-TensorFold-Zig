@@ -296,13 +296,13 @@ index 0000000..ff75c05
 +    try std.testing.expectEqual(@as(usize, 8), padded.len);
 +}
 diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/flashnext/cuda_int4_load.zig
-index c20782a..d98c99f 100644
+index c20782a61..df6f33da5 100644
 --- a/zig/src/families/flashnext/cuda_int4_load.zig
 +++ b/zig/src/families/flashnext/cuda_int4_load.zig
 @@ -4,6 +4,11 @@ const cuda = @import("cuda");
  const wt = @import("cuda_prompt_wt.zig");
  const int4 = @import("cuda_int4.zig");
-
+ 
 +// The gather tests of the draft head's int4 coding, beside the packers they exercise.
 +test {
 +    _ = @import("cuda_int4_gather.zig");
@@ -311,16 +311,16 @@ index c20782a..d98c99f 100644
  /// One layer's packed routed experts and the buffers behind them.
  pub const Owned = struct {
      up: cuda.DeviceBuffer,
-@@ -43,7 +48,86 @@ fn source(store: *wt.Store, name: []const u8, n: usize, k: usize) !int4.Source {
+@@ -43,7 +48,104 @@ fn source(store: *wt.Store, name: []const u8, n: usize, k: usize) !int4.Source {
      return .{ .qweight = qw.bytes, .scales = sc.bytes, .n_full = n, .k_full = k };
  }
-
+ 
 -/// Every routed expert of `prefix` whole, gate and up rows [E][2], down [E], groups of 128, one expert at a time.
 +/// The experts one staged chunk holds: its host staging stays small and its uploads are four a chunk.
 +pub const staged_experts: usize = 16;
 +
-+/// The packers a chunk runs on: one a core, up to eight (the repack is the load's whole cost).
-+pub const packers_max: usize = 8;
++/// The packers a chunk runs on: one a core, up to sixteen (the repack is the load's whole cost; W13/OTS-539: int4 load 168.6 s at 1, 116.2 s at 4, 90.5 s at 8, 78.1 s at 16, golden 6/6, host RAM +2 GiB).
++pub const packers_max: usize = 16;
 +
 +/// The experts of the chunk that starts at expert `x`. A usize by signature: `@min` of a comptime-known count and a
 +/// runtime one narrows to u5 under Zig 0.17, and then `n * 3` and `n * 2 * uw` wrap (to 16 and 0 in ReleaseFast), which
@@ -331,7 +331,25 @@ index c20782a..d98c99f 100644
 +
 +/// How many packers this host runs.
 +pub fn packers() usize {
-+    return @min(std.Thread.getCpuCount() catch 1, packers_max);
++    return packersFor(std.Thread.getCpuCount());
++}
++
++var cpu_count_logged: std.atomic.Value(bool) = .init(false);
++
++/// The packers for a core count read: one when the count could not be read, and the fallback is logged once.
++fn packersFor(cpus: std.Thread.CpuCountError!usize) usize {
++    const n = cpus catch |err| {
++        if (!cpu_count_logged.swap(true, .monotonic)) std.log.warn("int4 loader: the core count is unreadable ({t}); packing on one thread", .{err});
++        return @min(1, packers_max);
++    };
++    return @min(n, packers_max);
++}
++
++test "packers: an unreadable core count packs on one thread, a readable one caps at packers_max" {
++    try std.testing.expectEqual(@as(usize, 1), packersFor(error.Unexpected));
++    try std.testing.expect(cpu_count_logged.load(.monotonic));
++    try std.testing.expectEqual(@min(@as(usize, 3), packers_max), packersFor(3));
++    try std.testing.expectEqual(packers_max, packersFor(packers_max + 100));
 +}
 +
 +/// One staged chunk: its experts' sources, the host staging they pack into, and a worker's error slot.
@@ -399,7 +417,7 @@ index c20782a..d98c99f 100644
  pub fn experts(a: std.mem.Allocator, d: *const cuda.Driver, store: *wt.Store, prefix: []const u8) !Owned {
      const e = wt.experts_n;
      const dims = wt.dims;
-@@ -60,31 +144,36 @@ pub fn experts(a: std.mem.Allocator, d: *const cuda.Driver, store: *wt.Store, pr
+@@ -60,31 +162,36 @@ pub fn experts(a: std.mem.Allocator, d: *const cuda.Driver, store: *wt.Store, pr
      errdefer down.free();
      var down_s = try cuda.DeviceBuffer.alloc(d, e * ds * 2);
      errdefer down_s.free();
@@ -455,10 +473,10 @@ index c20782a..d98c99f 100644
      }
      const ex: int4.Experts = .{ .up = up.ptr, .up_s = up_s.ptr, .down = down.ptr, .down_s = down_s.ptr, .count = @intCast(e), .width = @intCast(width), .dims = @intCast(dims), .gs_down = int4.checkpoint_group };
      return .{ .up = up, .up_s = up_s, .down = down, .down_s = down_s, .ex = ex };
-@@ -109,6 +198,21 @@ pub fn head(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store) !wt.Q4 {
+@@ -109,6 +216,21 @@ pub fn head(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store) !wt.Q4 {
      return p;
  }
-
+ 
 +/// The lm_head's rows at `ids` as one int4 matrix [ids.len, dims]: padded tiles stage, the logical columns copy out.
 +pub fn headGather(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, ids: []const u32, rows: usize) !wt.Q4 {
 +    defer store.release();
@@ -477,7 +495,7 @@ index c20782a..d98c99f 100644
  /// The lm_head's rows at `ids` dequantized to BF16 ((q - 8) * scale rounded): the draft head's source (drafts only).
  pub fn headRows(a: std.mem.Allocator, store: *wt.Store, ids: []const u32) ![]u8 {
      defer store.release();
-@@ -124,3 +228,148 @@ pub fn headRows(a: std.mem.Allocator, store: *wt.Store, ids: []const u32) ![]u8
+@@ -124,3 +246,148 @@ pub fn headRows(a: std.mem.Allocator, store: *wt.Store, ids: []const u32) ![]u8
      };
      return out;
  }

@@ -240,10 +240,14 @@ The gather is what the old path approximates: a column's words and scales are th
 scores are the GPTQ row's rather than a group-32 re-coding of its dequantized copy. A draft is a proposal the verify
 forward checks, so the `int4` arm cannot change a reply's tokens; the rounds it takes are what the A/B measures.
 
-`cuda_int4_load.zig`'s expert loader packs a layer on `packers()` workers (one a core, up to eight) a staged chunk of
+`cuda_int4_load.zig`'s expert loader packs a layer on `packers()` workers (one a core, up to sixteen since OTS-552, from the W13 load times) a staged chunk of
 16 experts at a time, and uploads four buffers a chunk instead of four an expert. The repacked bytes are the same
 words and scales in the same order, so no kernel, no reply and no pin row moves; the load's wall time is the boot half
 of the lever.
+
+OTS-471: a core count that cannot be read (`std.Thread.getCpuCount` failing) no longer falls through silently: `packers()` still returns 1, and logs `int4 loader: the core count is unreadable (<error>); packing on one thread` once (host test `packers: an unreadable core count packs on one thread...`).
+
+OTS-552 (OTS-286 D2): `packers_max` 8 -> 16. W13 (OTS-539) int4 load wall time on spark6: 1 packer 168.6 s, 4 116.2 s, 8 (control) 90.5 s, 16 78.1 s; golden 6/6 on every arm, host RAM moves about 2 GiB. A load-time win only; serving speed does not change.
 
 The host tests: `test-flashnext-int4-host` runs the four `draft head gather:` cases (a gathered column decodes to the
 checkpoint's row at every input; a production-shaped 79,591-id list pads to 79,592 with its logical count kept; a
