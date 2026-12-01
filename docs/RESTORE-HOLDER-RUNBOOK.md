@@ -19,10 +19,10 @@ container (`qwen38-flash-next-tf`) from a window driver. Use:
 ~/work/tools/stop-serving-guarded.sh --check "$HOME/work/gpu.lock" qwen38-flash-next-tf && ./stop.sh   # recipe stop scripts
 ```
 
-It acts only if `/proc/locks` shows a HOLDING (not `->` waiting) FLOCK on the lock's inode owned by
-the caller's pid or one of its ancestors (so run it inside `flock gpu.lock ...` or after `exec 9>lock;
-flock 9` in the driver). Otherwise it exits 3, names the current holder's pid and cmdline, and touches
-nothing. Deploy it next to the arm helper (`~/work/tools/`) at a lock-free moment. Test (CPU only,
+It acts only if a process in the caller's tree (itself or an ancestor) holds a FLOCK on the lock file,
+read from `/proc/PID/fdinfo/FD` (the kernel lists held locks there, never waiters). That accepts
+`flock gpu.lock cmd`, `flock -o gpu.lock cmd`, `exec 9>gpu.lock; flock 9` and `( flock -n 9 ... ) 9>gpu.lock`.
+Otherwise it exits 3, names the current holder's pid and cmdline, and touches nothing. Deploy it next to the arm helper (`~/work/tools/`) at a lock-free moment. Test (CPU only,
 scratch lock, stub docker): `scripts/qwen38/tools/test-stop-serving-guarded.sh`. The restore holder
 only keeps the lock; it does not make a stop safe, the guard does. Historical receipt drivers under
 `docs/receipts/` are records and keep their original bare stops; new drivers must use the guard.
@@ -119,11 +119,12 @@ the same way the helper does. A driver that holds the lock must not hand its fd 
   launcher with `LOCK_HOLDER=1`; docker and `start.sh` are stubs. It passes only when the launcher's
   holder holds the lock after the driver exits and is not its own waiter.
 
-Also `scripts/qwen38/tools/test-stop-serving-guarded.sh` (the guarded stop, OTS-542). Run them on any Linux host (forge, paperclip) before a helper, check or launcher change ships:
+Run them on any Linux host (forge, paperclip) before a helper, check or launcher change ships:
 
 ```bash
 scripts/qwen38/tools/test-arm-gpu-lock-holder.sh
 scripts/qwen38/tools/test-qwen6-launcher-holder.sh
+scripts/qwen38/tools/test-stop-serving-guarded.sh     # the guarded stop (OTS-542)
 ```
 
 Run each against the previous file to see the failure: the ghost holder and the self-waiter are

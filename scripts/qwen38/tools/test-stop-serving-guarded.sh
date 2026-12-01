@@ -4,6 +4,9 @@
 #   (a) not holding: refuses (exit 3), message names the holder pid, docker NOT called
 #   (b) holding via an ancestor flock: stops, docker called with `stop <name>`
 #   (c) only waiting (`->`): refuses, docker NOT called
+#   (b2) `exec 9>L; flock 9` (fd pattern; the flock pid in /proc/locks is already dead): stops
+#   (b3) `( flock -n 9 && guard ) 9>L`: stops;  (b4) `flock -o L cmd`: stops
+#   (a2) caller has the lock file open on an fd WITHOUT holding it, another process holds: refuses
 #   (d) --rm and --check modes behave; (e) a missing lock file refuses
 # usage: test-stop-serving-guarded.sh [GUARD]     exit 0 all pass, 1 otherwise
 set -u
@@ -53,6 +56,29 @@ wait_for '! holding' || bad "setup: lock not released"
 rm -f "$S/docker.calls"
 flock "$LOCK" bash -c "bash -c 'exec \"$GUARD\" \"$LOCK\" \"$CN\"'" > "$S/b.out" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(calls)" = "stop $CN" ] && ok "(b) ancestor flock holds: stopped via 'docker stop $CN'" || bad "(b) rc=$rc calls=[$(calls)] $(cat "$S/b.out")"
+
+# (b2) fd pattern: exec 9>L; flock 9 -- /proc/locks names the dead flock binary, the lock lives on fd 9
+rm -f "$S/docker.calls"
+bash -c "exec 9>\"$LOCK\"; flock -n 9 || exit 9; \"$GUARD\" \"$LOCK\" \"$CN\"" > "$S/b2.out" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(calls)" = "stop $CN" ] && ok "(b2) exec 9>L; flock 9: stopped" || bad "(b2) rc=$rc calls=[$(calls)] $(cat "$S/b2.out")"
+
+# (b3) subshell fd pattern
+rm -f "$S/docker.calls"
+( flock -n 9 || exit 9; "$GUARD" "$LOCK" "$CN" ) 9>"$LOCK" > "$S/b3.out" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(calls)" = "stop $CN" ] && ok "(b3) ( flock -n 9 && guard ) 9>L: stopped" || bad "(b3) rc=$rc calls=[$(calls)] $(cat "$S/b3.out")"
+
+# (b4) the quality-window wrapper: flock -o L bash driver
+rm -f "$S/docker.calls"
+flock -o "$LOCK" bash -c "\"$GUARD\" \"$LOCK\" \"$CN\"" > "$S/b4.out" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(calls)" = "stop $CN" ] && ok "(b4) flock -o L driver: stopped" || bad "(b4) rc=$rc calls=[$(calls)] $(cat "$S/b4.out")"
+
+# (a2) caller has the lock file open on fd 9 but does NOT hold it; an unrelated process does
+rm -f "$S/docker.calls"
+setsid flock "$LOCK" sleep 60.542 >/dev/null 2>&1 &
+wait_for holding || bad "setup: holder (a2)"
+bash -c "exec 9>\"$LOCK\"; \"$GUARD\" \"$LOCK\" \"$CN\"" > "$S/a2.out" 2>&1; rc=$?
+[ $rc -eq 3 ] && [ -z "$(calls)" ] && ok "(a2) lock file open on an fd but not held: refused, docker not called" || bad "(a2) rc=$rc calls=[$(calls)] $(cat "$S/a2.out")"
+killscratch; wait_for '! holding' || bad "setup: lock not released (a2)"
 
 # (d) --rm and --check under an ancestor flock
 rm -f "$S/docker.calls"
