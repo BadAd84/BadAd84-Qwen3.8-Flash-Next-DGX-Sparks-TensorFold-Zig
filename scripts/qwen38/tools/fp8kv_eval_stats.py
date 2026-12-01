@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
-"""Pre-registered paired analysis for docs/FP8-KV-QUALITY-EVAL.md (OTS-561).
+"""Pre-registered decision for docs/FP8-KV-QUALITY-EVAL.md (OTS-561).
 
-Input: one JSONL per arm, rows {"id","stratum","correct":0|1,"finish":"stop|length|...","ntok":int}.
-Usage: fp8kv_eval_stats.py --test A.jsonl B.jsonl [--margin 3.0] [--alpha 0.025]
-       fp8kv_eval_stats.py --selftest
-Reports acc(A)-acc(B) in percentage points with a one-sided lower confidence bound
-(paired Wald on the per-item difference, z = Phi^-1(1-alpha)) and the exact one-sided
-McNemar p for a loss, overall and per stratum. VERDICT PASS iff lower bound > -margin.
+Rows per arm (JSONL): {"id","stratum","correct":0|1,"finish":"stop|length|...","ntok":int,
+                       optional "reply_sha":str, optional "error":str}
+Usage:
+  fp8kv_eval_stats.py --p8 P8.jsonl --m8 M8.jsonl --mb Mb.jsonl [--pb Pb.jsonl]
+                      [--m8-rerun M8_rerun.jsonl] [--margin 3.0] [--alpha 0.025]
+  fp8kv_eval_stats.py --selftest
+Prints the criteria and one verdict word: PASS | FAIL | INCONCLUSIVE | INVALID.
+Exit codes: PASS 0, FAIL 10, INCONCLUSIVE 20, INVALID 2.
+Rows with an "error" (transport/HTTP failure, never a wrong answer) are dropped from every arm
+(pair-intersection); more than 2% of items dropped => INVALID.
 """
 import argparse, json, math, random, sys
-from statistics import NormalDist
 from math import comb
+from statistics import NormalDist
+
+EXIT = {"PASS": 0, "FAIL": 10, "INCONCLUSIVE": 20, "INVALID": 2}
+STRATUM_ALPHA = 0.0125  # Bonferroni over 4 strata at 0.05
 
 
 def load(p):
-    return {r["id"]: r for r in map(json.loads, open(p)) if r}
-
-
-def paired(a, b):
-    ids = sorted(set(a) & set(b))
-    if set(a) != set(b):
-        sys.exit(f"id sets differ: only-A {len(set(a)-set(b))} only-B {len(set(b)-set(a))}")
-    d = [a[i]["correct"] - b[i]["correct"] for i in ids]
-    return ids, d
+    out = {}
+    for line in open(p):
+        line = line.strip()
+        if line:
+            r = json.loads(line)
+            out[r["id"]] = r
+    return out
 
 
 def stats(d, alpha):
@@ -35,78 +40,149 @@ def stats(d, alpha):
 
 
 def mcnemar_loss_p(d):
-    """Exact one-sided p that A loses more than chance: P(X >= c), X~Bin(b+c, .5); c = A wrong/B right."""
+    """Exact one-sided p that A loses: P(X >= c), X~Bin(b+c,.5); b = A right/B wrong, c = A wrong/B right."""
     b = sum(1 for x in d if x == 1)
     c = sum(1 for x in d if x == -1)
     m = b + c
-    if m == 0:
-        return b, c, 1.0
-    return b, c, sum(comb(m, k) for k in range(c, m + 1)) / 2 ** m
+    return b, c, (1.0 if m == 0 else sum(comb(m, k) for k in range(c, m + 1)) / 2 ** m)
 
 
-def run(a, b, margin, alpha):
-    ids, d = paired(a, b)
-    n, diff, se, lo = stats(d, alpha)
-    bb, cc, p = mcnemar_loss_p(d)
-    print(f"ALL n={n} diff={diff:+.2f}pp se={se:.2f} lower={lo:+.2f}pp wins={bb} losses={cc} mcnemar_loss_p={p:.4f}")
-    ok = lo > -margin
-    for s in sorted({a[i]["stratum"] for i in ids}):
-        ds = [x for i, x in zip(ids, d) if a[i]["stratum"] == s]
-        n_, diff_, se_, lo_ = stats(ds, alpha)
-        b_, c_, p_ = mcnemar_loss_p(ds)
-        flag = "FAIL-STRATUM" if p_ < 0.05 else ""
-        ok = ok and not flag
-        print(f"  {s:10s} n={n_} diff={diff_:+.2f}pp lower={lo_:+.2f}pp wins={b_} losses={c_} p={p_:.4f} {flag}")
-    la = sum(a[i]["finish"] == "length" for i in ids) / n * 100
-    lb = sum(b[i]["finish"] == "length" for i in ids) / n * 100
-    ta = sum(a[i]["ntok"] for i in ids); tb = sum(b[i]["ntok"] for i in ids)
-    lenfail = (la - lb) > 2.0 or not (0.9 <= ta / tb <= 1.1)
-    print(f"  hit-length A={la:.1f}% B={lb:.1f}%  token-ratio A/B={ta/tb:.3f} {'FAIL-LENGTH' if lenfail else ''}")
-    ok = ok and not lenfail
-    print("VERDICT", "PASS" if ok else "FAIL-OR-INCONCLUSIVE", f"(margin {margin}pp, alpha {alpha})")
-    return ok
+def diffs(a, b, ids):
+    return [a[i]["correct"] - b[i]["correct"] for i in ids]
+
+
+def decide(arms, margin=3.0, alpha=0.025, rerun=None, verbose=False):
+    """arms: dict P8, M8, Mb (+Pb optional) of id->row. Returns (verdict, reasons)."""
+    log = print if verbose else (lambda *_: None)
+    ids_all = set(arms["P8"]) | set(arms["M8"]) | set(arms["Mb"])
+    bad = {i for a in ("P8", "M8", "Mb") for i in ids_all if i not in arms[a] or arms[a][i].get("error")}
+    ids = sorted(ids_all - bad)
+    if not ids or len(bad) > 0.02 * len(ids_all):
+        return "INVALID", [f"{len(bad)} of {len(ids_all)} items missing/errored"]
+    P8, M8, Mb = arms["P8"], arms["M8"], arms["Mb"]
+    fails, incs = [], []
+    if bad:
+        log(f"dropped {len(bad)} errored items from every arm")
+
+    # H1 and H2 (overall)
+    for name, base in (("H1 M8-P8", P8), ("H2 M8-Mb", Mb)):
+        n, diff, se, lo = stats(diffs(M8, base, ids), alpha)
+        log(f"{name}: n={n} diff={diff:+.2f}pp se={se:.2f} lower={lo:+.2f}pp")
+        if diff <= -margin:
+            fails.append(f"{name} point {diff:+.2f}pp <= -{margin}")
+        elif lo <= -margin:
+            incs.append(f"{name} lower {lo:+.2f}pp <= -{margin}")
+
+    # strata: M8 vs P8 only, Bonferroni, FAIL needs the stratum point estimate <= -margin as well
+    for s in sorted({M8[i]["stratum"] for i in ids}):
+        ds = [M8[i]["correct"] - P8[i]["correct"] for i in ids if M8[i]["stratum"] == s]
+        _, diff, _, lo = stats(ds, alpha)
+        b, c, p = mcnemar_loss_p(ds)
+        log(f"  stratum {s:5s} n={len(ds)} diff={diff:+.2f}pp wins={b} losses={c} p={p:.4f}")
+        if p < STRATUM_ALPHA:
+            (fails if diff <= -margin else incs).append(f"stratum {s} p={p:.4f} diff={diff:+.2f}pp")
+
+    # degenerate-output guard, M8 vs P8
+    n = len(ids)
+    la = 100 * sum(M8[i]["finish"] == "length" for i in ids) / n
+    lb = 100 * sum(P8[i]["finish"] == "length" for i in ids) / n
+    ta, tb = sum(M8[i]["ntok"] for i in ids), sum(P8[i]["ntok"] for i in ids)
+    ratio = ta / tb if tb else float("inf")
+    log(f"length guard: hit-length M8={la:.1f}% P8={lb:.1f}% token ratio M8/P8={ratio:.3f}")
+    if (la - lb) > 2.0 or not (0.90 <= ratio <= 1.10):
+        fails.append(f"FAIL-LENGTH hit-length {la:.1f}/{lb:.1f}% ratio {ratio:.3f}")
+
+    # determinism control: correctness flips, gated vs cross-arm discordance on the same items
+    if rerun is not None:
+        rid = [i for i in rerun if i in M8 and i in P8 and not rerun[i].get("error")]
+        flips = sum(rerun[i]["correct"] != M8[i]["correct"] for i in rid)
+        byte = sum(rerun[i].get("reply_sha") != M8[i].get("reply_sha") for i in rid)
+        cross = sum(M8[i]["correct"] != P8[i]["correct"] for i in rid)
+        log(f"determinism: n={len(rid)} byte-diff={byte} correctness-flips={flips} M8-vs-P8 discordant={cross}")
+        if flips > cross:
+            incs.append(f"determinism correctness flips {flips} > M8-P8 discordance {cross}")
+    for a in ("Pb",):
+        if a in arms:
+            _, diff, _, lo = stats(diffs(P8, arms[a], [i for i in ids if i in arms[a]]), alpha)
+            log(f"info Pb: P8-Pb diff={diff:+.2f}pp lower={lo:+.2f}pp (not gated)")
+
+    if fails:
+        return "FAIL", fails + incs
+    if incs:
+        return "INCONCLUSIVE", incs
+    return "PASS", []
 
 
 def selftest():
-    rng = random.Random(1)
+    S = [("math", 300, .90), ("code", 300, .80), ("chat", 200, .75), ("long", 100, .60)]
 
-    def mk(n, p, flip, shift=0.0):
-        base = [rng.random() < p for _ in range(n)]
-        # near-tie noise: `flip` of items re-drawn independently; `shift` = true quality loss
-        other = [(rng.random() < p) if rng.random() < flip else x for x in base]
-        other = [x and rng.random() >= shift for x in other]
-        mk_r = lambda arr: {f"i{k}": {"id": f"i{k}", "stratum": ["math", "code", "chat", "long"][k % 4],
-                                      "correct": int(x), "finish": "stop", "ntok": 200} for k, x in enumerate(arr)}
-        return mk_r(base), mk_r(other)
-    # 1) noise only (16% items redrawn -> byte flips, no quality loss): must PASS at N=900 most of the time
-    passes = 0
-    for _ in range(200):
-        a, b = mk(900, 0.7, 0.16)
-        ids, d = paired(b, a)
-        passes += stats(d, 0.025)[3] > -3.0
-    print(f"selftest noise-only pass rate {passes/200:.2f} (power; want >= 0.85)")
-    assert passes / 200 >= 0.85
-    # 2) real 8pp loss: must FAIL essentially always
-    fails = 0
-    for _ in range(200):
-        a, b = mk(900, 0.7, 0.16, shift=0.114)  # ~8pp absolute at p=.7
-        ids, d = paired(b, a)
-        fails += stats(d, 0.025)[3] <= -3.0
-    print(f"selftest 8pp-loss fail rate {fails/200:.2f} (want >= 0.99)")
-    assert fails / 200 >= 0.99
+    def sim(rng, flip, scale=1.0, loss=None, both=True, ntok=200, hit_extra=0.0):
+        """Per item a shared latent correctness; each arm redraws with prob `flip` (near-tie noise).
+        loss={stratum: pp} removes that share of M8's correct items (a real quality loss)."""
+        arms = {k: {} for k in ("P8", "M8", "Mb")}
+        k = 0
+        for s, n, p in S:
+            n = max(1, int(n * scale))
+            for _ in range(n):
+                i = f"i{k}"; k += 1
+                base = rng.random() < p
+                for a in arms:
+                    x = (rng.random() < p) if ((a != "P8" or both) and rng.random() < flip) else base
+                    if a == "M8" and loss and s in loss and x and rng.random() < loss[s]:
+                        x = False
+                    fin = "length" if (a == "M8" and rng.random() < hit_extra) else "stop"
+                    arms[a][i] = {"id": i, "stratum": s, "correct": int(x), "finish": fin, "ntok": ntok}
+        return arms
+
+    def rate(n_trials, **kw):
+        rng = random.Random(561)
+        c = {"PASS": 0, "FAIL": 0, "INCONCLUSIVE": 0, "INVALID": 0}
+        for _ in range(n_trials):
+            c[decide(sim(rng, **kw))[0]] += 1
+        return {k: v / n_trials for k, v in c.items()}
+
+    t = 300
+    r1 = rate(t, flip=0.16, both=False); print("null, only M8 perturbed  ", r1)
+    r2 = rate(t, flip=0.16, both=True);  print("null, both arms perturbed", r2)
+    r3 = rate(t, flip=0.16, scale=0.2);   print("null, N=180 (small)      ", r3)
+    r4 = rate(t, flip=0.16, loss={"long": 0.25}); print("25% loss in long only   ", r4)
+    r5 = rate(t, flip=0.16, loss={s: 0.114 for s, _, _ in S}); print("8pp loss everywhere     ", r5)
+    r6 = rate(t, flip=0.16, hit_extra=0.05); print("M8 hits length +5pp     ", r6)
+    assert r2["PASS"] >= 0.6 and r1["PASS"] >= r2["PASS"] - 0.05
+    assert r1["FAIL"] + r2["FAIL"] <= 0.06, "false FAIL under null too high"
+    assert r3["INCONCLUSIVE"] > r3["PASS"], "small N must mostly be INCONCLUSIVE"
+    assert r4["FAIL"] >= 0.7 and r4["PASS"] <= 0.10 and r5["FAIL"] >= 0.99 and r6["FAIL"] >= 0.99
+    # single-case checks of the stated reasons
+    rng = random.Random(7)
+    v, why = decide(sim(rng, 0.16, loss={"long": 0.5}, both=False))
+    assert v == "FAIL" and any("stratum long" in w for w in why), (v, why)
+    v, why = decide(sim(rng, 0.16, hit_extra=0.08))
+    assert v == "FAIL" and any("FAIL-LENGTH" in w for w in why), (v, why)
+    arms = sim(rng, 0.16)
+    arms["M8"]["i0"]["error"] = "HTTP 400"
+    arms["M8"].update({f"i{k}": dict(arms["M8"][f"i{k}"], error="x") for k in range(1, 40)})
+    assert decide(arms)[0] == "INVALID"
     print("SELFTEST OK")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--test", nargs=2, metavar=("A_main_arm", "B_baseline_arm"))
+    for a in ("p8", "m8", "mb", "pb", "m8-rerun"):
+        ap.add_argument("--" + a)
     ap.add_argument("--margin", type=float, default=3.0)
     ap.add_argument("--alpha", type=float, default=0.025)
     ap.add_argument("--selftest", action="store_true")
     o = ap.parse_args()
     if o.selftest:
         selftest()
-    elif o.test:
-        sys.exit(0 if run(load(o.test[0]), load(o.test[1]), o.margin, o.alpha) else 1)
+    elif o.p8 and o.m8 and o.mb:
+        arms = {"P8": load(o.p8), "M8": load(o.m8), "Mb": load(o.mb)}
+        if o.pb:
+            arms["Pb"] = load(o.pb)
+        v, why = decide(arms, o.margin, o.alpha, load(o.m8_rerun) if o.m8_rerun else None, verbose=True)
+        for w in why:
+            print("  reason:", w)
+        print("VERDICT", v)
+        sys.exit(EXIT[v])
     else:
         ap.print_help()
