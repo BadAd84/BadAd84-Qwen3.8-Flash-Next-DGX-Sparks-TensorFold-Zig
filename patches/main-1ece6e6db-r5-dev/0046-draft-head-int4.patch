@@ -319,8 +319,8 @@ index c20782a61..df6f33da5 100644
 +/// The experts one staged chunk holds: its host staging stays small and its uploads are four a chunk.
 +pub const staged_experts: usize = 16;
 +
-+/// The packers a chunk runs on: one a core, up to eight (the repack is the load's whole cost).
-+pub const packers_max: usize = 8;
++/// The packers a chunk runs on: one a core, up to sixteen (the repack is the load's whole cost; W13/OTS-539: int4 load 168.6 s at 1, 116.2 s at 4, 90.5 s at 8, 78.1 s at 16, golden 6/6, host RAM +2 GiB).
++pub const packers_max: usize = 16;
 +
 +/// The experts of the chunk that starts at expert `x`. A usize by signature: `@min` of a comptime-known count and a
 +/// runtime one narrows to u5 under Zig 0.17, and then `n * 3` and `n * 2 * uw` wrap (to 16 and 0 in ReleaseFast), which
