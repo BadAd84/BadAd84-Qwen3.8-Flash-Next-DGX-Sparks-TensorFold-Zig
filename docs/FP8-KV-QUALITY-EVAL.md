@@ -52,7 +52,7 @@ dev engine's plan, not a receipt for `4573681abad8` or `876322c4e871` at `--para
 window**, not assumed: before the first item each arm sends one 30000-token probe and the boot PLAN line is saved.
 - A **non-200 reply, timeout or transport failure is never scored incorrect.** The item is marked `error`, and
   `fp8kv_eval_stats.py` drops it from every arm. More than 2% dropped => verdict INVALID.
-- If either image rejects the 30k probe, the 50 long-30k items are dropped from all arms (they run last in each arm
+- If either image rejects the 30k probe, the 50 long-30k items are not sent and not written to any arm's file (they run last in each arm
   so this costs nothing already measured) and the long stratum is the 50 8k items; the receipt records the served maximum.
 
 ## Protocol
@@ -71,8 +71,9 @@ window**, not assumed: before the first item each arm sends one 30000-token prob
 - **chat:** IFEval strict prompt-level. **long:** reply stripped, exact match to the value.
 
 ## Decision rule (pre-registered; implemented by `fp8kv_eval_stats.py`)
-One call: `fp8kv_eval_stats.py --p8 P8.jsonl --m8 M8.jsonl --mb Mb.jsonl [--pb Pb.jsonl] [--m8-rerun R.jsonl]`.
+One call: `fp8kv_eval_stats.py --manifest manifest.jsonl --p8 P8.jsonl --m8 M8.jsonl --mb Mb.jsonl [--pb Pb.jsonl] [--m8-rerun R.jsonl]`.
 Paired per item. One-sided paired Wald lower bounds at alpha 0.025. It prints the criteria and one verdict word, copied unedited into the receipt.
+`--manifest` is the item order. Evaluation uses the manifest prefix every gated arm completed; an item absent from every arm was never sent and is skipped; the 2% INVALID rule counts only `error` rows inside that prefix; a prefix under 600 is INCONCLUSIVE.
 Exit codes: PASS 0, FAIL 10, INCONCLUSIVE 20, INVALID 2.
 
 **FAIL** (terminal, filed as a defect on `main`) if any of:

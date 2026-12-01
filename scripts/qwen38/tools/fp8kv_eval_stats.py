@@ -4,7 +4,7 @@
 Rows per arm (JSONL): {"id","stratum","correct":0|1,"finish":"stop|length|...","ntok":int,
                        optional "reply_sha":str, optional "error":str}
 Usage:
-  fp8kv_eval_stats.py --p8 P8.jsonl --m8 M8.jsonl --mb Mb.jsonl [--pb Pb.jsonl]
+  fp8kv_eval_stats.py --manifest manifest.jsonl --p8 P8.jsonl --m8 M8.jsonl --mb Mb.jsonl [--pb Pb.jsonl]
                       [--m8-rerun M8_rerun.jsonl] [--margin 3.0] [--alpha 0.025]
   fp8kv_eval_stats.py --selftest
 Prints the criteria and one verdict word: PASS | FAIL | INCONCLUSIVE | INVALID.
@@ -51,14 +51,42 @@ def diffs(a, b, ids):
     return [a[i]["correct"] - b[i]["correct"] for i in ids]
 
 
-def decide(arms, margin=3.0, alpha=0.025, rerun=None, verbose=False):
-    """arms: dict P8, M8, Mb (+Pb optional) of id->row. Returns (verdict, reasons)."""
+MIN_PREFIX = 600
+
+
+def load_manifest(p):
+    return [r["id"] for r in map(json.loads, (l for l in open(p) if l.strip()))]
+
+
+def common_prefix(arms, order):
+    """Walk manifest order. An id absent from EVERY gated arm was never sent (e.g. the long-30k items
+    dropped after a probe rejection) and is skipped. The first id present in some gated arm but absent
+    from another is where a timeboxed arm stopped: evaluation ends there. Returns (ids, stopped_at)."""
+    ids = []
+    for k, i in enumerate(order):
+        have = [i in arms[a] for a in ("P8", "M8", "Mb")]
+        if not any(have):
+            continue
+        if not all(have):
+            return ids, k
+        ids.append(i)
+    return ids, None
+
+
+def decide(arms, margin=3.0, alpha=0.025, rerun=None, verbose=False, order=None):
+    """arms: dict P8, M8, Mb (+Pb optional) of id->row; order: manifest id order.
+    Returns (verdict, reasons)."""
     log = print if verbose else (lambda *_: None)
-    ids_all = set(arms["P8"]) | set(arms["M8"]) | set(arms["Mb"])
-    bad = {i for a in ("P8", "M8", "Mb") for i in ids_all if i not in arms[a] or arms[a][i].get("error")}
-    ids = sorted(ids_all - bad)
-    if not ids or len(bad) > 0.02 * len(ids_all):
-        return "INVALID", [f"{len(bad)} of {len(ids_all)} items missing/errored"]
+    if order is None:
+        order = sorted(set(arms["P8"]) | set(arms["M8"]) | set(arms["Mb"]))
+    pre, stopped = common_prefix(arms, order)
+    log(f"common completed prefix: {len(pre)} items" + (f" (an arm stopped at manifest index {stopped})" if stopped is not None else ""))
+    bad = {i for i in pre if any(arms[a][i].get("error") for a in ("P8", "M8", "Mb"))}
+    ids = [i for i in pre if i not in bad]
+    if not ids or len(bad) > 0.02 * len(pre):
+        return "INVALID", [f"{len(bad)} of {len(pre)} items errored inside the common prefix"]
+    if len(pre) < MIN_PREFIX:
+        return "INCONCLUSIVE", [f"common prefix {len(pre)} < {MIN_PREFIX}"]
     P8, M8, Mb = arms["P8"], arms["M8"], arms["Mb"]
     fails, incs = [], []
     if bad:
@@ -101,10 +129,13 @@ def decide(arms, margin=3.0, alpha=0.025, rerun=None, verbose=False):
         log(f"determinism: n={len(rid)} byte-diff={byte} correctness-flips={flips} M8-vs-P8 discordant={cross}")
         if flips > cross:
             incs.append(f"determinism correctness flips {flips} > M8-P8 discordance {cross}")
-    for a in ("Pb",):
-        if a in arms:
-            _, diff, _, lo = stats(diffs(P8, arms[a], [i for i in ids if i in arms[a]]), alpha)
-            log(f"info Pb: P8-Pb diff={diff:+.2f}pp lower={lo:+.2f}pp (not gated)")
+    if "Pb" in arms:
+        pid = [i for i in ids if i in arms["Pb"] and not arms["Pb"][i].get("error")]
+        if pid:
+            _, diff, _, lo = stats(diffs(P8, arms["Pb"], pid), alpha)
+            log(f"info Pb: n={len(pid)} P8-Pb diff={diff:+.2f}pp lower={lo:+.2f}pp (not gated)")
+        else:
+            log("info Pb: no shared items, skipped")
 
     if fails:
         return "FAIL", fails + incs
@@ -162,6 +193,29 @@ def selftest():
     arms["M8"]["i0"]["error"] = "HTTP 400"
     arms["M8"].update({f"i{k}": dict(arms["M8"][f"i{k}"], error="x") for k in range(1, 40)})
     assert decide(arms)[0] == "INVALID"
+    # timebox: P8 stopped after 700 of 900 -> evaluated on the 700, not INVALID
+    arms = sim(random.Random(11), 0.16, both=False)
+    order = list(arms["P8"])
+    cut = lambda k: {**arms, "P8": {i: arms["P8"][i] for i in order[:k]}}
+    v, why = decide(cut(700), order=order)
+    assert v != "INVALID" and len(common_prefix(cut(700), order)[0]) == 700, (v, why)
+    v, why = decide(cut(500), order=order)
+    assert v == "INCONCLUSIVE" and "prefix 500" in why[0], (v, why)
+    # items never sent (absent from every arm) are skipped, not errors and not a stop
+    drop = {a: {i: r for i, r in arms[a].items() if i not in set(order[300:350])} for a in arms}
+    assert len(common_prefix(drop, order)[0]) == 850 and decide(drop, order=order)[0] != "INVALID"
+    # Pb empty / disjoint is skipped, Pb error rows ignored
+    for pb in ({}, {"zzz": {"id": "zzz", "correct": 1}}, {i: dict(r, error="x") for i, r in arms["P8"].items()}):
+        assert decide({**arms, "Pb": pb}, order=order)[0] != "INVALID"
+    # determinism gate, both ways
+    rr_ok = {i: dict(arms["M8"][i], reply_sha="x") for i in order[:100]}
+    for i in order[:100]:
+        arms["M8"][i]["reply_sha"] = "y"  # bytes differ everywhere: must NOT gate
+    assert decide(arms, rerun=rr_ok, order=order)[0] in ("PASS", "INCONCLUSIVE")
+    assert "determinism" not in " ".join(decide(arms, rerun=rr_ok, order=order)[1])
+    rr_bad = {i: dict(arms["M8"][i], correct=1 - arms["M8"][i]["correct"]) for i in order[:100]}
+    v, why = decide(arms, rerun=rr_bad, order=order)
+    assert v == "INCONCLUSIVE" and any("determinism" in w for w in why), (v, why)
     print("SELFTEST OK")
 
 
@@ -169,17 +223,19 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     for a in ("p8", "m8", "mb", "pb", "m8-rerun"):
         ap.add_argument("--" + a)
+    ap.add_argument("--manifest", help="manifest.jsonl: the item order (required for a real run)")
     ap.add_argument("--margin", type=float, default=3.0)
     ap.add_argument("--alpha", type=float, default=0.025)
     ap.add_argument("--selftest", action="store_true")
     o = ap.parse_args()
     if o.selftest:
         selftest()
-    elif o.p8 and o.m8 and o.mb:
+    elif o.p8 and o.m8 and o.mb and o.manifest:
         arms = {"P8": load(o.p8), "M8": load(o.m8), "Mb": load(o.mb)}
         if o.pb:
             arms["Pb"] = load(o.pb)
-        v, why = decide(arms, o.margin, o.alpha, load(o.m8_rerun) if o.m8_rerun else None, verbose=True)
+        v, why = decide(arms, o.margin, o.alpha, load(o.m8_rerun) if o.m8_rerun else None, verbose=True,
+                         order=load_manifest(o.manifest))
         for w in why:
             print("  reason:", w)
         print("VERDICT", v)
