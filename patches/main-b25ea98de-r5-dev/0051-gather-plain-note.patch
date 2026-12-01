@@ -1,0 +1,60 @@
+diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
+index d7ecc497d..818f8989d 100644
+--- a/zig/src/families/flashnext/cuda_ple.zig
++++ b/zig/src/families/flashnext/cuda_ple.zig
+@@ -465,6 +465,7 @@ pub const Ngram = struct {
+             if (err == error.InvalidEnvironment) return err;
+             std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
+         };
++        if (ple_cache.plainReaderNote(g.format == .nvfp4, knobs.gatherRead() catch false)) |note| std.debug.print("{s}", .{note});
+         try gather_lanes.maybeLockScales(&g, io);
+         return g;
+     }
+diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
+index 591831b1e..326b0a987 100644
+--- a/zig/src/families/flashnext/cuda_ple_cache.zig
++++ b/zig/src/families/flashnext/cuda_ple_cache.zig
+@@ -322,6 +322,14 @@ pub fn row(g: *const ple.Ngram, id: i64, loc: anytype, row_out: []u16) !bool {
+     return true;
+ }
+ 
++/// The boot line for a gather setting the table cannot honour: the row cache opens only for an NVFP4 table, so with
++/// TF_FLASHNEXT_GATHER_READ=pread on an FP8 or MLX table it, _GATHER_THREADS and _GATHER_CACHE_MIB change nothing
++/// (those tables read through TF_FLASHNEXT_PLE_IO). null when nothing is skipped.
++pub fn plainReaderNote(nvfp4: bool, read_on: bool) ?[]const u8 {
++    if (nvfp4 or !read_on) return null;
++    return "warning: flashnext: n-gram rows stay on the plain reader: the row cache needs an NVFP4 table, so TF_FLASHNEXT_GATHER_READ, _GATHER_THREADS and _GATHER_CACHE_MIB have no effect on this table\n";
++}
++
+ /// The positional reader at TF_FLASHNEXT_GATHER_CACHE_MIB's slots and TF_FLASHNEXT_GATHER_THREADS' readers.
+ pub fn open(g: *ple.Ngram, io: std.Io) !*Reader {
+     return openSized(g, io, slotsFor(try knobs.gatherCacheMib()), try workers());
+diff --git a/zig/src/families/flashnext/cuda_ple_cache_test.zig b/zig/src/families/flashnext/cuda_ple_cache_test.zig
+index 562f06f64..6338ff912 100644
+--- a/zig/src/families/flashnext/cuda_ple_cache_test.zig
++++ b/zig/src/families/flashnext/cuda_ple_cache_test.zig
+@@ -230,3 +230,11 @@ test "real checkpoint: pread rows equal the mapped rows" {
+     try gather(&g, &hist, &fresh2, small[0 .. 90 * w], xs);
+     std.debug.print("pread, 90 rows read ahead: {d:.2} ms\n", .{ms(io, t0)});
+ }
++
++test "the plain-reader boot line prints exactly when the gather read is asked for on a table that is not NVFP4" {
++    try std.testing.expect(ple_cache.plainReaderNote(false, true) != null);
++    try std.testing.expect(std.mem.indexOf(u8, ple_cache.plainReaderNote(false, true).?, "needs an NVFP4 table") != null);
++    try std.testing.expect(ple_cache.plainReaderNote(true, true) == null);
++    try std.testing.expect(ple_cache.plainReaderNote(false, false) == null);
++    try std.testing.expect(ple_cache.plainReaderNote(true, false) == null);
++}
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+index 04eaeda94..dc78f3861 100644
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -150,7 +150,7 @@ zig/src/families/flashnext/cuda_mtp_draft.zig	2ff2e927b22afeb38100e231f582cf309e
+ zig/src/families/flashnext/cuda_mtp_load.zig	0c2b968eaf2b5224447332952a09a1742075bfe569710273ecba2a31af11f0c9	raw	main 3a56d4eb92 (the draft head's mode read through platform/environment.zig: unset or blank keeps affine4, bf16 keeps the stored rows; kernels and launch counts unchanged)
+ zig/src/families/flashnext/cuda_mtp_ops.zig	69330c52c2b27cfe94c5db1fe81decff8be1b112150f7d200163372e1a8ff896	raw	main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927; a verify window's width is checked against the served window (mtp.rowsOk); main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927; D1040 (opt-in TF_FLASHNEXT_GRAPH_TAIL); main 4b2679bf9 (grouped draft head carries its page table), 4f6017ced, ec76abd45 (reserveRows), 80e0fd72c, c6a337753 (#2753: verify rows checked after one completion wait, non-finite rows refused; finite rows unchanged), #2927; D1040 (opt-in TF_FLASHNEXT_GRAPH_TAIL); K28 adaptation (graph tail on one GPU only; TP keeps eager row best); #4529 (opt-in cache-only MTP prefill; default off)
+ zig/src/families/flashnext/cuda_norms.zig	c6ca7f9c1a9049c0f9d512fe2a38c2672a2e96b5c060d6cec2bca0d39e34bad0	raw
+-zig/src/families/flashnext/cuda_ple.zig	762426b56f9d28936ff24fc22483042d611f125b32ffa85bb69ae92dd457034e	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning); the shared pass gathers its lanes in one pool call (Split and part reachable from cuda_ple_gather_lanes.zig); every row is the per-stream call's; #5188 (environment settings through the registry; accepted values and replies unchanged)
++zig/src/families/flashnext/cuda_ple.zig	c1f21996fb4995ade050060873083bc255df77ab1d9b7367c87b1d1a6091c9ac	raw	main dfd9ac5ef4 (#2585: TF_FLASHNEXT_* read through platform/environment.zig, malformed text refused at startup; valid values keep their meaning); the shared pass gathers its lanes in one pool call (Split and part reachable from cuda_ple_gather_lanes.zig); every row is the per-stream call's; #5188 (environment settings through the registry; accepted values and replies unchanged)
+ zig/src/families/flashnext/cuda_ple_check.zig	e8b7cac1e0d3718f106482f6cff7375c0063e1757c46814bd40da435c83ba8ed	raw
+ zig/src/families/flashnext/cuda_ple_nvfp4_test.zig	8010c5a68719dc3f939c7db3a33cf07c614bcb4711eb1ababad01966b7c33b1a	raw
+ zig/src/families/flashnext/cuda_projection.zig	0144cabdab9d89eb6f2c381b9daae5b6359a0f9f903c2424239ea51beadccdcf	raw
