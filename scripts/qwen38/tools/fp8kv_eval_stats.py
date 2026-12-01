@@ -216,6 +216,11 @@ def selftest():
     rr_bad = {i: dict(arms["M8"][i], correct=1 - arms["M8"][i]["correct"]) for i in order[:100]}
     v, why = decide(arms, rerun=rr_bad, order=order)
     assert v == "INCONCLUSIVE" and any("determinism" in w for w in why), (v, why)
+    # a missing --manifest or arm is a usage error: exit 2, never 0
+    import subprocess
+    for argv in ([], ["--p8", "a", "--m8", "b", "--mb", "c"]):
+        rc = subprocess.run([sys.executable, "-I", __file__, *argv], capture_output=True).returncode
+        assert rc == 2, (argv, rc)
     print("SELFTEST OK")
 
 
@@ -241,4 +246,5 @@ if __name__ == "__main__":
         print("VERDICT", v)
         sys.exit(EXIT[v])
     else:
-        ap.print_help()
+        ap.print_help(sys.stderr)
+        sys.exit(2)

@@ -34,12 +34,12 @@ a seeded shuffle across strata**, so any prefix is stratified.
 | stratum | source | first pass | reserve | scoring |
 |---|---|---:|---:|---|
 | math | GSM8K test (1319) | 300 | 300 | see Scoring |
-| code | HumanEval (164, all) + MBPP-sanitized, all splits except `prompt` (417 problems) | 164 + 136 = 300 | 281 (MBPP only) | see Scoring |
+| code | HumanEval (164, all) + MBPP-sanitized, all splits except task ids 1-10, the few-shot `prompt` split (420 problems) | 164 + 136 = 300 | 284 (MBPP only) | see Scoring |
 | chat | IFEval `input_data.jsonl` (541) | 200 | 200 | strict prompt-level, every checker passes (Google reference checkers, pinned commit) |
 | long | synthetic key-value retrieval from the committed seed | 100 (50 at ~8k, 50 at ~30k tokens) | 100 (new seed 5610) | exact match on the value |
 
-First pass N=900. Reserve N=881 (the code reserve is smaller because HumanEval has no spare items). Pooled after an
-extension: N=1781. Sources are vendored at pinned commits (sha256 in the manifest).
+First pass N=900. Reserve N=884 (the code reserve is smaller because HumanEval has no spare items). Pooled after an
+extension: N=1784. Sources are vendored at pinned commits (sha256 in the manifest).
 **Long prompts** are sized with the checkpoint's own tokenizer after the chat template, with `max_tokens` (32) added:
 8k items total 8192 +/- 2%, the long ones 30000 +/- 2% (margin under 32768 for the template and reply).
 No item is tuned, dropped or re-scored after any arm's output is seen, except the error rule below.
@@ -102,7 +102,7 @@ So with nothing wrong the first pass passes about 4 times in 5 and returns INCON
 multiple criteria and is why the extension exists. At small N the false-FAIL rate (point estimate alone) is 11%, which is why N is not shrunk.
 
 ## Extension (at most one, decided before looking at arm output)
-Only on INCONCLUSIVE: run the 881 reserve items on the same four images in a second window and re-test on the pooled N=1781, same alpha 0.025 per look.
+Only on INCONCLUSIVE: run the 884 reserve items on the same four images in a second window and re-test on the pooled N=1784, same alpha 0.025 per look.
 Both looks use 0.025, **nothing is split**: the overall one-sided type-I error is about 0.04 with the extension (accepted for an internal retirement decision).
 No other change to the spec once Stage 2 starts.
 
