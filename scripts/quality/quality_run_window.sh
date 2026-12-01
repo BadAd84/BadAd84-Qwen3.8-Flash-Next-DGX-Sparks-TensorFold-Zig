@@ -31,7 +31,16 @@ exec >>"$LOG" 2>&1
 say() { echo "[$(date -Is)] $*"; }
 health() { local h; h=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL/health" 2>/dev/null) || h=000; echo "${h:-000}"; }
 model_id() { curl -s --max-time 10 "$URL/v1/models" | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null; }
-stop_container() { ( cd "$RECIPE" && ./stop.sh ) >/dev/null 2>&1; sleep 3; }
+# OTS-542: stop production only through the guard (lock first, stop second). The driver runs inside
+# `flock gpu.lock`, so the guard passes; a driver outside the lock, or a box without the tool, is refused.
+GPU_LOCK=${GPU_LOCK_FILE:-$HOME/work/gpu.lock}
+GUARD=${GUARD_TOOL:-$HOME/work/tools/stop-serving-guarded.sh}
+stop_container() {
+  if [ ! -x "$GUARD" ]; then say "STOP REFUSED: $GUARD missing (deploy scripts/qwen38/tools/stop-serving-guarded.sh); $CN not touched"; return 1; fi
+  "$GUARD" --check "$GPU_LOCK" "$CN" >> "$OUT/stop-guard.log" 2>&1 \
+    || { say "STOP REFUSED by guard (see stop-guard.log): $CN not touched"; return 1; }
+  ( cd "$RECIPE" && ./stop.sh ) >/dev/null 2>&1; sleep 3
+}
 wait_health() { # seconds
   local i
   for i in $(seq 1 $(($1 / 10))); do [ "$(health)" = 200 ] && return 0; sleep 10; done

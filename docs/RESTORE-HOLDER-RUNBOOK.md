@@ -7,6 +7,26 @@ holder died with it, and the box was left without a `gpu.lock` holder while the 
 container ran. OTS-57 stayed served only because an older holder (pid 216156) happened to
 survive. The next window (OTS-79) cannot count on that.
 
+## Rule: lock first, stop second (OTS-542)
+
+**Take `flock` on `gpu.lock` first; if it is held, wait; stop production only through the guard.**
+On 2026-12-01 ~04:05Z an OTS-79 follow-up driver stopped spark6's production container while
+OTS-537's window held the lock. Never call a bare `docker stop` / `docker rm` on the serving
+container (`qwen38-flash-next-tf`) from a window driver. Use:
+
+```
+~/work/tools/stop-serving-guarded.sh [--rm] "$HOME/work/gpu.lock" qwen38-flash-next-tf
+~/work/tools/stop-serving-guarded.sh --check "$HOME/work/gpu.lock" qwen38-flash-next-tf && ./stop.sh   # recipe stop scripts
+```
+
+It acts only if `/proc/locks` shows a HOLDING (not `->` waiting) FLOCK on the lock's inode owned by
+the caller's pid or one of its ancestors (so run it inside `flock gpu.lock ...` or after `exec 9>lock;
+flock 9` in the driver). Otherwise it exits 3, names the current holder's pid and cmdline, and touches
+nothing. Deploy it next to the arm helper (`~/work/tools/`) at a lock-free moment. Test (CPU only,
+scratch lock, stub docker): `scripts/qwen38/tools/test-stop-serving-guarded.sh`. The restore holder
+only keeps the lock; it does not make a stop safe, the guard does. Historical receipt drivers under
+`docs/receipts/` are records and keep their original bare stops; new drivers must use the guard.
+
 ## The mechanism
 
 Window drivers call the repo helper (copy it to the box once, e.g.
@@ -99,7 +119,7 @@ the same way the helper does. A driver that holds the lock must not hand its fd 
   launcher with `LOCK_HOLDER=1`; docker and `start.sh` are stubs. It passes only when the launcher's
   holder holds the lock after the driver exits and is not its own waiter.
 
-Run both on any Linux host (forge, paperclip) before a helper, check or launcher change ships:
+Also `scripts/qwen38/tools/test-stop-serving-guarded.sh` (the guarded stop, OTS-542). Run them on any Linux host (forge, paperclip) before a helper, check or launcher change ships:
 
 ```bash
 scripts/qwen38/tools/test-arm-gpu-lock-holder.sh
