@@ -4,22 +4,23 @@ Status: design only. No adapter runtime code is implemented or promoted by this 
 
 ## Decision
 
-Do not install vLLM or the author's Strata engine on a Spark. Keep production serving unchanged. The merged adapter is compatible with the Qwen4-Exp/Flash Next architecture at the tensor-contract level, but it is not a plain runtime LoRA and it is not a native looped checkpoint. A correct TensorFold port needs three additions together:
+Do not install vLLM or the author's Strata engine on a Spark. Keep production serving unchanged. The merged adapter is compatible only with the original Qwen4-Exp geometry: top-10 routing and a 640-wide shared expert. It does not load on the currently served INT4-AutoRound checkpoint, which uses top-5 routing and a 1280-wide shared expert. The implementation target is therefore `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, which has the required geometry and an existing Spark6 boot receipt. A correct TensorFold port needs three additions together:
 
 1. A recurrent execution schedule with independent per-pass GDN and QSA state.
 2. WorkspaceEntry, CrossPassMixer, pass-conditioned core LoRA, and coda LoRA execution.
 3. Depth-aware state allocation, rollback, prompt-cache identity, graph identity, and per-request routing.
 
-The design is feasible without replacing TensorFold or using vLLM. It is a substantial runtime feature, not a configuration-only change. The merged adapter is the right implementation target. Direct requests remain stock T=1; only thinking requests opt into T=2 by default after an explicit server knob enables the capability.
+The design is feasible without replacing TensorFold or using vLLM. It is a substantial runtime feature, not a configuration-only change. The merged adapter is the right implementation target on the compatible FP4 checkpoint. Direct requests remain stock T=1; only thinking requests opt into T=2 by default after an explicit server knob enables the capability. Any Stage 3 win qualifies only that experimental FP4 recipe. It is not a production-replacement receipt for the incompatible INT4 checkpoint.
 
 ## Evidence and pins
 
 Local recipe evidence:
 
 - Development base: upstream `b25ea98de72b708746501b2082a0c77d6932c1eb`, recipe `patches/main-b25ea98de-r5-dev`, 39 patches. A clean replay in a scratch worktree produced tree `ec4c9dc338be507521478991dc7f199bbc7d2033` and 39 replayed SHAs.
-- Served development checkpoint: `Qwen3.8-Flash-Next-INT4-AutoRound-round3`, `MixtureOfLinearAttentions`, 48 layers, four HC streams, 36 GDN layers, 12 QSA layers.
-- Served stack: CUDA graphs, MTP-3 or DFlash2 drafting, INT4-AutoRound weights, `TF_FLASHNEXT_KV_MODE=fp8`, `TF_FLASHNEXT_QKV_MMA=1`, `TF_FLASHNEXT_GDN_CHAIN_TPR=1`. FP8 here names the KV state, not the checkpoint. One Spark, 128 GiB unified memory, up to eight streams and 262144-token context.
-- Production FP8 baseline: GB10 median 76.52 tok/s direct and 63.29 tok/s thinking with DFlash2 drafting. These are recorded baselines, not loop-adapter results.
+- Current dev checkpoint: `azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound`, 48 layers, four HC streams, 36 GDN layers, 12 QSA layers, but top-5 routing and a 1280-wide shared expert. The adapter's 640-wide shared-expert LoRAs refuse this geometry.
+- Compatible candidate: `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, top-10 routing and a 640-wide shared expert. `docs/receipts/DevEnvBoot/RESULT.md` records a successful Spark6 boot at `8 x 262144`, FP8 KV, with 83.00 GiB model residency and 19.7 GiB left after the 10 GiB reserve. This is evidence of stock fit only, not looped fit.
+- Current dev launcher uses `KV_DTYPE=bf16` and `TF_FLASHNEXT_GDN_CHAIN_TPR=0`. Production uses FP8 KV. The loop candidate's Stage 3 arm explicitly uses FP8 KV to match the compatible boot receipt. KV format is selected by `KV_DTYPE`, not a `TF_FLASHNEXT_KV_MODE` variable.
+- Production reference speeds in `production/SPEED-TARGET.md` are 70.9 prose and 113.0 code tok/s at C=1. They belong to the incompatible INT4 production checkpoint and are used below only as conservative planning proxies, never as the FP4 A/B result.
 
 External evidence is pinned so later Stage 2 work cannot silently pick up different math:
 
@@ -44,7 +45,7 @@ Only adapter headers were downloaded in Stage 1. The pinned header artifact is t
 - Dory already has a native `--loops` runtime override and loop-count-keyed snapshots. Its `cuda_snap.zig` rejects a state saved at another loop count and saves each loop's independent KV state. Reuse those cache invariants. Dory's model and linear-attention state do not fit Flash Next directly.
 - Qwen3.5 current main supplies `loop_config.zig`, `loop_schedule.zig`, and `loop_arith.zig`. Reuse the physical/delta/attention slot schedule behavior and identity-schedule tests. Do not reuse SenseNova's mHC Sinkhorn arithmetic or 2-stream residual family for this four-stream HC model.
 - Native Strata confirms the required native decomposition: a `LoopStep` carries physical layer, pass, core step, GDN slot, QSA slot, anchor/mixer/workspace flags, and materialization. It uses frozen shared base weights and distinct state for passes `1..T-1`. Its `loop_tap_pass` is `T-1`, so target taps are read from the final core pass, not pass 0.
-- #5938 is a latent 2-stream Looped Qwen3.5-35B-A3B model with a different loop family. #3717 and #3723 are relevant as provenance examples: third-party native-engine code needs an explicit credit line and upstream coordination, and no-copy is the default. The Strata CUDA kernels stay reference-only.
+- #5938 is francip's DeepSeek-V4.1-Flash-1017 TP=2 recurrent-depth proposal, not a Qwen model. It is the DeepSeek sibling track's upstream context. #3717 and #3723 are relevant as provenance examples: third-party native-engine code needs an explicit credit line and upstream coordination, and no-copy is the default. The Strata CUDA kernels stay reference-only.
 
 There are two development branches in `Pentatonic-Ltd/TensorFold`: `looped-adapter-config` at the #5876 head and `loop-arith-identity` at `b6ded528bec16859dd8d98785e3a2a3e26956b98`. The recipe base predates #5806. Stage 2 must either carry the accepted upstream loop-schedule work as a recorded external patch or re-seat onto an upstream pin that contains it; it must not silently substitute SenseNova arithmetic.
 
@@ -70,7 +71,7 @@ Observed configuration:
 | LoopCD | `omega=0.0`, off |
 | DFlash | No bridge field in the merged sidecar; the merged header has bridges at layers 25, 35, 45 |
 
-The real merged header contains 863 tensors, all F32, totaling 70,222,976 parameters. The file is 280,990,760 bytes, 267.88 MiB. The `__metadata__` value is `{"format":"alesha-v3"}`. Layout comparison against the original v3 header found identical tensor names, dtypes, and shapes. It did not compare tensor values. Header sizes differ because the merged file has metadata.
+The real merged header contains 863 tensors, all F32, totaling 70,222,976 parameters. The file is 280,990,760 bytes, 267.97 MiB; the tensor payload alone is 267.88 MiB. The `__metadata__` value is `{"format":"alesha-v3"}`. Layout comparison against the original v3 header found identical tensor names, dtypes, and shapes. It did not compare tensor values. Header sizes differ because the merged file has metadata.
 
 | Region | Tensors | Parameters | Content |
 | --- | ---: | ---: | --- |
@@ -102,7 +103,7 @@ Core pairs additionally have `lora_pass_delta` and `lora_rem_delta`, each `[7,16
 
 All equations below come from the pinned reference code, not from tensor names alone.
 
-WorkspaceEntry, evaluated in FP32 with output returned to the base activation dtype. Both norms are per-stream RMSNorm over the `[4,2560]` stream groups, using the checkpoint's `(1 + weight)` parameterization. The v3 loader defaults to `s_hat_mode="mul_ref_rms"`:
+WorkspaceEntry, evaluated in FP32 with output returned to the base activation dtype. Both norms are per-stream RMSNorm over the `[4,2560]` stream groups, using the checkpoint's `(1 + weight)` parameterization and `eps=1e-6`. The v3 loader defaults to `s_hat_mode="mul_ref_rms"`:
 
 ```text
 a_n = norm_a(anchor)
@@ -159,7 +160,7 @@ The schedule is chunk-local for `anchor` and `m_prev`, but the GDN/QSA states pe
 
 The merged header preserves rank-64 bridge tensors at physical layers 25, 35, and 45. The original v3 sidecar advertised tap layers `[5, 15, 25, 35, 45]`; the merged sidecar has no DFlash bridge/tap field. Only three bridge triples exist in the merged file. Stage 2 must not infer missing bridges at layers 5 and 15.
 
-Neither inspected reference runtime consumes `dflash_bridges` in its served forward path. The vLLM plugin's `enable_dflash_bridges` config field is unused by its `LoopedModelBridge`. The pure PyTorch loader retains the tensors separately and `forward` returns an auxiliary `dflash_bridges` mapping, but does not apply it. The inspected native Strata code reads target taps from the final loop pass and contains no bridge-weight application. Therefore Stage 2 must validate and preserve these tensors for provenance, but must not invent a bridge kernel. Drafter behavior is the existing draft head over looped target outputs, with byte-exact verification and acceptance measurement.
+Neither inspected reference runtime consumes `dflash_bridges` in its served forward path. The original v3 sidecar carries `enable_dflash_bridges`, but the pinned vLLM plugin has no consumer for that field or the bridge tensors. The pure PyTorch loader retains the tensors separately and `forward` returns an auxiliary `dflash_bridges` mapping, but does not apply it. The inspected native Strata code reads target taps from the final loop pass and contains no bridge-weight application. Therefore Stage 2 must validate and preserve these tensors for provenance, but must not invent a bridge kernel. Drafter behavior is the existing draft head over looped target outputs, with byte-exact verification and acceptance measurement.
 
 ## Proposed runtime decomposition
 
@@ -182,7 +183,7 @@ Existing seam changes:
 - `flashnext/cuda_batch_moe.zig`: apply router LoRA after the base router and before top-k. Apply shared-expert gate/up LoRA before SwiGLU and shared-down LoRA after the base down projection. Do not target routed experts.
 - `flashnext/cuda_prompt.zig`: add optional per-sequence loop state and loop scratch ownership. Stock `Seq` layout and allocation stay unchanged when the capability is off.
 - `flashnext/cuda_seq_bytes.zig` and `cuda_lanes_load.zig`: report base, adapter, scratch, and per-pass cache bytes separately; include requested depth in admission.
-- `flashnext/cuda_lanes.zig`: group shared prefill/verify work only across compatible depth and adapter identity. A T1 lane must not receive loop work. New work goes to the existing `loopLanes` queue, then existing prefill, decode, and verify queues.
+- `flashnext/cuda_lanes.zig`: group shared prefill/verify work only across compatible depth and adapter identity. A T1 lane must not receive loop work. Use the existing prefill, decode, and verify queues with depth-compatible grouping; no new queue is assumed by this design.
 - `flashnext/cuda_window_graph.zig` and `cuda_prompt_windows.zig`: include depth, adapter identity, extra state pointers, and pass count in graph keys only for looped requests. Stock graph-key bytes and captured call sequence remain unchanged.
 - `flashnext/cuda_mtp_ops.zig`, `cuda_mtp_draft.zig`, and `cuda_mtp_roll.zig`: select all extra GDN/QSA slots for prompt, verify, late-flush, rollback, save, and end-state movement. Existing drafted windows keep their separate head cache.
 - `flashnext/cuda_snap.zig` and `cuda_disk.zig`: add an optional loop descriptor and append extra state in a declared order. Reject incompatible in-memory restores and namespace disk entries by adapter digest, depth, rank, and schedule.
@@ -204,6 +205,7 @@ TF_FLASHNEXT_LOOP_PASSES=1
 - The adapter path is unset by default. Setting only a path does not change request depth. Setting passes greater than 1 without a valid adapter is a startup error. At default off, the adapter file is not opened or read.
 - The spark6 dev launcher exports both variables with explicit defaults in `dev.env`, lists them in `register.env`, and passes only those names into an isolated `tfs-zig serve` process. The single-box serving path keeps the same default-off behavior; the launcher needs only the new explicit forwarding and validation.
 - The `dev.env` example keeps `TF_FLASHNEXT_LOOP_PASSES=1`. A separate commented example may show passes 2. No production file changes.
+- The isolated loop launcher selects the compatible `CHECKPOINT=nvfp4` route and `KV_DTYPE=fp8`, then verifies the observed checkpoint revision is `b9ce18a6887e18c089fdea8509a33e63429a3300`. The INT4 route is a named `UnsupportedLoopBase` error, never a fallback.
 - `qwen6-start.sh` must forward the variables in its environment safelist and print their redacted values in `environment.json` and startup diagnostics. A path is not a secret, but it should be printed as a configured path, not replaced with adapter contents.
 
 Optional request field on `/v1/chat/completions` and `/v1/completions`:
@@ -254,9 +256,9 @@ QSA_bytes(C) = extra_passes * 4 * (C*(KV_payload + 256) + ceil(C/4)*256)
 | 65536 | 628.70 MiB | 380.70 MiB |
 | 262144 | 2404.70 MiB | 1412.70 MiB |
 
-At the declared `8 x 262144` shape, one extra pass therefore adds about 18.79 GiB with BF16 KV or 11.04 GiB with FP8 KV before workspace and adapter residency. T=3 doubles those per-pass amounts. These are arithmetic lower bounds from the actual state shapes, not fit results.
+At the declared `8 x 262144` shape, one extra pass therefore adds about 18.79 GiB with BF16 KV or 11.04 GiB with FP8 KV before workspace and adapter residency. T=3 doubles those per-pass amounts. These are arithmetic lower bounds from the actual state shapes, not fit results. The compatible stock FP4/FP8 boot receipt leaves 19.7 GiB after its reserve; T2 consumes more than 11.3 GiB of that before workspace, so looped fit remains an open measurement.
 
-The adapter file itself is 267.88 MiB. Pre-open accounting must use the actual uploaded representation and folding buffers, not the smaller BF16 MLX sidecar. Chunk-local `anchor` and `m_prev` each need `rows*10240*2` bytes if retained as BF16. At 4096 rows that is 80 MiB each; at 16384 rows it is 320 MiB each. FP32 normalization and low-rank temporaries are additional and must appear in `stream_bytes`.
+The adapter file itself is 267.97 MiB. Pre-open accounting must use the actual uploaded representation and folding buffers, not the smaller BF16 MLX sidecar. Chunk-local `anchor` and `m_prev` each need `rows*10240*2` bytes if retained as BF16. At 4096 rows that is 80 MiB each; at 16384 rows it is 320 MiB each. FP32 normalization and low-rank temporaries are additional and must appear in `stream_bytes`.
 
 Implementation should keep extra-pass caches in a separate optional loop-state allocation initially. This leaves the existing 12-layer paged base-KV layout and stock admission intact. A later optimization can pool extra QSA pages, but it is not required for correctness and must not be hidden in Stage 2.
 
@@ -278,7 +280,7 @@ The existing `runtime_lora_identity.AdapterIdentity` supplies the full-adapter d
 
 For in-memory snapshots, follow Dory: reject a mismatched loop descriptor before copying state. `bytesFor` and `orderFor` include the extra GDN/QSA state. Append extra state after the existing base-state order so stock buffer prefixes and stock disk parts remain stable. The disk view includes adapter identity and `T` in its filename and directory namespace. A raw-completions T1 request cannot inherit a thinking T2 state merely because token prefixes match.
 
-`retained.zig` uses `snap.orderFor` and `seqBytesFor`, so it inherits loop bytes only after both APIs expose them. Add a two-rank restore test as well as single-rank mismatch tests.
+`cuda_disk.zig` and `cuda_lanes_load.zig` consume `snap.orderFor` and `seqBytesFor`, so they inherit loop bytes only after both APIs expose them. Add a two-rank restore test as well as single-rank mismatch tests.
 
 ### Drafts and exactness
 
@@ -302,25 +304,26 @@ Planted-fault tests must show that dropping an extra-state rollback, aliasing tw
 | #4384 | Full adapter identity, base binding, safetensors parser, target checks, cache namespace | BF16 native low-rank evaluation, per-pass folding, core and coda target tables |
 | Dory | Runtime loop override concept, loop-keyed snapshots, per-loop copy/save behavior | Mixed-depth request routing and Flash Next GDN/QSA state sizing |
 | Native Strata | Behavior reference for LoopStep and per-pass state | All TensorFold/Zig/CUDA implementation, with no copied kernel code |
-| `loopedqwen-next` | Pure PyTorch fidelity oracle and conversion tests | TensorFold host-serial reference and real-engine contract tests |
+| `loopedqwen-next` | Pure PyTorch tiny-FP32 primitive oracle, hooked forward trace, and conversion tests | TensorFold host-serial primitive references and real-engine contract tests |
 
 ## Correctness oracle and Stage 2 host gates
 
-vLLM is not required. Use two oracle layers:
+vLLM is not required, but the recipe has no whole-model Flash Next host forward. Do not make one a hidden L2 dependency. Use three explicit oracle levels:
 
-1. **Strict exactness:** a serial host reference over the real Flash Next engine data flow at the engine's declared BF16/FP32/INT4/FP8 rounding. This follows the rule proposed in open issue #5639. Exactness is local, over the same checkpoint, native kernel, and adapter. Test adapter primitives on synthetic tensors and on selected real tensor slices. The first N token contract runs on public prompts with T1, T2, and T3. Default off and T1 must be bit-identical to stock. T2/T3 must match the serial host reference exactly.
-2. **External fidelity:** import `jasontitus/loopedqwen-next` at the pinned revision and use `LoopedQwen4Exp.from_checkpoint`. The pure module does not import vLLM at module load. Run its existing synthetic checkpoint conversion and loop-invariant tests unchanged, then use its model for logit checks. It has a CPU-tested pure PyTorch path and selective layer loaders, so this does not require vLLM. Real-base fidelity uses the same frozen base geometry and adapter digest; if a streaming selective loader is needed on forge, it is a separate test driver and never enters the serving image. If real-logit parity cannot be produced without vLLM, stop and ask the Engineering Manager rather than substituting a smaller or different checkpoint.
+1. **Primitive exactness:** each new entry, mixer, and LoRA kernel gets a serial host reference with a named reduction and rounding order. Test on synthetic tensors, selected real adapter tensors, and captured real engine rows. Every optimized form must match its declared serial form byte for byte. Default off and T1 remain bit-identical to stock at the served-token level. T2/T3 exactness claims cover these primitive and state contracts, not a nonexistent whole-model host forward.
+2. **Schedule and state fidelity:** instrument the pure reference forward to record its pass, physical layer, mixer, LoRA, and state-slot trace. Compare that trace with the loop driver's host plan for prefill chunks, cached decode, and draft windows. On GPU, compare logits, per-pass state bytes, rollback, resume, and drafted-versus-serial outputs at each depth. A token-count reduction or better pass rate never substitutes for these checks.
+3. **Independent math check:** import `jasontitus/loopedqwen-next` at the pinned revision in an isolated CPU reference environment. The pure module does not import vLLM at module load. On the 12-layer `make_tiny_qwen4_exp` fixture with `fp32_lora_eval=true`, hook out primitive inputs and outputs: anchor, `m_prev`, every mixer input/output, and every LoRA input/output at T1/T2/T3. Compare those tensors with the host-serial primitives using a tight FP32 tolerance no looser than the reference tests' `1e-5`. The tiny model's hidden size 64 is not an engine geometry, so this is primitive-level parity plus the schedule trace, not a full engine forward.
 
-A cross-dtype external fidelity comparison is diagnostic, not the bit-exact gate. The author's published scores were measured on an FP8 base. Algebraically the adapter targets the same frozen architecture and can be applied over the served INT4-AutoRound base, but quality transfer to that quantization is unproven and is a Stage 3 measurement.
+There is no full real-base external-logits run in this Stage 2/3 scope. `LoopedQwen4Exp.from_checkpoint` needs the whole base in memory, the pure module supplies no selective loader, and forge has no existing PyTorch/Transformers environment for it. A future real-base fidelity claim requires a separately reviewed streaming loader and an explicitly approved host/window; it must not appear as "where resource permits". If that oracle becomes mandatory and cannot be resourced without vLLM, stop and ask the Managing Director.
 
-S2.3 has a blocking independent-math test: compare the host-serial reference against `LoopedQwen4Exp` with `fp32_lora_eval=true` on the repository's 12-layer `make_tiny_qwen4_exp` fixture. Use FP32 base weights, nonzero adapter tensors, T1/T2/T3, prefill and cached decode, and a tight FP32 tolerance no looser than the reference tests' `1e-5`. This catches a shared misreading that a self-written reference and kernel would otherwise reproduce.
+The compatible FP4 checkpoint has the adapter's top-10/640 geometry, but the adapter was evaluated on an FP8 base. FP4 quality transfer remains unproven and is a Stage 3 measurement. The current INT4-AutoRound checkpoint is not an alternative arm because its top-5/1280 geometry fails the adapter shape contract.
 
 Stage 2 mutation tests:
 
 - Real merged 863-tensor header fixture, with the pinned header bytes and full-file digest recorded separately.
-- Missing tensor, extra tensor, wrong dtype, wrong shape, truncated header, wrong sidecar arch/version/base, invalid pass bound, wrong base identity, and digest mismatch all fail before allocation.
-- Swap one WorkspaceEntry tensor, one mixer tensor, one router LoRA, one shared-expert LoRA, and one coda LoRA. The serial-reference comparison must catch each.
-- T1 schedule identity, pass/rem slot selection, no PLE repeat, coda activation, and pass-state disjointness.
+- Missing tensor, extra tensor, wrong dtype, wrong shape, truncated header, wrong sidecar schema/version/base, invalid pass bound, wrong base identity, digest mismatch, top-k other than 10, and shared-expert width other than 640 all fail before allocation.
+- Swap one WorkspaceEntry tensor, one mixer tensor, one router LoRA, one shared-expert LoRA, and one coda LoRA. The corresponding primitive-reference comparison must catch each.
+- T1 schedule identity, pass/rem slot selection, no PLE repeat, coda activation, reference-versus-driver trace equality, and pass-state disjointness.
 - Real `stream_bytes` accounting at each declared context/depth. No hardcoded window or concurrency cut is allowed; inability to fit is a reported regime or admission error.
 - Prompt/disk restore mismatch, two-pass draft rollback, mixed T1/T2 prefill and decode, and graph replay key separation.
 - Existing 6/6 greedy golden suite, plus the 16 public-prompt x 128-token self-consistency matrix before any cross-engine fidelity claim.
@@ -328,18 +331,19 @@ Stage 2 mutation tests:
 Stage 2 host commands on the staged patch-composed tree:
 
 ```bash
-zig fmt --check zig/build.zig zig/build/ zig/src/ zig/kernels/
+zig fmt --check build.zig zig
 forge-build bash scripts/check-patch-packages.sh
 forge-build python3 scripts/check-patch-reverts.py
 forge-build python3 tools/zig/lean_check.py
+forge-build zig build -Dfixed-cpu test test-golden
 forge-build zig build -Dfixed-cpu test-cuda-host check-native-cuda-host
 forge-build zig build -Dfixed-cpu compile-cuda-tests
 forge-build zig build -Dfixed-cpu test-gradient-serving
 forge-build zig build -Dfixed-cpu test-kernel-contract
-forge-build zig build -Dfixed-cpu test-environment-env-registered test-environment-safe-rules
-forge-build python3 zig/tools/python/test_served.py --tf-launch
+forge-build zig build -Dfixed-cpu test-environment-host
+forge-build python3 tools/zig/test_served_gates.py
 python3 scripts/qwen38/zig/target/env/check-dev-env.py
-python3 scripts/qwen38/zig/target/env/check-launcher-sync.py
+python3 scripts/qwen38/zig/target/env/check-launcher-sync.py --check-local
 python3 scripts/qwen38/zig/target/env/check-launcher-contract.py
 bash -n scripts/qwen38/zig/qwen6-start.sh
 bash scripts/qwen38/tools/test-qwen6-launcher-holder.sh
@@ -353,9 +357,9 @@ These are proposed tasks for the Engineering Manager to route. They are sequence
 
 | Task | Deliverable | Size and dependency |
 | --- | --- | --- |
-| S2.1 Loader and identity | v3 config/header parser, full digest and base binding, real fixture, target tables, mutation tests | One focused L2 task; no runtime dependency |
+| S2.1 Loader and identity | Pin the compatible FP4 base, v3 config/header parser, full digest and base binding, real fixture, target tables, top-10/640 refusal tests | One focused L2 task; no runtime dependency |
 | S2.2 Schedule and state geometry | T1 identity/T2/T3 schedules, extra-state views, memory formulas, snapshot descriptor design tests | One focused L2 task; depends on S2.1 |
-| S2.3 Host oracle | Serial entry/mixer/LoRA math, conversion and selected-real-tensor parity, planted-fault proof | One focused L2 task; depends on S2.1 |
+| S2.3 Primitive oracle | Serial entry/mixer/LoRA math, hooked tiny-reference primitive tensors, reference-versus-driver trace tests, selected-real-tensor parity, planted-fault proof | One focused L2 task; depends on S2.1 |
 | S2.4 Scaffold CUDA | WorkspaceEntry and CrossPassMixer kernels, compiler probe, exact contract tests | One focused L2 task; depends on S2.2 and S2.3 |
 | S2.5 Core LoRA CUDA | GDN/QSA/router/shared-expert additive terms and per-pass folding, no base-lane changes | One large but single-purpose L2 task; split router/MoE from attention/GDN if the diff exceeds one reviewable patch |
 | S2.6 Forward integration | Pass driver, coda, scratch ownership, mixed-depth prefill/decode, graph identity, stock no-op path | One focused L2 integration task; depends on S2.4 and S2.5 |
@@ -366,7 +370,7 @@ The implementer must check whether #5876 has merged before S2.1 starts. If it ha
 
 ## Stage 3 isolated GPU design
 
-Stage 3 runs on spark6 only in an Engineering Manager coordinated window, with the free-local-GPU precondition. It compares the same TensorFold binary and checkpoint with adapter off/T1 against adapter-enabled T2 and T3. It never substitutes a different model, quantization, context, or concurrency cell to make a result pass.
+Stage 3 runs on spark6 only in an Engineering Manager coordinated window, with the free-local-GPU precondition. It compares stock `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300` against the same TensorFold binary and checkpoint with adapter-enabled T2 and T3. It never substitutes a different model, quantization, context, or concurrency cell to make a result pass. The incompatible INT4-AutoRound checkpoint is not an arm.
 
 ### Measurement panels
 
@@ -393,24 +397,24 @@ The sample sizes below are experiment minima for sensitivity, not engine limits.
    - Arms and outcomes match the short-turn panel. Add pass/fail by task, truncation count, tokens to first correct answer, and wall-clock per completed task.
    - Run a concurrency-1 quality gate first. Repeat the full panel at 4-stream and 8-stream serving only if the quality and memory gates pass.
 
-4. **Independent external fidelity**
-   - At least 16 public prompts x 128 tokens against the host serial reference at T1/T2/T3 before task evaluation. The serial reference is the exact gate.
-   - Run the pure PyTorch reference on the same prompts for first N logits and free-running output where resource permits, with exact checkpoint/dtype differences recorded. Do not publish a fidelity number from a null or different-checkpoint control.
-   - Before any upstream fidelity claim, expand to the #5639 bar of 64 prompts x 256 tokens and report top-1 and logprob fidelity.
+4. **Correctness receipts**
+   - Run 16 public prompts x 128 tokens for knob-off/T1 stock identity, T2/T3 drafted-versus-serial equality, resume equality, and reference-versus-driver schedule traces before task evaluation. Primitive kernels separately pass their captured-row serial contracts.
+   - The pure PyTorch reference supplies the hooked tiny-FP32 primitive oracle described above. No real-base external-logits or free-running fidelity claim is in scope without the separately reviewed streaming oracle.
+   - Before any upstream fidelity claim, obtain the independent real-base oracle and run the #5639 bar of 64 prompts x 256 tokens with top-1 and logprob fidelity. Otherwise the upstream report states that this evidence is absent.
 
 5. **Ablation and regime arms**
    - Stock T1, adapter T1, T2, and T3 are separate arms. Do not infer T3 from T2.
    - Direct requests are measured at T1 and must match stock. Thinking-off override is tested while another lane runs T2.
    - Cache-warm and cache-cold runs are separate. A warm T1 prompt cannot satisfy a T2 cache lookup.
-   - The served FP8-KV/INT4-AutoRound stack is the production candidate. The dev BF16-KV stack is a separate diagnostic regime and cannot stand in for it.
+   - The candidate is the compatible FP4 checkpoint with FP8 KV. The current INT4/BF16 dev arm is excluded by geometry and cannot stand in for it.
 
 ### Scheduling estimate
 
-This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the recorded 63.29 tok/s stock thinking baseline, and the handover's unverified 1.49x loop per-token planning factor. On those assumptions:
+This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the 70.9 tok/s production prose C=1 value as a deliberately conservative proxy, and the handover's unverified 1.49x loop per-token planning factor. That proxy comes from `production/SPEED-TARGET.md` on the INT4 checkpoint and is not an FP4 measurement. On those assumptions:
 
-- Short tasks at concurrency 1, 4, and 8, with 120 tasks x 3 seeds x 2 arms per cell, take about 17.7 GPU-hours of decode in total.
-- Long tasks at concurrency 1, with 60 tasks x 3 seeds x 2 arms, take about 15.7 GPU-hours. Repeating them at concurrency 4 and 8 adds about 31.5 GPU-hours.
-- Allow 8 GPU-hours for the microbench, memory probes, and fidelity panels. The initial panel plan is therefore about 41.4 GPU-hours before agent/tool and prefill overhead; reserve a 56-hour queue allocation. The full long-chain concurrency sweep raises the arithmetic total to about 72.9 GPU-hours; reserve 96 hours in separate queue legs rather than one uninterrupted hold.
+- Short tasks at concurrency 1, 4, and 8, with 120 tasks x 3 seeds x 2 arms per cell, take about 15.8 GPU-hours of decode in total.
+- Long tasks at concurrency 1, with 60 tasks x 3 seeds x 2 arms, take about 14.0 GPU-hours. Repeating them at concurrency 4 and 8 adds about 28.1 GPU-hours.
+- Allow 8 GPU-hours for the microbench, memory probes, and correctness panels. The initial panel plan is therefore about 37.9 GPU-hours before agent/tool and prefill overhead; reserve a 56-hour queue allocation. The full long-chain concurrency sweep raises the arithmetic total to about 65.9 GPU-hours; reserve 96 hours in separate queue legs rather than one uninterrupted hold.
 
 Before booking, the driver must replace the assumed token counts with the frozen panel's actual dry-run counts and publish a revised estimate. T2 performs 64 physical layer visits per token versus 48 at stock, and T3 performs 80. The extra 16-layer core prefill is part of TTFT and can dominate a short turn with a large context, so decode-only arithmetic is not the promotion metric.
 
@@ -418,7 +422,7 @@ Before booking, the driver must replace the assumed token counts with the frozen
 
 The handover gives an unverified 1.49x wall-clock-per-token factor from a small eval; it is not a result on the pinned merged card. As a decode-only diagnostic, output tokens would need to fall below `1/1.49 = 67.1%` of stock, a reduction greater than 32.9%, to offset that assumed cost before prefill. The reported 34.2% reasoning-token reduction is close to that boundary and is not evidence for the production task panels. Short turns and long chains can decide differently. Promotion is judged on wall-clock per completed task, including prefill and all turns, not wall-clock per generated token.
 
-Production remains untouched. A looped-depth candidate can be proposed for promotion only if:
+Production remains untouched. A looped-depth candidate can be proposed for the opt-in FP4 development recipe only if:
 
 - All Stage 2 host, exactness, rollback, cache, and mixed-depth tests pass.
 - The target serving stack boots and fits at the declared context/concurrency, or any unsupported regime is explicitly reported and refused by admission.
@@ -426,28 +430,30 @@ Production remains untouched. A looped-depth candidate can be proposed for promo
 - Direct T1 remains bit-identical and stock performance cells show no adapter-off regression.
 - The final receipt includes raw per-task and per-token data, not only means.
 
-If short turns lose but long chains win, report a possible routing policy rather than promoting a global default. If T2 is slower per token but wins per completed task, that is the intended tradeoff. If it loses wall-clock per completed task or reduces pass rate, do not promote it regardless of acceptance or token-count improvements.
+If short turns lose but long chains win, report a possible routing policy rather than promoting a global default. If T2 is slower per token but wins per completed task, that is the intended tradeoff. If it loses wall-clock per completed task or reduces pass rate, do not promote it regardless of acceptance or token-count improvements. Even a clean FP4 win is not a production-replacement receipt for the served top-5/1280 INT4 model; that model needs a separately trained compatible adapter and is out of scope.
 
 ## Upstream angle
 
 A Flash Next contribution belongs alongside open issue #5639 as a model-execution feature, not as a performance-only patch. It should reuse the Qwen3.5 schedule on main and the issue's proposed host-serial exactness contract, then add the Qwen4-Exp scaffold and per-pass GDN/QSA state. The first upstream scope should remain opt-in, single-rank, and T1/T2/T3, with no copied Strata code and no claim that third-party adapter authorship is ours.
 
-Do not ask for an upstream filing or public PR decision until the exactness and task wall-clock receipts exist. If the native implementation cannot meet the upstream bar, the result remains an internal design and measurement report.
+Do not ask for an upstream filing or public PR decision until the primitive exactness, independent real-base fidelity, and task wall-clock receipts exist. If the native implementation cannot meet the upstream bar or the real-base oracle cannot be resourced, the result remains an internal design and measurement report.
 
 Draft public coordination text, not posted:
 
-> Flash Next has a related Qwen4-Exp adapter, but it needs more than the 27B loop schedule: passes 1..T-1 require independent GDN and full-attention state, and the checkpoint adds WorkspaceEntry, one CrossPassMixer per core step, pass-conditioned LoRAs, and coda LoRAs. I have kept the physical-layer/pass-slot separation and the optional additive-LoRA boundary so T1 remains the stock path. The validation uses a same-checkpoint serial host reference at engine rounding, plus the adapter author's pure PyTorch model as an independent fidelity oracle. Before proposing a PR I would like to confirm that you want this as a separate Flash Next issue/PR series rather than expanding #5639. The proposed initial scope is opt-in single-rank CUDA with T1 identity, T2/T3 exactness, mixed-depth prompt-cache keys, and speculative-verify rollback tests; no Strata kernel code would be copied.
+> Flash Next has a related Qwen4-Exp adapter, but it needs more than the 27B loop schedule: passes 1..T-1 require independent GDN and full-attention state, and the checkpoint adds WorkspaceEntry, one CrossPassMixer per core step, pass-conditioned LoRAs, and coda LoRAs. I have kept the physical-layer/pass-slot separation and the optional additive-LoRA boundary so T1 remains the stock path. The validation uses per-kernel serial host contracts on captured rows, reference-versus-driver schedule traces, and the adapter author's pure PyTorch model as an independent tiny-FP32 primitive oracle. A full real-base fidelity run is a separate prerequisite for an upstream PR. Before proposing a PR I would like to confirm that you want this as a separate Flash Next issue/PR series rather than expanding #5639. The proposed initial scope is opt-in single-rank CUDA with T1 identity, T2/T3 exactness, mixed-depth prompt-cache keys, and speculative-verify rollback tests; no Strata kernel code would be copied.
 
 Any public issue/PR body must be based on the final `adam-style` template and contain no internal hostnames, internal issue keys, or agent attribution.
 
 ## Risks and open measurements
 
+- **Checkpoint geometry:** The current INT4-AutoRound serve is incompatible: top-5 routing and shared width 1280 versus the adapter's top-10 and 640. Stage 2 targets only the pinned NVIDIA FP4 checkpoint. If that checkpoint cannot be staged or booted in the isolated Spark6 window, stop and ask the Managing Director rather than launching against INT4.
 - **Checkpoint drift:** Stage 1 verified the full header layout only. Stage 2 must download and hash the payload, rerun the 863-tensor checks on full bytes, and bind the loader to that digest.
 - **Rounding:** FP32 storage does not imply FP32 served LoRA math. The pure eval and pre-folded reference paths apply the pass gate at different points before BF16 rounding, while entry/mixer arithmetic remains FP32. Stage 2 must declare and test the chosen operation order.
 - **Draft acceptance:** The author's 88-91% DFlash2 acceptance is an external measurement on another stack. The current TensorFold draft head must be measured on looped target outputs; the preserved bridge tensors are not an executed reference feature.
-- **Quantized-base transfer:** The adapter was evaluated on an FP8 base. Quality and acceptance on the served INT4-AutoRound base are unknown until Stage 3.
-- **State memory:** T2 adds 11.04 GiB of extra per-pass state at `8 x 262144` with FP8 KV, before adapter and workspace. This may require an explicit supported-regime refusal. It must never silently reduce context or concurrency.
+- **Quantized-base transfer:** The adapter was evaluated on an FP8 base. The pinned FP4 checkpoint has compatible geometry, but quality and draft acceptance on that quantization are unknown until Stage 3.
+- **State memory:** On the compatible FP4/FP8-KV candidate, T2 adds 11.04 GiB of extra per-pass state at `8 x 262144`, before adapter and workspace. The BF16 value is 18.79 GiB but is not the candidate arm. Either case requires explicit admission; never silently reduce context or concurrency.
 - **Graph and rollback surface:** Every extra state slot must appear in verify, late-write, rollback, snapshots, disk state, and graph keys. Stock no-op identity is required but does not prove loop correctness.
 - **Merged Direct repair:** The merged card's small Direct-mode gain is not reproduced. Keeping Direct at T1 avoids the reported repeat-loop collapse, but does not prove the repair on the production workload.
 - **Published quality:** The pinned merged card reports +22.5 percentage points on LiveCodeBench v6 over stock T=1 and fewer reasoning tokens. These are author-reported results on another stack. They are motivation for the isolated test, not local evidence.
+- **Provenance and licence:** The adapter, pure PyTorch reference, and Strata are MIT; the NVIDIA base pack carries its own licence. No reference kernel is copied. The Stage 2 implementer must be different from this spec author and receive the reviewed behavioral/call-site contract, preserving the clean-room split.
 - **Scope bounds:** The config exposes larger training bounds, but the reference has seven pass/rem slots and training warns that quality can degrade at higher T. This design serves 1..3 and refuses other depths.
