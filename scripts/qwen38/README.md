@@ -32,10 +32,12 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   packers (0046) and its five pin rows (0047), re-landed 2026-11-27 (OTS-127), the shared expert's stitched
   `[gate; up]` weight with its opt-in early side-stream fork (0048, OTS-39), the shared Qwen-VL tower's request
   image-token cap raised from 4,096 to production's 16,384 (0050, OTS-537), the n-gram row cache's plain-reader
-  boot line on a table that is not NVFP4 (0051, OTS-553), and the mixed projections' strided segment write behind
-  `TF_QMMF_LDO`, default off (0052, OTS-601).
+  boot line on a table that is not NVFP4 (0051, OTS-553), and a separate strided kernel family for the mixed
+  projections' segments behind `TF_QMMF_LDO`, default off (0052, OTS-601; re-cut 2026-12-03 so the generic kernel and
+  every existing instance stay byte-identical with the switch off).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
-  composition, boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
+  composition (whose 0052 is the earlier cut; the re-cut composition needs its own boot before an arm reads it),
+  boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
   drafts, `SUMMARY int4: 8 kernels, 8 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted`,
   the tier budget equal to the 6 GiB ask, and a 129k conversation resuming in 0.176 s against 52.487 s cold with
   both its states surviving under that budget. Receipts: `docs/receipts/DevBootComp/`. The dev launcher passes no
