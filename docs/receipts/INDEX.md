@@ -7,7 +7,7 @@ record. This directory is the durable copy. Each file below is a byte copy of th
 the docs now names `docs/receipts/<path>` at the same relative path; the `work/` path stays in the record
 where a sentence needs it (a re-run, a box path).
 
-Sizes: 818 tracked receipt files — 819 in `git ls-files` with this index itself — about 12.3 MiB of results,
+Sizes: 870 tracked receipt files - 871 in `git ls-files` with this index itself - about 12.3 MiB of results,
 tables and logs (12.5 including the index); the source trees and build output are listed at the end as
 deliberately untracked. The nine files of the 2026-11-25 windows (DecodeGapScreen, DecodeLeversAB,
 DecodeProfile/D-NSYS, PrefillKernelPort/RESULTS, PrefillKsArm/BUILD-FAILURE) join this index on 2026-11-26,
@@ -841,6 +841,58 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/EnvDefaults482/RESULT.md` | (authored here) | `aa57ab3af85cc7ff` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
 | `docs/receipts/EnvDefaults482/defaults-worklist.txt` | (authored here) | `5d966906a57d163e` | `scripts/qwen38/zig/target/env/update-env-register.py` output (not read by a gate) |
 | `docs/receipts/EnvDefaults482/sites.txt` | (authored here) | `db8c2374c672d5ea` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/OTS-597-evict-leg/RESULT.md` | `work/OTS-597-evict-leg/RESULT.md` | `ffca6a01c50b8ff9` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/driver.log` | `work/OTS-597-evict-leg/driver.log` | `698a13089713c7c7` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/arm.txt` | `work/OTS-597-evict-leg/out/01-A/arm.txt` | `399bd028d006543d` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/boot_time.txt` | `work/OTS-597-evict-leg/out/01-A/boot_time.txt` | `c75a87a2e1b712c6` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/env.txt` | `work/OTS-597-evict-leg/out/01-A/env.txt` | `dfa83090638c3dd3` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/evict-lines.txt` | `work/OTS-597-evict-leg/out/01-A/evict-lines.txt` | `ec1f167614f036da` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/image-id.txt` | `work/OTS-597-evict-leg/out/01-A/image-id.txt` | `5b94e7cb5d609047` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/result.json` | `work/OTS-597-evict-leg/out/01-A/result.json` | `147916431cdbd9e5` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/stats-after.json` | `work/OTS-597-evict-leg/out/01-A/stats-after.json` | `f4fe35fade9d8a6d` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/stats-before.json` | `work/OTS-597-evict-leg/out/01-A/stats-before.json` | `d6e72b294cc349a2` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/01-A/workload.log` | `work/OTS-597-evict-leg/out/01-A/workload.log` | `6ead9fdeeddd85ab` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/arm.txt` | `work/OTS-597-evict-leg/out/02-B/arm.txt` | `ed230f29baabad8d` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/boot_time.txt` | `work/OTS-597-evict-leg/out/02-B/boot_time.txt` | `4d127709ed490e26` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/env.txt` | `work/OTS-597-evict-leg/out/02-B/env.txt` | `bcbaa120d0575c3e` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/evict-lines.txt` | `work/OTS-597-evict-leg/out/02-B/evict-lines.txt` | `1ade663d1c9eb3c7` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/image-id.txt` | `work/OTS-597-evict-leg/out/02-B/image-id.txt` | `5b94e7cb5d609047` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/result.json` | `work/OTS-597-evict-leg/out/02-B/result.json` | `b0db29a728b2f8aa` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/stats-after.json` | `work/OTS-597-evict-leg/out/02-B/stats-after.json` | `cda6aa171d55012e` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/stats-before.json` | `work/OTS-597-evict-leg/out/02-B/stats-before.json` | `1c820430e9cbec28` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/02-B/workload.log` | `work/OTS-597-evict-leg/out/02-B/workload.log` | `4b1382adef807c3c` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/arm.txt` | `work/OTS-597-evict-leg/out/03-B/arm.txt` | `ed230f29baabad8d` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/boot_time.txt` | `work/OTS-597-evict-leg/out/03-B/boot_time.txt` | `c75a87a2e1b712c6` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/env.txt` | `work/OTS-597-evict-leg/out/03-B/env.txt` | `bcbaa120d0575c3e` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/evict-lines.txt` | `work/OTS-597-evict-leg/out/03-B/evict-lines.txt` | `bfa83b0451e54e3f` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/image-id.txt` | `work/OTS-597-evict-leg/out/03-B/image-id.txt` | `5b94e7cb5d609047` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/result.json` | `work/OTS-597-evict-leg/out/03-B/result.json` | `c4b1108c8e6f730f` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/stats-after.json` | `work/OTS-597-evict-leg/out/03-B/stats-after.json` | `1303c8f402d75839` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/stats-before.json` | `work/OTS-597-evict-leg/out/03-B/stats-before.json` | `2973784dca8413b2` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/03-B/workload.log` | `work/OTS-597-evict-leg/out/03-B/workload.log` | `80eef3771d54fe26` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/arm.txt` | `work/OTS-597-evict-leg/out/04-A/arm.txt` | `399bd028d006543d` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/boot_time.txt` | `work/OTS-597-evict-leg/out/04-A/boot_time.txt` | `c75a87a2e1b712c6` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/env.txt` | `work/OTS-597-evict-leg/out/04-A/env.txt` | `dfa83090638c3dd3` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/evict-lines.txt` | `work/OTS-597-evict-leg/out/04-A/evict-lines.txt` | `ccca7d0bc078003f` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/image-id.txt` | `work/OTS-597-evict-leg/out/04-A/image-id.txt` | `5b94e7cb5d609047` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/result.json` | `work/OTS-597-evict-leg/out/04-A/result.json` | `5d9cda9cc73c54d6` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/stats-after.json` | `work/OTS-597-evict-leg/out/04-A/stats-after.json` | `af96337982c0910f` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/stats-before.json` | `work/OTS-597-evict-leg/out/04-A/stats-before.json` | `f3526f6e751cac5a` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/04-A/workload.log` | `work/OTS-597-evict-leg/out/04-A/workload.log` | `536bced43cccc47e` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/99-COLD/arm.txt` | `work/OTS-597-evict-leg/out/99-COLD/arm.txt` | `c8b6305b25293090` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/99-COLD/boot_time.txt` | `work/OTS-597-evict-leg/out/99-COLD/boot_time.txt` | `4d127709ed490e26` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/99-COLD/cold.json` | `work/OTS-597-evict-leg/out/99-COLD/cold.json` | `a7b1bb27a5a25d81` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/99-COLD/env.txt` | `work/OTS-597-evict-leg/out/99-COLD/env.txt` | `79e92a751c33dde2` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/out/99-COLD/image-id.txt` | `work/OTS-597-evict-leg/out/99-COLD/image-id.txt` | `5b94e7cb5d609047` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/restore.log` | `work/OTS-597-evict-leg/restore.log` | `aeae00830e22cbbd` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/cold_ref.py` | `work/OTS-597-evict-leg/scripts/cold_ref.py` | `40a0214ff575b2ba` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-build.sh` | `work/OTS-597-evict-leg/scripts/ots597-build.sh` | `c608e622e6a9b37f` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-chain-attempt1.sh` | `work/OTS-597-evict-leg/scripts/ots597-chain-attempt1.sh` | `8089143551d42050` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-lib.sh` | `work/OTS-597-evict-leg/scripts/ots597-lib.sh` | `04a8f54d321ef470` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-open.sh` | `work/OTS-597-evict-leg/scripts/ots597-open.sh` | `92747fc78870350c` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-restore.sh` | `work/OTS-597-evict-leg/scripts/ots597-restore.sh` | `3704d5aa76af0760` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/scripts/ots597-start.sh` | `work/OTS-597-evict-leg/scripts/ots597-start.sh` | `00f97f03492459d4` | (index only) |
+| `docs/receipts/OTS-597-evict-leg/window.log` | `work/OTS-597-evict-leg/window.log` | `f787cacbbc3be636` | (index only) |
 
 ## Already tracked elsewhere
 

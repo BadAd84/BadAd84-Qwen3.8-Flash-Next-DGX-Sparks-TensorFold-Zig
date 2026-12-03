@@ -23,7 +23,8 @@ Sizing (from the served tree's own numbers, shown in the output JSON):
     arms and the run would measure the control twice - the recipe refuses to run once the counters say that
     happened (a conversation that kept more than one state shifts the windows; the recipe reports it).
 
-Sequence, per run (fresh salts; one stream, greedy, thinking off):
+Sequence, per run (one stream, greedy, thinking off; every prompt is seeded from `--seed`, the run and its label, so a
+cold boot sends the same A prompt):
   X_0..      flush (warm boots only): C + 18 throwaway conversations evict every state an earlier run left,
              credited ones included (a leftover credit is worth 16 clocks; the flush sends past it). Without
              this the next run's fill eats its own newest states around the leftover credit.
@@ -33,12 +34,14 @@ Sequence, per run (fresh salts; one stream, greedy, thinking off):
   F2_0..M-1  more distinct fillers: the pressure that evicts A under main order and spares it under the credit
   A3         A again: the measurement - cached_tokens, resume TTFT, and token_sha256 against A1's
 With --cold-url, A's prompt is also sent once to that base (a cold boot of the same image, e.g. cache off) and
-its token_sha256 is compared: the exactness check against a cold run of the same prompt.
+its token_sha256 is compared: the exactness check against a cold run of the same prompt. A's prompt depends only
+on (seed, run, "A"), so the cold boot sends the same tokens A1 did - a uuid4 filler made that comparison void.
 
 Per arm the leg reports: A3's TTFT (median of --runs), A3's cached_tokens, the eviction count and which policy
 picked the victims (prompt_cache.evictions_by_policy deltas over the run, from /stats - OTS-597's 0052 counter),
-and exactness (A3 == A1 == cold, token_sha256). Engagement: evictions > 0 on both arms, the arm's own policy
-counted picks, and A3's cached_tokens differs (kept ~prompt tokens under decayed_resume, 0 under main).
+the credited victims (prompt_cache.credited_victims, OTS-597's 0053 counter), and exactness (A3 == A1 == cold,
+token_sha256). Engagement: evictions > 0 on both arms, the arm's own policy counted picks, credited victims > 0 on
+the B arm, and A3's cached_tokens differs (kept ~prompt tokens under decayed_resume, 0 under main).
 """
 import argparse
 import json
@@ -47,7 +50,6 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import uuid
 from random import Random
 
 WORDS = ("lattice probe ferrule datum spindle gauge trellis offset stylus kinematic fixture wafer cosine baseline "
@@ -55,11 +57,19 @@ WORDS = ("lattice probe ferrule datum spindle gauge trellis offset stylus kinema
 
 
 def filler(tokens: int, rnd: Random) -> str:
+    """One conversation prompt. Deterministic for a given Random: no uuid4, so a prompt is reproducible from its seed."""
     lines = max(1, int(tokens / 21.8))
-    out = [f"Record {uuid.uuid4().hex[:8]} of the number set."]
+    out = [f"Record {rnd.getrandbits(32):08x} of the number set."]
     for i in range(lines):
         out.append(f"{i + 1}. " + " ".join(rnd.choice(WORDS) for _ in range(12)))
     return "\n".join(out)
+
+
+def prompt_for(seed: int, run: int, label: str, tokens: int) -> str:
+    """A prompt that depends only on (seed, run, label): the same label is the same prompt on every boot, and a
+    cold boot can send A's prompt A1 sent (OTS-597: a uuid4 filler made the cold exactness check compare two
+    different prompts)."""
+    return filler(tokens, Random(f"{seed}:{run}:{label}"))
 
 
 def get_json(base: str, path: str):
@@ -76,6 +86,9 @@ def prompt_cache_stats(base: str) -> dict:
     if "evictions_by_policy" not in pc:
         raise SystemExit("/stats prompt_cache has no evictions_by_policy: the 0052 counter is missing; the "
                          "engagement check would be blind")
+    if "credited_victims" not in pc:
+        raise SystemExit("/stats prompt_cache has no credited_victims: the 0053 counter is missing; the credit's "
+                         "own effect would be invisible")
     return pc
 
 
@@ -100,6 +113,10 @@ def size_pool(pc0: dict):
 
 def evictions(pc: dict) -> int:
     return sum(pc.get("evictions_by_policy", {}).values())
+
+
+def credited(pc: dict) -> int:
+    return pc.get("credited_victims", 0)
 
 
 def stream(base: str, model: str, prompt: str, tokens: int) -> dict:
@@ -172,7 +189,6 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=597)
     p.add_argument("--output")
     a = p.parse_args(argv)
-    rnd = Random(a.seed)
     base = a.base.rstrip("/")
 
     pc0 = prompt_cache_stats(base)
@@ -197,6 +213,7 @@ def main(argv=None) -> int:
     for run in range(a.runs):
         rows = []
         ev0 = evictions(prompt_cache_stats(base))
+        cr0 = credited(prompt_cache_stats(base))
 
         def send(label: str, prompt: str) -> dict:
             r = stream(base, a.model, prompt, a.reply)
@@ -206,15 +223,16 @@ def main(argv=None) -> int:
                   f"ttft {r['ttft_s']:.3f} sha {str(r['token_sha256'])[:12]}", flush=True)
             return r
 
-        conv = filler(a.tokens, rnd)
+        conv = prompt_for(a.seed, run, "A", a.tokens)
         st0 = prompt_cache_stats(base)
         if st0["states"] > 0:  # a warm boot: evict every leftover first, credited ones included
             for i in range(st0["states"] + capacity + 18):
-                send(f"X_{i}", filler(a.tokens, rnd))
+                send(f"X_{i}", prompt_for(a.seed, run, f"X_{i}", a.tokens))
         ev0 = evictions(prompt_cache_stats(base))
+        cr0 = credited(prompt_cache_stats(base))
         a1 = send("A1", conv)
         for i in range(k):
-            send(f"F1_{i}", filler(a.tokens, rnd))
+            send(f"F1_{i}", prompt_for(a.seed, run, f"F1_{i}", a.tokens))
         evicted_pre = evictions(prompt_cache_stats(base)) - ev0
         if evicted_pre > 0:
             # expected on a warm boot: the fill evicts earlier runs' leftovers first; A's own survival
@@ -227,7 +245,7 @@ def main(argv=None) -> int:
             print(f"run{run} WARNING: A was not cached at its resume (A2a cached_tokens "
                   f"{a2a['cached_tokens']}): the fill evicted it, this run cannot discriminate", flush=True)
         for i in range(m):
-            send(f"F2_{i}", filler(a.tokens, rnd))
+            send(f"F2_{i}", prompt_for(a.seed, run, f"F2_{i}", a.tokens))
         a3 = send("A3", conv)
         pc1 = prompt_cache_stats(base)
         run_rows = {
@@ -238,6 +256,8 @@ def main(argv=None) -> int:
             "evictions_start": ev0,
             "evictions_end": evictions(pc1),
             "evictions_by_policy_end": pc1.get("evictions_by_policy"),
+            "credited_start": cr0,
+            "credited_end": credited(pc1),
             "evicted_pre_resume_at_filler": evicted_pre,
             "rows": rows,
             "a1": a1, "a2a": a2a, "a2b": a2b, "a3": a3,
@@ -254,8 +274,8 @@ def main(argv=None) -> int:
                   f"{run_rows['exact_vs_cold']}", flush=True)
         runs.append(run_rows)
         print(f"run{run} evictions {ev0} -> {run_rows['evictions_end']} "
-              f"({run_rows['evictions_by_policy_end']}); A3 cached {a3['cached_tokens']}, "
-              f"exact_in_boot {run_rows['exact_in_boot']}", flush=True)
+              f"({run_rows['evictions_by_policy_end']}), credited {run_rows['credited_end'] - run_rows['credited_start']}; "
+              f"A3 cached {a3['cached_tokens']}, exact_in_boot {run_rows['exact_in_boot']}", flush=True)
 
     ttfts = [r["a3"]["ttft_s"] for r in runs if r["a3"]["ttft_s"] is not None]
     summary = {
@@ -273,11 +293,13 @@ def main(argv=None) -> int:
         "a3_cached_tokens": [r["a3"]["cached_tokens"] for r in runs],
         "evictions_total": [r["evictions_end"] - r["evictions_start"] for r in runs],
         "evictions_by_policy": [r["evictions_by_policy_end"] for r in runs],
+        "credited_victims": [r["credited_end"] - r["credited_start"] for r in runs],
         "exact_in_boot_all": all(r["exact_in_boot"] for r in runs),
         "exact_vs_cold_all": (all(r["exact_vs_cold"] for r in runs) if a.cold_url else None),
     }
     print(f"SUMMARY a3_ttft_median {summary['a3_ttft_median_s']} cached {summary['a3_cached_tokens']} "
           f"evictions {summary['evictions_total']} by_policy {summary['evictions_by_policy']} "
+          f"credited {summary['credited_victims']} "
           f"exact_in_boot {summary['exact_in_boot_all']}", flush=True)
     if a.output:
         open(a.output, "w", encoding="utf-8").write(json.dumps(summary, indent=2) + "\n")
