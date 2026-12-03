@@ -4,7 +4,7 @@ Status: design only. No adapter runtime code is implemented or promoted by this 
 
 ## Decision
 
-Do not install vLLM or the author's Strata engine on a Spark. Keep production serving unchanged. The merged adapter is compatible only with the original Qwen4-Exp geometry: top-10 routing and a 640-wide shared expert. It does not load on the currently served INT4-AutoRound checkpoint, which uses top-5 routing and a 1280-wide shared expert. The implementation target is therefore `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, which has the required geometry and an existing Spark6 boot receipt. A correct TensorFold port needs three additions together:
+Do not install vLLM or the author's Strata engine on a Spark. Keep production serving unchanged. The merged adapter is compatible only with the original Qwen4-Exp geometry: top-10 routing and a 640-wide shared expert. It does not load on the currently served INT4-AutoRound checkpoint, which uses top-5 routing and a 1280-wide shared expert. The implementation target is therefore `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, which has the required geometry and a Spark6 boot receipt on the earlier r5 tree. The exact r5-dev stock arm must be qualified before loop testing. A correct TensorFold port needs three additions together:
 
 1. A recurrent execution schedule with independent per-pass GDN and QSA state.
 2. WorkspaceEntry, CrossPassMixer, pass-conditioned core LoRA, and coda LoRA execution.
@@ -18,9 +18,10 @@ Local recipe evidence:
 
 - Development base: upstream `b25ea98de72b708746501b2082a0c77d6932c1eb`, recipe `patches/main-b25ea98de-r5-dev`, 39 patches. A clean replay in a scratch worktree produced tree `ec4c9dc338be507521478991dc7f199bbc7d2033` and 39 replayed SHAs.
 - Current dev checkpoint: `azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound`, 48 layers, four HC streams, 36 GDN layers, 12 QSA layers, but top-5 routing and a 1280-wide shared expert. The adapter's 640-wide shared-expert LoRAs refuse this geometry.
-- Compatible candidate: `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, top-10 routing and a 640-wide shared expert. `docs/receipts/DevEnvBoot/RESULT.md` records a successful Spark6 boot at `8 x 262144`, FP8 KV, with 83.00 GiB model residency and 19.7 GiB left after the 10 GiB reserve. This is evidence of stock fit only, not looped fit.
+- Compatible candidate: `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300`, top-10 routing and a 640-wide shared expert. `docs/receipts/DevEnvBoot/RESULT.md` records a successful Spark6 boot at `8 x 262144`, FP8 KV, with 83.00 GiB model residency and 19.7 GiB left after the 10 GiB reserve, but on the earlier r5 tree, not the 39-patch r5-dev tree. This is evidence of earlier-tree stock fit only, not current-tree stock quality or looped fit.
 - Current dev launcher uses `KV_DTYPE=bf16` and `TF_FLASHNEXT_GDN_CHAIN_TPR=0`. Production uses FP8 KV. The loop candidate's Stage 3 arm explicitly uses FP8 KV to match the compatible boot receipt. KV format is selected by `KV_DTYPE`, not a `TF_FLASHNEXT_KV_MODE` variable.
-- Production reference speeds in `production/SPEED-TARGET.md` are 70.9 prose and 113.0 code tok/s at C=1. They belong to the incompatible INT4 production checkpoint and are used below only as conservative planning proxies, never as the FP4 A/B result.
+- FP4 target arithmetic: on FP4-Local, every adapted GDN, QSA, and shared-expert base projection is MXFP8; only the router stays unquantized. The adapter's additive low-rank term therefore runs beside the existing MXFP8 `Pass.lane`. Per-pass folding into `B_eff` is allowed, but folding into base weights is impossible.
+- Production reference speeds in `production/SPEED-TARGET.md` are 70.9 prose and 113.0 code tok/s at C=1. They belong to the incompatible INT4 production checkpoint and are used below only as illustrative planning proxies, never as the FP4 A/B result. The same earlier-tree FP4 receipt has a first prose reading of 55.1 tok/s at C=1; the scheduling estimate shows both.
 
 External evidence is pinned so later Stage 2 work cannot silently pick up different math:
 
@@ -190,7 +191,7 @@ Existing seam changes:
 - `zig/src/platform/environment.zig`, `environment_safe_rules.zig`, and their registered/safe tests: enumerate, parse, default, redact, and validate the new knobs.
 - `core/engine_request.zig`, `core/lanes/stream.zig`, `server/fields.zig`, and `server/chat.zig`: carry one validated request depth from HTTP to lane ownership. Other families ignore the generic field unless their `Info` advertises it.
 - `zig/build/cuda_family_host.zig` and the existing kernel-contract registry: include the new CUDA module, host compiler probe, launch shapes, and registered kernels.
-- Recipe `scripts/qwen38/zig/qwen6-start.sh`, `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env`, and `scripts/qwen38/README.md`: explicit off defaults and isolated examples only. Production receives no diff.
+- Recipe `scripts/qwen38/zig/qwen6-start.sh`, `scripts/qwen38/zig/target/env/dev.env`, a new `scripts/qwen38/zig/target/env/dev-loop-fp4.env`, `scripts/qwen38/zig/target/env/register.env`, and `scripts/qwen38/README.md`: explicit off defaults and isolated examples only. Production receives no diff.
 
 ## Environment and request policy
 
@@ -204,8 +205,8 @@ TF_FLASHNEXT_LOOP_PASSES=1
 - `TF_FLASHNEXT_LOOP_PASSES` defaults to 1. It is the server default for thinking chat requests when the adapter capability is configured. Accepted values are 1, 2, or 3.
 - The adapter path is unset by default. Setting only a path does not change request depth. Setting passes greater than 1 without a valid adapter is a startup error. At default off, the adapter file is not opened or read.
 - The spark6 dev launcher exports both variables with explicit defaults in `dev.env`, lists them in `register.env`, and passes only those names into an isolated `tfs-zig serve` process. The single-box serving path keeps the same default-off behavior; the launcher needs only the new explicit forwarding and validation.
-- The `dev.env` example keeps `TF_FLASHNEXT_LOOP_PASSES=1`. A separate commented example may show passes 2. No production file changes.
-- The isolated loop launcher selects the compatible `CHECKPOINT=nvfp4` route and `KV_DTYPE=fp8`, then verifies the observed checkpoint revision is `b9ce18a6887e18c089fdea8509a33e63429a3300`. The INT4 route is a named `UnsupportedLoopBase` error, never a fallback.
+- The existing INT4 `dev.env` keeps `TF_FLASHNEXT_LOOP_PASSES=1` and never loads this adapter. The FP4 loop arm gets a complete `dev-loop-fp4.env`, not an override on the INT4 file: every engine-read row is explicit, INT4-only levers are absent, and the loop rows carry citations. `check-dev-env.py` gains an optional env-path argument and checks both files.
+- The isolated loop launcher selects `dev-loop-fp4.env` with `CHECKPOINT=nvfp4` and `KV_DTYPE=fp8`, then verifies the observed checkpoint revision is `b9ce18a6887e18c089fdea8509a33e63429a3300`. The INT4 route is a named `UnsupportedLoopBase` error, never a fallback. The first fit boot sets `LEARN=0`; any cache-warm arm must declare and price its cache budget instead of inheriting the 60 GiB state and 6 GiB prompt-cache defaults.
 - `qwen6-start.sh` must forward the variables in its environment safelist and print their redacted values in `environment.json` and startup diagnostics. A path is not a secret, but it should be printed as a configured path, not replaced with adapter contents.
 
 Optional request field on `/v1/chat/completions` and `/v1/completions`:
@@ -256,7 +257,7 @@ QSA_bytes(C) = extra_passes * 4 * (C*(KV_payload + 256) + ceil(C/4)*256)
 | 65536 | 628.70 MiB | 380.70 MiB |
 | 262144 | 2404.70 MiB | 1412.70 MiB |
 
-At the declared `8 x 262144` shape, one extra pass therefore adds about 18.79 GiB with BF16 KV or 11.04 GiB with FP8 KV before workspace and adapter residency. T=3 doubles those per-pass amounts. These are arithmetic lower bounds from the actual state shapes, not fit results. The compatible stock FP4/FP8 boot receipt leaves 19.7 GiB after its reserve; T2 consumes more than 11.3 GiB of that before workspace, so looped fit remains an open measurement.
+At the declared `8 x 262144` shape, one extra pass therefore adds about 18.79 GiB with BF16 KV or 11.04 GiB with FP8 KV before workspace and adapter residency. T=3 doubles those per-pass amounts. These are arithmetic lower bounds from the actual state shapes, not fit results. The compatible stock FP4/FP8 boot receipt leaves 19.7 GiB after its reserve; T2 needs about 11.30 GiB for extra state plus the adapter file, and more once scratch is counted, so looped fit remains an open measurement.
 
 The adapter file itself is 267.97 MiB. Pre-open accounting must use the actual uploaded representation and folding buffers, not the smaller BF16 MLX sidecar. Chunk-local `anchor` and `m_prev` each need `rows*10240*2` bytes if retained as BF16. At 4096 rows that is 80 MiB each; at 16384 rows it is 320 MiB each. FP32 normalization and low-rank temporaries are additional and must appear in `stream_bytes`.
 
@@ -314,7 +315,7 @@ vLLM is not required, but the recipe has no whole-model Flash Next host forward.
 2. **Schedule and state fidelity:** instrument the pure reference forward to record its pass, physical layer, mixer, LoRA, and state-slot trace. Compare that trace with the loop driver's host plan for prefill chunks, cached decode, and draft windows. On GPU, compare logits, per-pass state bytes, rollback, resume, and drafted-versus-serial outputs at each depth. A token-count reduction or better pass rate never substitutes for these checks.
 3. **Independent math check:** import `jasontitus/loopedqwen-next` at the pinned revision in an isolated CPU reference environment. The pure module does not import vLLM at module load. On the 12-layer `make_tiny_qwen4_exp` fixture with `fp32_lora_eval=true`, hook out primitive inputs and outputs: anchor, `m_prev`, every mixer input/output, and every LoRA input/output at T1/T2/T3. Compare those tensors with the host-serial primitives using a tight FP32 tolerance no looser than the reference tests' `1e-5`. The tiny model's hidden size 64 is not an engine geometry, so this is primitive-level parity plus the schedule trace, not a full engine forward.
 
-There is no full real-base external-logits run in this Stage 2/3 scope. `LoopedQwen4Exp.from_checkpoint` needs the whole base in memory, the pure module supplies no selective loader, and forge has no existing PyTorch/Transformers environment for it. A future real-base fidelity claim requires a separately reviewed streaming loader and an explicitly approved host/window; it must not appear as "where resource permits". If that oracle becomes mandatory and cannot be resourced without vLLM, stop and ask the Managing Director.
+**Reduced scope:** there is no full real-base external-logits run in this Stage 2/3 scope. `LoopedQwen4Exp.from_checkpoint` needs the whole base in memory, the pure module supplies no selective loader, and forge has no existing PyTorch/Transformers environment for it. A future real-base fidelity claim requires a separately reviewed streaming loader and an explicitly approved host/window; it must not appear as "where resource permits". If that oracle becomes mandatory and cannot be resourced without vLLM, stop and ask the Managing Director.
 
 The compatible FP4 checkpoint has the adapter's top-10/640 geometry, but the adapter was evaluated on an FP8 base. FP4 quality transfer remains unproven and is a Stage 3 measurement. The current INT4-AutoRound checkpoint is not an alternative arm because its top-5/1280 geometry fails the adapter shape contract.
 
@@ -343,6 +344,7 @@ forge-build zig build -Dfixed-cpu test-kernel-contract
 forge-build zig build -Dfixed-cpu test-environment-host
 forge-build python3 tools/zig/test_served_gates.py
 python3 scripts/qwen38/zig/target/env/check-dev-env.py
+python3 scripts/qwen38/zig/target/env/check-dev-env.py scripts/qwen38/zig/target/env/dev-loop-fp4.env
 python3 scripts/qwen38/zig/target/env/check-launcher-sync.py --check-local
 python3 scripts/qwen38/zig/target/env/check-launcher-contract.py
 bash -n scripts/qwen38/zig/qwen6-start.sh
@@ -357,20 +359,23 @@ These are proposed tasks for the Engineering Manager to route. They are sequence
 
 | Task | Deliverable | Size and dependency |
 | --- | --- | --- |
-| S2.1 Loader and identity | Pin the compatible FP4 base, v3 config/header parser, full digest and base binding, real fixture, target tables, top-10/640 refusal tests | One focused L2 task; no runtime dependency |
+| S2.1 Loader and identity | Pin the compatible FP4 base, v3 config/header parser, full digest and binding to the served FP4-Local revision rather than the undigested training base, real fixture, target tables, top-10/640 refusal tests | One focused L2 task; no runtime dependency |
 | S2.2 Schedule and state geometry | T1 identity/T2/T3 schedules, extra-state views, memory formulas, snapshot descriptor design tests | One focused L2 task; depends on S2.1 |
 | S2.3 Primitive oracle | Serial entry/mixer/LoRA math, hooked tiny-reference primitive tensors, reference-versus-driver trace tests, selected-real-tensor parity, planted-fault proof | One focused L2 task; depends on S2.1 |
 | S2.4 Scaffold CUDA | WorkspaceEntry and CrossPassMixer kernels, compiler probe, exact contract tests | One focused L2 task; depends on S2.2 and S2.3 |
-| S2.5 Core LoRA CUDA | GDN/QSA/router/shared-expert additive terms and per-pass folding, no base-lane changes | One large but single-purpose L2 task; split router/MoE from attention/GDN if the diff exceeds one reviewable patch |
-| S2.6 Forward integration | Pass driver, coda, scratch ownership, mixed-depth prefill/decode, graph identity, stock no-op path | One focused L2 integration task; depends on S2.4 and S2.5 |
+| S2.5 Core LoRA CUDA | GDN/QSA/router/shared-expert additive terms beside the MXFP8 `Pass.lane`, per-pass folding into `B_eff` only, never folding into base weights; driver-level input-placement identity tests for every target class | One large but single-purpose L2 task; split router/MoE from attention/GDN if the diff exceeds one reviewable patch |
+| S2.6 Forward integration | Pass driver, coda, scratch ownership, mixed-depth prefill/decode, graph identity, stock no-op path, and end-to-end tap-placement checks per target class | One focused L2 integration task; depends on S2.4 and S2.5 |
 | S2.7 State lifecycle | Draft verify/late-write/rollback, prompt/disk state, admission and OOM refusal | One focused L2 task; depends on S2.6 |
-| S2.8 Request/launcher/gates | Env rows, request field, direct override, isolated launcher, full host and oracle receipt | One focused L2 task; depends on S2.6 and S2.7 |
+| S2.8 Request/launcher/gates | Create and check the complete `dev-loop-fp4.env` first, then request field, direct override, isolated launcher, full host and oracle receipt | One focused L2 task; the env piece precedes S2.0, while request integration depends on S2.6 and S2.7 |
+| S2.0 Stock FP4 precondition | On the exact r5-dev plus loop-patch tree with the knob off, boot stock FP4/FP8 at the declared shape using S2.8's env, pass golden 6/6, and run the 16-public-prompt x128 instruction-following sanity panel | One isolated GPU qualification task; must pass before any loop-enabled GPU test |
 
 The implementer must check whether #5876 has merged before S2.1 starts. If it has, re-seat to the accepted upstream state rather than continuing from the draft. No third-party CUDA or Python implementation is copied into the upstreamable runtime.
 
 ## Stage 3 isolated GPU design
 
 Stage 3 runs on spark6 only in an Engineering Manager coordinated window, with the free-local-GPU precondition. It compares stock `nvidia/Qwen3.8-Flash-Next-FP4-Local` at `b9ce18a6887e18c089fdea8509a33e63429a3300` against the same TensorFold binary and checkpoint with adapter-enabled T2 and T3. It never substitutes a different model, quantization, context, or concurrency cell to make a result pass. The incompatible INT4-AutoRound checkpoint is not an arm.
+
+Before any loop arm, S2.0 qualifies stock FP4 on the exact r5-dev plus loop-patch tree with the knob off: FP8 KV at the declared shape, golden 6/6, and the 16-public-prompt x128 instruction-following sanity panel. The earlier r5 DevEnvBoot receipt does not satisfy this current-tree gate.
 
 ### Measurement panels
 
@@ -380,7 +385,7 @@ The sample sizes below are experiment minima for sensitivity, not engine limits.
    - Concurrency: 1, 2, 4, 6, and 8 streams.
    - Cold prefill prompts: 2k, 8k, 32k, and 64k tokens; warm-turn prefill at a 2k-token cached prefix.
    - Decode: 128 generated tokens per stream for the speed panel.
-   - Arms: stock T1, adapter T1 identity, looped T2, and looped T3 at every cell. Loop direct stays T1 and is also checked explicitly.
+   - Arms: stock T1, adapter T1 identity, and looped T2 at every admitted cell; looped T3 only where admission passes. At `8 x 262144`, T3's state plus adapter arithmetic is 22.34 GiB against 19.7 GiB earlier-tree stock headroom, so the expected result is a named pre-open admission refusal, not a timed window slot. No smaller context is substituted silently.
    - Three paired repeats after one warmup, randomized ABBA order within each cell. Use an existing named launcher recipe or repeat the whole recipe. If the body changes, collect eight paired repeats as required by the throughput method.
    - Record raw command, env, engine log, actual `tfserve-qwen3`, pinned recipe head, process tree, per-token latency list, cold and warm TTFT, decode tok/s, completion tokens, DFlash2/MTP acceptance, memory before boot and after admission, thermals, and power.
 
@@ -410,11 +415,13 @@ The sample sizes below are experiment minima for sensitivity, not engine limits.
 
 ### Scheduling estimate
 
-This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the 70.9 tok/s production prose C=1 value as a deliberately conservative proxy, and the handover's unverified 1.49x loop per-token planning factor. That proxy comes from `production/SPEED-TARGET.md` on the INT4 checkpoint and is not an FP4 measurement. On those assumptions:
+This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the 70.9 tok/s production prose C=1 value as one illustrative proxy, and the handover's unverified 1.49x loop per-token planning factor. That proxy comes from `production/SPEED-TARGET.md` on the INT4 checkpoint and is not an FP4 measurement. On those assumptions:
 
 - Short tasks at concurrency 1, 4, and 8, with 120 tasks x 3 seeds x 2 arms per cell, take about 15.8 GPU-hours of decode in total.
 - Long tasks at concurrency 1, with 60 tasks x 3 seeds x 2 arms, take about 14.0 GPU-hours. Repeating them at concurrency 4 and 8 adds about 28.1 GPU-hours.
 - Allow 8 GPU-hours for the microbench, memory probes, and correctness panels. The initial panel plan is therefore about 37.9 GPU-hours before agent/tool and prefill overhead; reserve a 56-hour queue allocation. The full long-chain concurrency sweep raises the arithmetic total to about 65.9 GPU-hours; reserve 96 hours in separate queue legs rather than one uninterrupted hold.
+
+Using the earlier-tree FP4 first reading of 55.1 tok/s from the same DevEnvBoot receipt instead gives 46.4 GPU-hours initially and 82.6 hours for the full sweep. Neither proxy is a current r5-dev stock measurement; the 56-hour and 96-hour envelopes remain unchanged.
 
 Before booking, the driver must replace the assumed token counts with the frozen panel's actual dry-run counts and publish a revised estimate. T2 performs 64 physical layer visits per token versus 48 at stock, and T3 performs 80. The extra 16-layer core prefill is part of TTFT and can dominate a short turn with a large context, so decode-only arithmetic is not the promotion metric.
 
@@ -450,7 +457,7 @@ Any public issue/PR body must be based on the final `adam-style` template and co
 - **Checkpoint drift:** Stage 1 verified the full header layout only. Stage 2 must download and hash the payload, rerun the 863-tensor checks on full bytes, and bind the loader to that digest.
 - **Rounding:** FP32 storage does not imply FP32 served LoRA math. The pure eval and pre-folded reference paths apply the pass gate at different points before BF16 rounding, while entry/mixer arithmetic remains FP32. Stage 2 must declare and test the chosen operation order.
 - **Draft acceptance:** The author's 88-91% DFlash2 acceptance is an external measurement on another stack. The current TensorFold draft head must be measured on looped target outputs; the preserved bridge tensors are not an executed reference feature.
-- **Quantized-base transfer:** The adapter was evaluated on an FP8 base. The pinned FP4 checkpoint has compatible geometry, but quality and draft acceptance on that quantization are unknown until Stage 3.
+- **Quantized-base transfer:** The adapter was evaluated on an FP8 base whose adapted projections remain BF16. The pinned FP4 checkpoint has compatible geometry but presents MXFP8 GDN, QSA, and shared-expert bases beneath the corrections, not merely different routed experts. Quality and draft acceptance on that quantization are unknown until Stage 3.
 - **State memory:** On the compatible FP4/FP8-KV candidate, T2 adds 11.04 GiB of extra per-pass state at `8 x 262144`, before adapter and workspace. The BF16 value is 18.79 GiB but is not the candidate arm. Either case requires explicit admission; never silently reduce context or concurrency.
 - **Graph and rollback surface:** Every extra state slot must appear in verify, late-write, rollback, snapshots, disk state, and graph keys. Stock no-op identity is required but does not prove loop correctness.
 - **Merged Direct repair:** The merged card's small Direct-mode gain is not reproduced. Keeping Direct at T1 avoids the reported repeat-loop collapse, but does not prove the repair on the production workload.
