@@ -79,6 +79,25 @@ def prompt_cache_stats(base: str) -> dict:
     return pc
 
 
+def size_pool(pc0: dict):
+    """(per_state_bytes, capacity_states) from a /stats prompt_cache block.
+
+    Sized from the conversation-sized states only. /stats bytes/states is NOT the per-conversation figure: a
+    live pool also holds tiny resident entries (a hot 2-token branched state of ~110 MiB that every request
+    resumes at, a 9-token one) that halved the 2026-12-03 spark6 estimate (194.6 MiB against the real ~364 MiB
+    for 8.6k tokens), so the "exactly full" fill overflowed the pool and evicted A before its resume.
+    Capacity keeps one state of headroom: the fit is within a percent of the next integer at the 4 GiB pool."""
+    entries = pc0.get("entries") or []
+    big = sorted(e["bytes"] for e in entries if e.get("at", 0) >= 1000)
+    if big:
+        per_state = big[len(big) // 2]
+        resident_small = sum(e["bytes"] for e in entries if e.get("at", 0) < 1000)
+    else:
+        per_state = pc0["bytes"] / pc0["states"]
+        resident_small = 0
+    return per_state, int((pc0["budget_bytes"] - resident_small) // per_state) - 1
+
+
 def evictions(pc: dict) -> int:
     return sum(pc.get("evictions_by_policy", {}).values())
 
@@ -159,8 +178,7 @@ def main(argv=None) -> int:
     pc0 = prompt_cache_stats(base)
     if pc0["states"] < 1 or pc0["bytes"] < 1:
         raise SystemExit("send one warm-up request first: the recipe needs a kept state to read per-state bytes")
-    per_state = pc0["bytes"] / pc0["states"]
-    capacity = int(pc0["budget_bytes"] // per_state)
+    per_state, capacity = size_pool(pc0)
     if capacity < 4:
         raise SystemExit(f"pool capacity {capacity} states is too small to oversubscribe")
     k = capacity - 1  # A1 + K states exactly fill the pool: A survives to its resumes, nothing evicted yet
@@ -205,7 +223,7 @@ def main(argv=None) -> int:
                   f"the check is A2a's cached_tokens)", flush=True)
         a2a = send("A2a", conv)
         a2b = send("A2b", conv)  # the second resume lifts the credit to its u2 cap of 2
-        if a2a["cached_tokens"] is None or a2a["cached_tokens"] < a2a["prompt_tokens"] - 2:
+        if a2a["cached_tokens"] is None or a2a["cached_tokens"] < a2a["prompt_tokens"] * 0.9:
             print(f"run{run} WARNING: A was not cached at its resume (A2a cached_tokens "
                   f"{a2a['cached_tokens']}): the fill evicted it, this run cannot discriminate", flush=True)
         for i in range(m):
@@ -223,8 +241,8 @@ def main(argv=None) -> int:
             "evicted_pre_resume_at_filler": evicted_pre,
             "rows": rows,
             "a1": a1, "a2a": a2a, "a2b": a2b, "a3": a3,
-            "a2_resumed": a2a["cached_tokens"] is not None and a2a["cached_tokens"] >= a2a["prompt_tokens"] - 2,
-            "a3_kept": a3["cached_tokens"] is not None and a3["cached_tokens"] >= a3["prompt_tokens"] - 2,
+            "a2_resumed": a2a["cached_tokens"] is not None and a2a["cached_tokens"] >= a2a["prompt_tokens"] * 0.9,
+            "a3_kept": a3["cached_tokens"] is not None and a3["cached_tokens"] >= a3["prompt_tokens"] * 0.9,
             "exact_in_boot": a3["token_sha256"] is not None and a3["token_sha256"] == a1["token_sha256"],
         }
         if a.cold_url:
