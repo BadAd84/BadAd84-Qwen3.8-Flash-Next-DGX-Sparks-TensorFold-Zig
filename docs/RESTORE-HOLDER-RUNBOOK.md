@@ -7,6 +7,15 @@ holder died with it, and the box was left without a `gpu.lock` holder while the 
 container ran. OTS-57 stayed served only because an older holder (pid 216156) happened to
 survive. The next window (OTS-79) cannot count on that.
 
+## Rule: Dispatcher off Qwen before any spark6 window (OTS-652)
+
+Every spark6 window driver calls `~/work/tools/require-dispatcher-off-qwen.sh` as its first step, before the
+`flock` on `gpu.lock` and before any production stop. It runs `multica agent get 775d25a9-... --output json` and
+exits 3 (nothing touched) unless the Dispatcher's model is `ds4.1-local`; a failed CLI call or a missing model
+field also refuses. Wire it as `require-dispatcher-off-qwen.sh || { echo fail-open > "$B/WINDOW-DONE"; exit 1; }`.
+There is no shared window launcher, so new drivers copy that line; already-running windows are not edited.
+Test: `scripts/qwen38/tools/test-require-dispatcher-off-qwen.sh`. Deploy next to the other helpers.
+
 ## Rule: lock first, stop second (OTS-542)
 
 **Take `flock` on `gpu.lock` first; if it is held, wait; stop production only through the guard.**
@@ -125,6 +134,7 @@ Run them on any Linux host (forge, paperclip) before a helper, check or launcher
 scripts/qwen38/tools/test-arm-gpu-lock-holder.sh
 scripts/qwen38/tools/test-qwen6-launcher-holder.sh
 scripts/qwen38/tools/test-stop-serving-guarded.sh     # the guarded stop (OTS-542)
+scripts/qwen38/tools/test-require-dispatcher-off-qwen.sh  # Dispatcher-off-Qwen guard (OTS-652)
 ```
 
 Run each against the previous file to see the failure: the ghost holder and the self-waiter are
