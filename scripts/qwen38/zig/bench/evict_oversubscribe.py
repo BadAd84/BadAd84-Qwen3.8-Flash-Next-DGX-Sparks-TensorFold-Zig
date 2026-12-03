@@ -61,6 +61,16 @@ from random import Random
 WORDS = ("lattice probe ferrule datum spindle gauge trellis offset stylus kinematic fixture wafer cosine baseline "
          "granite bearing encoder servo axis spline tolerance flatness runout").split()
 
+# Timeouts and the demand cap, each with the source its number comes from:
+# - /stats is answered from memory on localhost; 30 s is 3x the harness's own model-list read
+#   (`curl -s --max-time 10 "$URL/v1/models"` in docs/knob-receipt-2026-11-20/scripts/run_knobs.sh).
+STATS_TIMEOUT_S = 30
+# - a generation may not outlive the harness's boot cap: run_knobs.sh boots every arm under `timeout 1800`.
+STREAM_TIMEOUT_S = 1800
+# - the leg-2 workload demands 2.39x its pool (docs/receipts/OTS-597-evict-leg2/RESULT.md); 3x refuses only a
+#   pool mis-sized below the measured shape.
+DEMAND_CAP_X = 3
+
 
 def filler(tokens: int, rnd: Random) -> str:
     """One conversation prompt. Deterministic for a given Random: no uuid4, so a prompt is reproducible from its seed."""
@@ -79,7 +89,7 @@ def prompt_for(seed: int, run: int, label: str, tokens: int) -> str:
 
 
 def get_json(base: str, path: str):
-    with urllib.request.urlopen(base + path, timeout=30) as resp:
+    with urllib.request.urlopen(base + path, timeout=STATS_TIMEOUT_S) as resp:
         return json.load(resp)
 
 
@@ -151,7 +161,7 @@ def stream(base: str, model: str, prompt: str, tokens: int) -> dict:
     texts = []
     runtime = {}
     usage = {}
-    with urllib.request.urlopen(req, timeout=1800) as resp:
+    with urllib.request.urlopen(req, timeout=STREAM_TIMEOUT_S) as resp:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
             if not line.startswith("data:"):
@@ -199,7 +209,9 @@ def main(argv=None) -> int:
     p.add_argument("--post-resume-margin", type=int, default=7,
                    help="fillers past capacity after the resumes (M - C); the discriminator window is "
                         "[C, C+15) with the credit at its cap of 2, so 7 sits mid-window")
-    p.add_argument("--cap", type=int, default=3, help="hard cap on the pool: refuse to demand more than this x")
+    p.add_argument("--cap", type=int, default=DEMAND_CAP_X, help="hard cap on demand/budget: the leg-2 workload runs "
+                   "at 2.39x (docs/receipts/OTS-597-evict-leg2/RESULT.md), so 3x refuses only a pool mis-sized below "
+                   "the measured shape")
     p.add_argument("--cold-url", help="optional second base (cold boot of the same image): exactness check")
     p.add_argument("--seed", type=int, default=597)
     p.add_argument("--output")
@@ -322,7 +334,7 @@ def main(argv=None) -> int:
           f"exact_in_boot {summary['exact_in_boot_all']}", flush=True)
     if a.output:
         open(a.output, "w", encoding="utf-8").write(json.dumps(summary, indent=2) + "\n")
-    ok = (all(r["complete"] for r in runs[0]["rows"]) and summary["exact_in_boot_all"] and
+    ok = (all(r["complete"] for run in runs for r in run["rows"]) and summary["exact_in_boot_all"] and
           summary["a2_resumed_all"] and
           (summary["exact_vs_cold_all"] is None or summary["exact_vs_cold_all"]))
     return 0 if ok else 1

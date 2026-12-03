@@ -23,10 +23,11 @@ class FakeServe:
     """The leg-2 B-arm shape: credited victims are picked during the flush (earlier runs' leftovers), never
     inside a run's window, so the per-run delta is 0 and only the boot total carries the evidence."""
 
-    def __init__(self):
+    def __init__(self, incomplete_run=None):
         self.credited = 0
         self.evictions = 0
         self.seen = {}
+        self.incomplete_run = incomplete_run
 
     def stats(self):
         return {"states": 1, "bytes": STATE, "budget_bytes": BUDGET,
@@ -47,13 +48,14 @@ class FakeServe:
             cached = [2, 8608, 8608, 8666][min(n, 3)]
         else:
             cached = 2
+        complete = not (label == "F1_0" and run == str(self.incomplete_run))
         return {"prompt_tokens": 8608, "cached_tokens": cached,
                 "completion_tokens": 16, "ttft_s": 0.073, "elapsed_s": 0.1,
-                "token_sha256": "sha-A" if label == "A" else "sha-F", "complete": True}
+                "token_sha256": "sha-A" if label == "A" else "sha-F", "complete": complete}
 
 
-def run_recipe(runs=2):
-    serve = FakeServe()
+def run_recipe(runs=2, incomplete_run=None):
+    serve = FakeServe(incomplete_run=incomplete_run)
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as tmp, \
             mock.patch.object(e, "stream", serve.stream), \
@@ -87,6 +89,18 @@ class BootTotal(unittest.TestCase):
         with mock.patch.object(e, "get_json", lambda base, path: {"prompt_cache": block}):
             with self.assertRaises(SystemExit):
                 e.prompt_cache_stats("http://127.0.0.1:1")
+
+
+class Completeness(unittest.TestCase):
+    def test_an_incomplete_row_in_a_later_run_fails_the_recipe(self):
+        # the pre-fix check read runs[0] only, so a truncated row in run 1 still returned success (OTS-632 rework)
+        rc, summary, _ = run_recipe(incomplete_run=1)
+        self.assertEqual(rc, 1)
+        self.assertFalse(all(r["complete"] for run in summary["runs"] for r in run["rows"]))
+
+    def test_every_run_is_checked(self):
+        rc, _, _ = run_recipe(incomplete_run=None)
+        self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":
