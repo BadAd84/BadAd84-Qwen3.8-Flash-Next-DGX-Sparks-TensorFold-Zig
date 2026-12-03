@@ -36,6 +36,7 @@ stub 'echo "{\"model\":\"ds4.1-local\"}"'
 PATH=$T/bin:$PATH MULTICA_CLI_PATH=$T/cli "$L" "$T/drv.sh" a "b c" >/dev/null 2>&1; ck "launcher pass exits 0" "$?" 0
 ck "launcher pass: exactly one scp" "$(grep -c '^scp' "$T/calls")" 1
 ck "launcher pass: exactly one ssh" "$(grep -c '^ssh' "$T/calls")" 1
+if grep -Eq '^scp -q .*/drv\.sh spark6:work/drv\.launch-[0-9TZ]+-[0-9]+\.sh$' "$T/calls"; then echo "ok   driver copied to a fresh per-launch name"; else echo "FAIL remote name"; fail=1; fi
 if grep -q 'b\\ c' "$T/calls"; then echo "ok   args quoted for the remote shell"; else echo "FAIL arg quoting"; fail=1; fi
 "$L" >/dev/null 2>&1; ck "launcher usage exits 2" "$?" 2
 if [ $fail = 0 ]; then echo "ALL PASS"; else echo "FAILED"; exit 1; fi

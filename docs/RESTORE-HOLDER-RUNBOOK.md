@@ -13,7 +13,7 @@ survive. The next window (OTS-79) cannot count on that.
 forge.** It first runs `require-dispatcher-off-qwen.sh`, which calls `multica agent get 775d25a9-... --output json`
 and exits 3 unless the Dispatcher's model is `ds4.1-local` (a failed CLI call or a missing model also refuses). On
 refusal the launcher exits before any `ssh`/`scp`, so the lock is not taken and production is not stopped. Only on
-a pass does it copy the driver to spark6 `~/work/` and start it detached (`<driver>.nohup`).
+a pass does it copy the driver to a fresh `~/work/<stem>.launch-<utc>-<pid>.sh` on spark6 (never over a running driver) and start it detached (log `<that file>.nohup`).
 The guard needs the multica CLI, which spark6 does not have: never call it inside a driver. There is no env
 override. Deploy both scripts to forge `~/work/tools/`. Test (CPU only, stub CLI/ssh/scp):
 `scripts/qwen38/tools/test-require-dispatcher-off-qwen.sh`. Already-running windows are not affected.
