@@ -9,12 +9,14 @@ survive. The next window (OTS-79) cannot count on that.
 
 ## Rule: Dispatcher off Qwen before any spark6 window (OTS-652)
 
-Every spark6 window driver calls `~/work/tools/require-dispatcher-off-qwen.sh` as its first step, before the
-`flock` on `gpu.lock` and before any production stop. It runs `multica agent get 775d25a9-... --output json` and
-exits 3 (nothing touched) unless the Dispatcher's model is `ds4.1-local`; a failed CLI call or a missing model
-field also refuses. Wire it as `require-dispatcher-off-qwen.sh || { echo fail-open > "$B/WINDOW-DONE"; exit 1; }`.
-There is no shared window launcher, so new drivers copy that line; already-running windows are not edited.
-Test: `scripts/qwen38/tools/test-require-dispatcher-off-qwen.sh`. Deploy next to the other helpers.
+**Start every spark6 window only through `scripts/qwen38/tools/launch-spark6-window.sh <driver.sh> [args]`, run on
+forge.** It first runs `require-dispatcher-off-qwen.sh`, which calls `multica agent get 775d25a9-... --output json`
+and exits 3 unless the Dispatcher's model is `ds4.1-local` (a failed CLI call or a missing model also refuses). On
+refusal the launcher exits before any `ssh`/`scp`, so the lock is not taken and production is not stopped. Only on
+a pass does it copy the driver to spark6 `~/work/` and start it detached (`<driver>.nohup`).
+The guard needs the multica CLI, which spark6 does not have: never call it inside a driver. There is no env
+override. Deploy both scripts to forge `~/work/tools/`. Test (CPU only, stub CLI/ssh/scp):
+`scripts/qwen38/tools/test-require-dispatcher-off-qwen.sh`. Already-running windows are not affected.
 
 ## Rule: lock first, stop second (OTS-542)
 

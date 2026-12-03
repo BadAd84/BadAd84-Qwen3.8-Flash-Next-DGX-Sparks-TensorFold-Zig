@@ -11,26 +11,31 @@ run() { MULTICA_CLI_PATH=$T/cli "$G" >"$T/out" 2>"$T/err"; echo $?; }
 
 stub 'echo "{\"id\":\"x\",\"model\":\"ds4.1-local\"}"';        ck "ds4.1-local passes" "$(run)" 0
 stub 'echo "{\"model\":\"qwen3.8-local\"}"';                    ck "qwen3.8-local refused" "$(run)" 3
-grep -q 'ds4.1-local first' "$T/err" && echo "ok   message names the fix" || { echo "FAIL message"; fail=1; }
+if grep -q 'ds4.1-local first' "$T/err"; then echo "ok   message names the fix"; else echo "FAIL message"; fail=1; fi
 stub 'echo "{\"id\":\"x\"}"';                                   ck "missing model refused" "$(run)" 3
 stub 'echo "{\"model\":null}"';                                 ck "null model refused" "$(run)" 3
 stub 'echo "{\"model\":\"\"}"';                                 ck "empty model refused" "$(run)" 3
 stub 'echo "not json"';                                         ck "garbage refused" "$(run)" 3
 stub 'echo "{\"model\":\"ds4.1-local\"}"; exit 1';              ck "CLI failure refused (even with output)" "$(run)" 3
 MULTICA_CLI_PATH=$T/nonexistent "$G" >/dev/null 2>&1;           ck "missing CLI refused" "$?" 3
-DISPATCHER_MODEL_OVERRIDE=qwen3.8-local "$G" >/dev/null 2>&1;   ck "override wrong refused" "$?" 3
-DISPATCHER_MODEL_OVERRIDE=ds4.1-local "$G" >/dev/null 2>&1;     ck "override right passes" "$?" 0
+# env bypass attempts must not pass
+DISPATCHER_MODEL_OVERRIDE=ds4.1-local DISPATCHER_WANT_MODEL=qwen3.8-local DISPATCHER_ID=x MULTICA_CLI_PATH=$T/cli "$G" >/dev/null 2>&1
+ck "env bypass vars ignored (qwen stub still refused)" "$?" 3
 
-# A driver shaped like window.sh: guard first, then flock the lock. Refused => lock never taken.
-: > "$T/gpu.lock"
-cat > "$T/driver.sh" <<DRV
-#!/usr/bin/env bash
-"$G" || { echo fail-open > "$T/WINDOW-DONE"; exit 1; }
-touch "$T/REACHED-LOCK"; flock -o "$T/gpu.lock" true
-DRV
-DISPATCHER_MODEL_OVERRIDE=qwen3.8-local bash "$T/driver.sh" >/dev/null 2>&1; rc=$?
-ck "refused driver exits non-zero" "$rc" 1
-[ ! -e "$T/REACHED-LOCK" ] && echo "ok   refused driver never reached the lock" || { echo "FAIL reached lock"; fail=1; }
-DISPATCHER_MODEL_OVERRIDE=ds4.1-local bash "$T/driver.sh" >/dev/null 2>&1; ck "allowed driver proceeds" "$?" 0
-[ -e "$T/REACHED-LOCK" ] && echo "ok   allowed driver reached the lock" || { echo "FAIL"; fail=1; }
-[ $fail = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
+# launcher: stub ssh/scp on PATH, count calls
+mkdir "$T/bin"; : > "$T/calls"
+for c in ssh scp; do printf '#!/bin/sh\necho %s "$@" >> %s/calls\n' "$c" "$T" > "$T/bin/$c"; chmod +x "$T/bin/$c"; done
+echo 'echo hi' > "$T/drv.sh"; L=$D/launch-spark6-window.sh
+stub 'echo "{\"model\":\"qwen3.8-local\"}"'
+PATH=$T/bin:$PATH MULTICA_CLI_PATH=$T/cli "$L" "$T/drv.sh" a >/dev/null 2>&1; ck "launcher refused exits 3" "$?" 3
+ck "launcher refused: zero ssh/scp calls" "$(wc -l < "$T/calls")" 0
+stub 'exit 1'
+PATH=$T/bin:$PATH MULTICA_CLI_PATH=$T/cli "$L" "$T/drv.sh" >/dev/null 2>&1; ck "launcher CLI-fail exits 3" "$?" 3
+ck "launcher CLI-fail: zero ssh/scp calls" "$(wc -l < "$T/calls")" 0
+stub 'echo "{\"model\":\"ds4.1-local\"}"'
+PATH=$T/bin:$PATH MULTICA_CLI_PATH=$T/cli "$L" "$T/drv.sh" a "b c" >/dev/null 2>&1; ck "launcher pass exits 0" "$?" 0
+ck "launcher pass: exactly one scp" "$(grep -c '^scp' "$T/calls")" 1
+ck "launcher pass: exactly one ssh" "$(grep -c '^ssh' "$T/calls")" 1
+if grep -q 'b\\ c' "$T/calls"; then echo "ok   args quoted for the remote shell"; else echo "FAIL arg quoting"; fail=1; fi
+"$L" >/dev/null 2>&1; ck "launcher usage exits 2" "$?" 2
+if [ $fail = 0 ]; then echo "ALL PASS"; else echo "FAILED"; exit 1; fi
