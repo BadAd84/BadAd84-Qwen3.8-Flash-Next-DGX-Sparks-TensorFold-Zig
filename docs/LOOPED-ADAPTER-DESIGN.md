@@ -202,7 +202,7 @@ TF_FLASHNEXT_LOOP_PASSES=1
 
 - `TF_FLASHNEXT_LOOP_PASSES` defaults to 1. It is the server default for thinking chat requests when the adapter capability is configured. Accepted values are 1, 2, or 3.
 - The adapter path is unset by default. Setting only a path does not change request depth. Setting passes greater than 1 without a valid adapter is a startup error. At default off, the adapter file is not opened or read.
-- The multi-Spark launcher exports both variables with explicit defaults in `dev.env`, lists them in `register.env`, and passes only those names into an isolated `tfs-zig serve` process. The single-box serving path keeps the same default-off behavior; both launchers need only the new explicit forwarding and validation.
+- The spark6 dev launcher exports both variables with explicit defaults in `dev.env`, lists them in `register.env`, and passes only those names into an isolated `tfs-zig serve` process. The single-box serving path keeps the same default-off behavior; the launcher needs only the new explicit forwarding and validation.
 - The `dev.env` example keeps `TF_FLASHNEXT_LOOP_PASSES=1`. A separate commented example may show passes 2. No production file changes.
 - `qwen6-start.sh` must forward the variables in its environment safelist and print their redacted values in `environment.json` and startup diagnostics. A path is not a secret, but it should be printed as a configured path, not replaced with adapter contents.
 
@@ -406,7 +406,7 @@ The sample sizes below are experiment minima for sensitivity, not engine limits.
 
 ### Scheduling estimate
 
-This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the recorded 63.29 tok/s stock thinking baseline, and the author's 1.49x loop per-token cost. On those assumptions:
+This is a planning estimate, not a measurement. Assume 1,500 generated tokens per short task and 8,000 per long task, the recorded 63.29 tok/s stock thinking baseline, and the handover's unverified 1.49x loop per-token planning factor. On those assumptions:
 
 - Short tasks at concurrency 1, 4, and 8, with 120 tasks x 3 seeds x 2 arms per cell, take about 17.7 GPU-hours of decode in total.
 - Long tasks at concurrency 1, with 60 tasks x 3 seeds x 2 arms, take about 15.7 GPU-hours. Repeating them at concurrency 4 and 8 adds about 31.5 GPU-hours.
@@ -416,7 +416,7 @@ Before booking, the driver must replace the assumed token counts with the frozen
 
 ### Break-even and verdict
 
-The author's small Qwen3.5 eval measured about 1.49x wall-clock per token. As a decode-only diagnostic, output tokens would need to fall below `1/1.49 = 67.1%` of stock, a reduction greater than 32.9%, to offset that cost before prefill. The reported 34.2% reasoning-token reduction is close to that boundary and is not evidence for the production task panels. Short turns and long chains can decide differently. Promotion is judged on wall-clock per completed task, including prefill and all turns, not wall-clock per generated token.
+The handover gives an unverified 1.49x wall-clock-per-token factor from a small eval; it is not a result on the pinned merged card. As a decode-only diagnostic, output tokens would need to fall below `1/1.49 = 67.1%` of stock, a reduction greater than 32.9%, to offset that assumed cost before prefill. The reported 34.2% reasoning-token reduction is close to that boundary and is not evidence for the production task panels. Short turns and long chains can decide differently. Promotion is judged on wall-clock per completed task, including prefill and all turns, not wall-clock per generated token.
 
 Production remains untouched. A looped-depth candidate can be proposed for promotion only if:
 
@@ -449,5 +449,5 @@ Any public issue/PR body must be based on the final `adam-style` template and co
 - **State memory:** T2 adds 11.04 GiB of extra per-pass state at `8 x 262144` with FP8 KV, before adapter and workspace. This may require an explicit supported-regime refusal. It must never silently reduce context or concurrency.
 - **Graph and rollback surface:** Every extra state slot must appear in verify, late-write, rollback, snapshots, disk state, and graph keys. Stock no-op identity is required but does not prove loop correctness.
 - **Merged Direct repair:** The merged card's small Direct-mode gain is not reproduced. Keeping Direct at T1 avoids the reported repeat-loop collapse, but does not prove the repair on the production workload.
-- **Published quality:** The +8.0 point LiveCodeBench gain and token reductions are author-reported. They are motivation for the isolated test, not local evidence.
+- **Published quality:** The pinned merged card reports +22.5 percentage points on LiveCodeBench v6 over stock T=1 and fewer reasoning tokens. These are author-reported results on another stack. They are motivation for the isolated test, not local evidence.
 - **Scope bounds:** The config exposes larger training bounds, but the reference has seven pass/rem slots and training warns that quality can degrade at higher T. This design serves 1..3 and refuses other depths.
