@@ -36,7 +36,7 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   projections' segments behind `TF_QMMF_LDO`, engine default off, `dev.env` sets 1 after the spark6 leg (0052, OTS-601; re-cut 2026-12-03 so the generic kernel and
   every existing instance stay byte-identical with the switch off).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
-  composition (whose 0052 is the earlier cut; the re-cut composition needs its own boot before an arm reads it),
+  composition (whose 0052 is the earlier cut; the re-cut 0052 was qualified on its own image by the OTS-601 spark6 leg, `docs/receipts/OTS601/RESULT.md`),
   boots at 8 x 262144 with fp8 KV: window self-check 1176 of 1176, five exactness cells EQ with 404
   drafts, `SUMMARY int4: 8 kernels, 8 pass gates 1-4, 0 fail, 0 known findings; 5 controls: 5 red as planted`,
   the tier budget equal to the 6 GiB ask, and a 129k conversation resuming in 0.176 s against 52.487 s cold with
