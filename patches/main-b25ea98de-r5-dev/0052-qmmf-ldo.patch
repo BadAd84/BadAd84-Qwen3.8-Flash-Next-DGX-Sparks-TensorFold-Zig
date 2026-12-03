@@ -132,15 +132,17 @@ index 0432230f63..b2e65babe7 100644
                          if (col < N) dst[0] = __float2bfloat16_rn(v0);
 diff --git a/zig/src/core/contract/qmmf_ld_records.zig b/zig/src/core/contract/qmmf_ld_records.zig
 new file mode 100644
-index 0000000000..eddc6e068c
+index 0000000000..c274cb10ac
 --- /dev/null
 +++ b/zig/src/core/contract/qmmf_ld_records.zig
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
 +//! The qmmf strided entries (TF_QMMF_LDO): the block-FP8 head's plain tiles and the BF16 tail's cluster, fused and
-+//! 16x32 half forms, bf16 out, the rows `ldo` apart. Rows measured with nvcc 13.3 for sm_80, sm_86, sm_110, sm_120
-+//! and sm_121a, in the registry's own column order (`limits.sms`: sm_80, sm_86, sm_89, sm_120, sm_121); the image's
-+//! 13.0 receipt is the GPU leg's step 0, and `later_pending` keeps 13.2 and later from comparing rows a different
-+//! compiler produced.
++//! 16x32 half forms, bf16 out, the rows `ldo` apart. Rows are nvcc 13.0.88's (OTS-601 step 0, 2026-12-03) for sm_80,
++//! sm_86, sm_89, sm_120a and sm_121a, in the registry's own column order (`limits.sms`: sm_80, sm_86, sm_89, sm_120,
++//! sm_121); `later_pending` keeps 13.2 and later from comparing rows a different compiler produced. nvcc 13.3.73 builds
++//! the same family at 56, 56, 108, 48, 56, 138, 40, 40 registers on sm_120a and sm_121a (spark6 live, 2026-12-03); the
++//! three entries where 13.0 differs are `bf16_32c` (47 against 48), `bf16_64f` (141 against 138) and `bf16_16h`
++//! (37 and 39 against 40).
 +const std = @import("std");
 +const registry = @import("registry.zig");
 +const limits = @import("limits.zig");
@@ -155,17 +157,17 @@ index 0000000000..eddc6e068c
 +    .{ .launch = .{ .name = "qmmf strided fp8g 16", .symbol = "tf_qmmf_ld_fp8g_16", .image = "qmmf", .threads = 128, .dynamic = 25600, .min_sm = 80 }, .usage = usage(.{ 92, 92, 92, 56, 56 }), .later_pending = true },
 +    .{ .launch = .{ .name = "qmmf strided fp8g 32", .symbol = "tf_qmmf_ld_fp8g_32", .image = "qmmf", .threads = 128, .dynamic = 33792, .min_sm = 80 }, .usage = usage(.{ 116, 116, 116, 56, 56 }), .later_pending = true },
 +    .{ .launch = .{ .name = "qmmf strided fp8g 64", .symbol = "tf_qmmf_ld_fp8g_64", .image = "qmmf", .threads = 128, .dynamic = 50176, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 164, 164, 164, 108, 108 }), .later_pending = true },
-+    .{ .launch = .{ .name = "qmmf strided bf16 32 cluster", .symbol = "tf_qmmf_ld_bf16_32c", .image = "qmmf", .threads = 128, .dynamic = 49152, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 64, 64, 64, 48, 48 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 32 cluster", .symbol = "tf_qmmf_ld_bf16_32c", .image = "qmmf", .threads = 128, .dynamic = 49152, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 64, 64, 64, 47, 47 }), .later_pending = true },
 +    .{ .launch = .{ .name = "qmmf strided bf16 64 cluster", .symbol = "tf_qmmf_ld_bf16_64c", .image = "qmmf", .threads = 128, .dynamic = 65536, .cluster = 4, .opt_in = true, .min_sm = 90 }, .usage = usage(.{ 64, 64, 64, 56, 56 }), .later_pending = true },
-+    .{ .launch = .{ .name = "qmmf strided bf16 64 fused", .symbol = "tf_qmmf_ld_bf16_64f", .image = "qmmf", .threads = 128, .dynamic = 65536, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 180, 180, 180, 138, 138 }), .later_pending = true },
-+    .{ .launch = .{ .name = "qmmf strided bf16 half16", .symbol = "tf_qmmf_ld_bf16_16h", .image = "qmmf", .threads = 128, .dynamic = 24576, .min_sm = 80 }, .usage = usage(.{ 72, 72, 72, 40, 40 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 64 fused", .symbol = "tf_qmmf_ld_bf16_64f", .image = "qmmf", .threads = 128, .dynamic = 65536, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 180, 180, 180, 141, 141 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 half16", .symbol = "tf_qmmf_ld_bf16_16h", .image = "qmmf", .threads = 128, .dynamic = 24576, .min_sm = 80 }, .usage = usage(.{ 72, 72, 72, 37, 39 }), .later_pending = true },
 +    .{ .launch = .{ .name = "qmmf strided bf16 half16 cluster", .symbol = "tf_qmmf_ld_bf16_16hc", .image = "qmmf", .threads = 128, .dynamic = 24576, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 48, 48, 48, 40, 40 }), .later_pending = true },
 +};
 +
-+test "the strided records hold nvcc 13.3 resources and keep the image's 13.0 receipt pending" {
++test "the strided records hold nvcc 13.0 resources and keep 13.2 and later pending" {
 +    try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, &records, true));
 +    for (records) |record| {
-+        // the rows are the 13.3 build's: the image's 13.0 gate compares them until the leg re-derives them
++        // the rows are the 13.0 build's: a 13.0 gate compares them, 13.2 and later skip them
 +        try std.testing.expectEqual(record.usage, registry.usageFor(record, .{ .major = 13, .minor = 0 }));
 +        for (record.usage) |u| {
 +            try std.testing.expect(u.regs > 0);
