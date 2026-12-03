@@ -39,9 +39,15 @@ on (seed, run, "A"), so the cold boot sends the same tokens A1 did - a uuid4 fil
 
 Per arm the leg reports: A3's TTFT (median of --runs), A3's cached_tokens, the eviction count and which policy
 picked the victims (prompt_cache.evictions_by_policy deltas over the run, from /stats - OTS-597's 0052 counter),
-the credited victims (prompt_cache.credited_victims, OTS-597's 0053 counter), and exactness (A3 == A1 == cold,
-token_sha256). Engagement: evictions > 0 on both arms, the arm's own policy counted picks, credited victims > 0 on
-the B arm, and A3's cached_tokens differs (kept ~prompt tokens under decayed_resume, 0 under main).
+the credited victims, and exactness (A3 == A1 == cold, token_sha256). Engagement: evictions > 0 on both arms, the
+arm's own policy counted picks, credited victims > 0 on the B arm, and A3's cached_tokens differs (kept ~prompt
+tokens under decayed_resume, 0 under main).
+
+credited_victims is reported both ways: `credited_victims` is the per-run delta (counter after A3 minus the
+post-flush reading), and `credited_victims_boot_total` is the /stats boot total at the end of each run. The delta
+is not the engagement check: the flush evicts credited leftovers from earlier runs before the window opens, and A,
+the only credited state, is never a victim inside it, so the delta reads 0 while the boot counted credited picks
+(OTS-597 leg 2: B boots 3 and 2, A 0). Read the boot total.
 """
 import argparse
 import json
@@ -117,6 +123,15 @@ def evictions(pc: dict) -> int:
 
 def credited(pc: dict) -> int:
     return pc.get("credited_victims", 0)
+
+
+def credited_boot_totals(runs) -> list:
+    """The /stats `credited_victims` boot total at the end of each run (cumulative for the boot).
+
+    Not the per-run delta: the flush evicts earlier runs' credited leftovers before the window opens, so a run
+    whose boot counted credited picks can still report a delta of 0 (OTS-597 leg 2: B boots 3 and 2, A 0).
+    """
+    return [r["credited_boot_total"] for r in runs]
 
 
 def stream(base: str, model: str, prompt: str, tokens: int) -> dict:
@@ -258,6 +273,7 @@ def main(argv=None) -> int:
             "evictions_by_policy_end": pc1.get("evictions_by_policy"),
             "credited_start": cr0,
             "credited_end": credited(pc1),
+            "credited_boot_total": credited(pc1),
             "evicted_pre_resume_at_filler": evicted_pre,
             "rows": rows,
             "a1": a1, "a2a": a2a, "a2b": a2b, "a3": a3,
@@ -274,7 +290,8 @@ def main(argv=None) -> int:
                   f"{run_rows['exact_vs_cold']}", flush=True)
         runs.append(run_rows)
         print(f"run{run} evictions {ev0} -> {run_rows['evictions_end']} "
-              f"({run_rows['evictions_by_policy_end']}), credited {run_rows['credited_end'] - run_rows['credited_start']}; "
+              f"({run_rows['evictions_by_policy_end']}), credited {run_rows['credited_end'] - run_rows['credited_start']} "
+              f"(boot total {run_rows['credited_boot_total']}); "
               f"A3 cached {a3['cached_tokens']}, exact_in_boot {run_rows['exact_in_boot']}", flush=True)
 
     ttfts = [r["a3"]["ttft_s"] for r in runs if r["a3"]["ttft_s"] is not None]
@@ -294,12 +311,14 @@ def main(argv=None) -> int:
         "evictions_total": [r["evictions_end"] - r["evictions_start"] for r in runs],
         "evictions_by_policy": [r["evictions_by_policy_end"] for r in runs],
         "credited_victims": [r["credited_end"] - r["credited_start"] for r in runs],
+        "credited_victims_boot_total": credited_boot_totals(runs),
         "exact_in_boot_all": all(r["exact_in_boot"] for r in runs),
         "exact_vs_cold_all": (all(r["exact_vs_cold"] for r in runs) if a.cold_url else None),
     }
     print(f"SUMMARY a3_ttft_median {summary['a3_ttft_median_s']} cached {summary['a3_cached_tokens']} "
           f"evictions {summary['evictions_total']} by_policy {summary['evictions_by_policy']} "
           f"credited {summary['credited_victims']} "
+          f"credited_boot_total {summary['credited_victims_boot_total']} "
           f"exact_in_boot {summary['exact_in_boot_all']}", flush=True)
     if a.output:
         open(a.output, "w", encoding="utf-8").write(json.dumps(summary, indent=2) + "\n")
