@@ -1,0 +1,48 @@
+boots A ['01-A', '04-A', '05-A', '08-A'] B ['02-B', '03-B', '06-B', '07-B']
+
+== engagement (server.log lines 'qmmf ldo: strided mixed segments engaged')
+01-A: 0 line(s)
+02-B: 39 line(s) | fp8g n=13312 + tail n=640, rows 10, ldo 13952, calls 49152 || fp8g n=13312 + tail n=640, rows 11, ldo 13952, calls 131072 || fp8g n=13312 + tail n=640, rows 12, ldo 13952, calls 98304 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 147456 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 61440 || fp8g n=13312 + tail n=640, rows 14, ldo 13952, calls 106496 || fp8g n=13312 + tail n=640
+03-B: 39 line(s) | fp8g n=13312 + tail n=640, rows 10, ldo 13952, calls 49152 || fp8g n=13312 + tail n=640, rows 11, ldo 13952, calls 131072 || fp8g n=13312 + tail n=640, rows 12, ldo 13952, calls 98304 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 147456 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 61440 || fp8g n=13312 + tail n=640, rows 14, ldo 13952, calls 106496 || fp8g n=13312 + tail n=640
+04-A: 0 line(s)
+05-A: 0 line(s)
+06-B: 39 line(s) | fp8g n=13312 + tail n=640, rows 10, ldo 13952, calls 49152 || fp8g n=13312 + tail n=640, rows 11, ldo 13952, calls 131072 || fp8g n=13312 + tail n=640, rows 12, ldo 13952, calls 98304 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 147456 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 61440 || fp8g n=13312 + tail n=640, rows 14, ldo 13952, calls 106496 || fp8g n=13312 + tail n=640
+07-B: 39 line(s) | fp8g n=13312 + tail n=640, rows 10, ldo 13952, calls 49152 || fp8g n=13312 + tail n=640, rows 11, ldo 13952, calls 131072 || fp8g n=13312 + tail n=640, rows 12, ldo 13952, calls 98304 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 147456 || fp8g n=13312 + tail n=640, rows 13, ldo 13952, calls 61440 || fp8g n=13312 + tail n=640, rows 14, ldo 13952, calls 106496 || fp8g n=13312 + tail n=640
+08-A: 0 line(s)
+
+== golden (qf_harness 6/6) and A==B
+01-A: wrote /home/adam/work/ots601/out/01-A/zgold.json | (reference boot)
+02-B: wrote /home/adam/work/ots601/out/02-B/zgold.json | /home/adam/work/ots601/out/02-B/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+03-B: wrote /home/adam/work/ots601/out/03-B/zgold.json | /home/adam/work/ots601/out/03-B/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+04-A: wrote /home/adam/work/ots601/out/04-A/zgold.json | /home/adam/work/ots601/out/04-A/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+05-A: wrote /home/adam/work/ots601/out/05-A/zgold.json | /home/adam/work/ots601/out/05-A/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+06-B: wrote /home/adam/work/ots601/out/06-B/zgold.json | /home/adam/work/ots601/out/06-B/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+07-B: wrote /home/adam/work/ots601/out/07-B/zgold.json | /home/adam/work/ots601/out/07-B/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+08-A: wrote /home/adam/work/ots601/out/08-A/zgold.json | /home/adam/work/ots601/out/08-A/zgold.json: 6/6 identical to /home/adam/work/ots601/out/01-A/zgold.json
+
+== decode reply equality (sha of every reply, per C/kind/pass/stream)
+84 reply slots; A-vs-A differing slots 0; A-vs-B differing slots 0; boots with decode rows 8/8
+
+== speed: per-boot values, arm means, D (+ = B worse), SE, verdict
+1k cold TTFT (s): A 0.5113 (n4 0.4867..0.5326) B 0.5281 (n4 0.5090..0.5547) D +3.30% SE 2.87% no-regression
+1k cold prefill_s (s): A 0.5087 (n4 0.4837..0.5307) B 0.5260 (n4 0.5074..0.5528) D +3.40% SE 2.91% no-regression
+8k cold TTFT (s): A 3.8393 (n4 3.7320..3.9567) B 3.6745 (n4 3.3378..3.8772) D -4.29% SE 3.46% no-regression
+8k cold prefill_s (s): A 3.8315 (n4 3.7266..3.9439) B 3.6637 (n4 3.3258..3.8633) D -4.38% SE 3.46% no-regression
+32k cold TTFT (s): A 15.9202 (n4 15.5007..16.4490) B 15.8494 (n4 15.5122..16.2017) D -0.44% SE 1.75% no-regression
+32k cold prefill_s (s): A 15.8903 (n4 15.4709..16.4194) B 15.8259 (n4 15.4822..16.1848) D -0.41% SE 1.77% no-regression
+C=1 prose aggregate tok/s: A 64.1248 (n4 62.0105..65.7855) B 65.6989 (n4 65.0131..66.3108) D -2.45% SE 1.29% no-regression
+C=1 prose per-stream median tok/s: A 64.1248 (n4 62.0105..65.7855) B 65.6989 (n4 65.0131..66.3108) D -2.45% SE 1.29% no-regression
+C=1 code aggregate tok/s: A 111.9846 (n4 111.4687..112.4706) B 112.3205 (n4 109.8584..113.7169) D -0.30% SE 0.78% no-regression
+C=1 code per-stream median tok/s: A 111.9846 (n4 111.4687..112.4706) B 112.3205 (n4 109.8584..113.7169) D -0.30% SE 0.78% no-regression
+C=2 prose aggregate tok/s: A 103.2349 (n4 102.7328..103.8077) B 103.2145 (n4 100.8140..104.1465) D +0.02% SE 0.81% no-regression
+C=2 code aggregate tok/s: A 169.7065 (n4 168.9249..170.3878) B 170.3156 (n4 169.5525..170.8505) D -0.36% SE 0.25% no-regression
+C=4 prose aggregate tok/s: A 153.3145 (n4 152.0787..154.1285) B 154.6802 (n4 154.3221..155.6163) D -0.89% SE 0.35% no-regression
+C=4 code aggregate tok/s: A 239.3587 (n4 236.8811..240.5256) B 240.3370 (n4 239.3137..241.5896) D -0.41% SE 0.41% no-regression
+C=6 prose aggregate tok/s: A 188.5095 (n4 187.6207..189.2423) B 190.1181 (n4 188.0977..191.0032) D -0.85% SE 0.40% no-regression
+C=6 code aggregate tok/s: A 293.7385 (n4 292.7632..294.3347) B 294.1757 (n4 293.4952..294.7092) D -0.15% SE 0.15% no-regression
+C=8 prose aggregate tok/s: A 213.7959 (n4 212.4867..215.1764) B 214.3563 (n4 213.9044..215.3330) D -0.26% SE 0.32% no-regression
+C=8 prose per-stream median tok/s: A 26.8770 (n4 26.7316..27.0497) B 26.9671 (n4 26.8901..27.1245) D -0.34% SE 0.36% no-regression
+C=8 code aggregate tok/s: A 337.2920 (n4 335.9084..338.9434) B 338.5651 (n4 338.3602..339.0055) D -0.38% SE 0.19% no-regression
+C=8 code per-stream median tok/s: A 42.2950 (n4 42.1041..42.6313) B 42.4792 (n4 42.3657..42.5663) D -0.44% SE 0.30% no-regression
+
+SPEED-VERDICT no serve regression beyond spread

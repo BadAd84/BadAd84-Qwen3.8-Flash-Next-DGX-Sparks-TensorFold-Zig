@@ -33,7 +33,7 @@ is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag
   `[gate; up]` weight with its opt-in early side-stream fork (0048, OTS-39), the shared Qwen-VL tower's request
   image-token cap raised from 4,096 to production's 16,384 (0050, OTS-537), the n-gram row cache's plain-reader
   boot line on a table that is not NVFP4 (0051, OTS-553), and a separate strided kernel family for the mixed
-  projections' segments behind `TF_QMMF_LDO`, default off (0052, OTS-601; re-cut 2026-12-03 so the generic kernel and
+  projections' segments behind `TF_QMMF_LDO`, engine default off, `dev.env` sets 1 after the spark6 leg (0052, OTS-601; re-cut 2026-12-03 so the generic kernel and
   every existing instance stay byte-identical with the switch off).
 - **The dev arm is proved.** Image `tensorfold-qwen38:r5dev40` (`sha256:adc40fe3ea7b...`, 459 s build), the forty-patch
   composition (whose 0052 is the earlier cut; the re-cut composition needs its own boot before an arm reads it),
