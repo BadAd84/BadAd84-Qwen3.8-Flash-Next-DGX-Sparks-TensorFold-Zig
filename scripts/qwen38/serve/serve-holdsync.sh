@@ -18,7 +18,11 @@ for conf in "$@"; do
     . "$conf"
     : "${NAME:?} ${LOGDIR:?} ${POOL_AGENT_ID:?}"
     js=$("$MULTICA" agent get "$POOL_AGENT_ID" --output json 2>/dev/null) || exit 0
-    line=$(python3 -I -c 'import json,sys; d=json.load(sys.stdin); a=d.get("archived_at"); print(("1 %s archived at %s" % (d.get("name"), a)) if a else "0 -")' <<<"$js" 2>/dev/null) || exit 0
+    # fail closed: no archived_at key (or unparseable output) means "unknown": leave the marker as it is. An explicit
+    # null is the active state.
+    line=$(python3 -I -c 'import json,sys; d=json.load(sys.stdin)
+if "archived_at" not in d: sys.exit(1)
+a=d["archived_at"]; print(("1 %s archived at %s" % (d.get("name"), a)) if a else "0 -")' <<<"$js" 2>/dev/null) || exit 0
     want=${line%% *} what=${line#* }
     have=$(cat "$STATE/$NAME" 2>/dev/null)
     age=$(( $(date +%s) - $(stat -c %Y "$STATE/$NAME" 2>/dev/null || echo 0) ))
