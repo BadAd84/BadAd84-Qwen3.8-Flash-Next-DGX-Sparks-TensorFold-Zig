@@ -56,6 +56,8 @@ rule("0048", "cuda_batch_hc.zig", r"moeRun|moe_native", "0048 adds the `forked` 
 rule("0048", "cuda_mixed_experts.zig", r"return \.\{", "0048 formats the struct literal over several lines when it adds a field; every field stays")
 rule("0048", "environment_flashnext_test.zig", r"50 settings|32, 12, 1, 5", "0048 adds one integer setting: the table count is 51 (32, 13, 1, 5)")
 rule("0042", "cuda_zero_slice.zig", r".", "0042 deletes upstream's cuda_zero_slice.zig whole (the file's own lines are the findings); its job, one slice for a native out projection, is done by the lane returning tiles.Result (cuda_tiles.zig hunk), and its test file is renamed cuda_single_slice_test.zig")
+rule("0052", "qmmf_body.cuh", r"dst", "0052's epilogue folds the F32 arm's two store-address lines into one `ld` (the strided `ldy`, the launch's `ldo`, or N when it is 0) and keeps both stores' addresses; the bf16 arm reads the same `ld`")
+rule("0052", "qmmf.zig", r"band", "0052's matmulInto launches a strided instance, which has no prompt or prompt-ks form, so it takes the plain band expression; 0041's conditional arm still serves the prompt_ks launches, and the expression is the same one")
 n = 0
 with open(out, "w") as o:
     o.write("# Reviewed findings of scripts/check-patch-reverts.py for this series, written from scratch for b25ea98de (no line copied from another package):\n# patch, path, the stripped line, why it is right (the hunk of this series that explains it). Tab-separated.\n")

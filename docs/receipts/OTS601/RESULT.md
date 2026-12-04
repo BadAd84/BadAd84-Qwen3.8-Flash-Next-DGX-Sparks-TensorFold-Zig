@@ -1,0 +1,12 @@
+# OTS-601: TF_QMMF_LDO spark6 leg (0052-qmmf-ldo), 2026-12-03
+
+Receipt for promoting `TF_QMMF_LDO=1` into `dev.env`. Window 05:08-06:33Z on spark6, driver `~/work/ots601/`.
+
+- **Head and image:** branch `fix/ots-601-qmmf-ldo`, head `5be6e11ba406eb08d04b3d23136c734a269f74c9`, applied tree `911a690cb97b22bf3d5dee7b2be8a73c9a18b947` on pristine `b25ea98de`. One image `tensorfold-qwen38:ots601-ldo` = `sha256:c1a70fa8405fa73985549e970912f84c57b61f42fc7c21d11fe7284f8de3ea46` (nvcc 13.3.73). The later rows-only commit changes `qmmf_ld_records.zig` and the package records, not the binaries.
+- **Arms:** A `TF_QMMF_LDO=0`, B `=1`, nothing else differs. INT4-AutoRound, fp8 KV, vision, 8 slots, 262,144 window, 8 GiB cache dir, `dev.env` at the head. Order A B B A A B B A, 4 fresh boots an arm, `armcheck` OK on all 8.
+- **Engaged on B only:** the `qmmf ldo: strided mixed segments engaged` line on every B boot (39 each; shapes `fp8g n=13312 + tail n=640, ldo 13952` and `fp8g n=16384 + tail n=96, ldo 16480`), none on A. nsys: 0 `tf_qmmf_ld_*` launches on A, 40,014 on B; `fn_copy_cols` prefill 1,056 -> 60 (the 640-tail falls back from 1,024 rows), decode 19,008 -> 0. (`nsys-census.txt`)
+- **Exact (decisive):** golden 6/6 identical to the first A boot on all 7 other boots, and equal to the stored base golden; 84 decode reply slots (C=1/2/4/6/8, prose and code), 0 differ A-vs-A and 0 A-vs-B.
+- **Component:** qmmf family + `fn_copy_cols`, one nsys session an arm (`TF_FLASHNEXT_WINDOW_GRAPH=0` on both): prefill 5,432.7 -> 5,412.8 ms (-0.37%), decode 12,372.8 -> 12,352.9 ms (-0.16%). Indicative, not resolved.
+- **Serve:** per-boot medians, 4 boots an arm, D = (B-A)/A with + = B worse; none of 19 cells exceeds 1.645 SE (`leg-analysis.txt`). Cold TTFT 1k +3.3% (SE 2.9%), 8k -4.3%, 32k -0.4%; C=1 prose -2.5%, code -0.3%; C=8 prose -0.3%, code -0.4%. **Watch item:** the 1k TTFT +3.3% sits inside a ~4% boot spread, and only the 96-tail and the head engage at 1,024 rows.
+- **Claim:** exact, engaged, component not slower, no serve regression beyond spread. No serve speed claim: the lever's ceiling is about 1.46% of the mixed in-projection MMA work and a serve A/B cannot resolve it.
+- **Step 0:** the image carries nvcc 13.3, so the `later_pending` rows are skipped on it (`kernel-contract qmmf`: 27 limit problems, 19 on the pre-0052 image; the 8 extra read `recorded 0, 0`). The rows hold nvcc 13.0.88's values (`step0-rows-nvcc-13.0.txt`); sm_120a/121a differ from 13.3 on `bf16_32c`, `bf16_64f`, `bf16_16h`.

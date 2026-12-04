@@ -1,0 +1,50 @@
+A prefill: kernels 38496 total 15310.884 ms | component(qmmf+copy_cols) 10562 launches 5432.714 ms | tf_qmmf_ld_* 0 launches 0.000 ms | other qmmf 9506 5425.319 ms | fn_copy_cols 1056 7.395 ms
+   copy_cols    216 x grid (1,2,1)
+   copy_cols    180 x grid (1,3,1)
+   copy_cols    144 x grid (1,5,1)
+   copy_cols     72 x grid (1,7,1)
+   copy_cols     72 x grid (3,2,1)
+   copy_cols     60 x grid (3,3,1)
+A decode: kernels 749806 total 29468.082 ms | component(qmmf+copy_cols) 211106 launches 12372.768 ms | tf_qmmf_ld_* 0 launches 0.000 ms | other qmmf 192098 12351.273 ms | fn_copy_cols 19008 21.495 ms
+   copy_cols   2088 x grid (1,2,1)
+   copy_cols   1512 x grid (1,3,1)
+   copy_cols    900 x grid (1,4,1)
+   copy_cols    720 x grid (1,24,1)
+   copy_cols    696 x grid (3,2,1)
+   copy_cols    648 x grid (1,5,1)
+B prefill: kernels 37571 total 15131.060 ms | component(qmmf+copy_cols) 9590 launches 5412.828 ms | tf_qmmf_ld_* 1998 launches 2258.075 ms | other qmmf 7532 3150.368 ms | fn_copy_cols 60 4.385 ms
+   ld    612 x grid (256,1,1) tf_qmmf_ld_fp8g_16
+   ld    612 x grid (3,1,4) tf_qmmf_ld_bf16_16hc
+   ld    204 x grid (208,1,1) tf_qmmf_ld_fp8g_16
+   ld    204 x grid (20,1,4) tf_qmmf_ld_bf16_16hc
+   ld     72 x grid (33280,1,1) tf_qmmf_ld_fp8g_64
+   ld     72 x grid (260,1,1) tf_qmmf_ld_bf16_64f
+   ld     36 x grid (4352,1,1) tf_qmmf_ld_fp8g_64
+   ld     36 x grid (34,1,1) tf_qmmf_ld_bf16_64f
+   ld     36 x grid (33024,1,1) tf_qmmf_ld_fp8g_64
+   ld     36 x grid (258,1,1) tf_qmmf_ld_bf16_64f
+   ld     36 x grid (65536,1,1) tf_qmmf_ld_fp8g_64
+   ld     36 x grid (512,1,1) tf_qmmf_ld_bf16_64f
+   ld      3 x grid (256,1,1) tf_qmmf_ld_fp8g_32
+   ld      3 x grid (2,1,4) tf_qmmf_ld_bf16_32c
+   copy_cols     12 x grid (3,1048,1)
+   copy_cols     12 x grid (3,8251,1)
+   copy_cols     12 x grid (3,16384,1)
+   copy_cols     12 x grid (3,8272,1)
+   copy_cols     12 x grid (3,8268,1)
+B decode: kernels 730798 total 29491.563 ms | component(qmmf+copy_cols) 192098 launches 12352.872 ms | tf_qmmf_ld_* 38016 launches 3938.499 ms | other qmmf 154082 8414.372 ms | fn_copy_cols 0 0.000 ms
+   ld   7452 x grid (256,1,1) tf_qmmf_ld_fp8g_16
+   ld   7452 x grid (3,1,4) tf_qmmf_ld_bf16_16hc
+   ld   6192 x grid (256,1,1) tf_qmmf_ld_fp8g_32
+   ld   6192 x grid (2,1,4) tf_qmmf_ld_bf16_32c
+   ld   2484 x grid (208,1,1) tf_qmmf_ld_fp8g_16
+   ld   2484 x grid (20,1,4) tf_qmmf_ld_bf16_16hc
+   ld   2064 x grid (208,1,1) tf_qmmf_ld_fp8g_32
+   ld   2064 x grid (10,1,4) tf_qmmf_ld_bf16_32c
+   ld    612 x grid (256,1,1) tf_qmmf_ld_fp8g_64
+   ld    612 x grid (2,1,4) tf_qmmf_ld_bf16_64c
+   ld    204 x grid (208,1,1) tf_qmmf_ld_fp8g_64
+   ld    204 x grid (10,1,4) tf_qmmf_ld_bf16_64c
+ENGAGED-B yes (A tf_qmmf_ld_ launches 0 over 2 reports, B 40014 over 2 reports)
+COMPONENT prefill: A 5432.714 ms (10562 launches) -> B 5412.828 ms (9590 launches), delta -19.886 ms (-0.37%); fn_copy_cols A 1056 -> B 60 launches
+COMPONENT decode: A 12372.768 ms (211106 launches) -> B 12352.872 ms (192098 launches), delta -19.897 ms (-0.16%); fn_copy_cols A 19008 -> B 0 launches

@@ -89,6 +89,11 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/KvTierW4/RESULT.md` | `work/KvTierW4/RESULT.md` | `720fc3a8a349bdab` | `scripts/qwen38/README.md` |
 | `docs/receipts/KvTierW5/RESULT.md` | `work/KvTierW5/RESULT.md` | `0a75f4ed82f2e9b9` | `scripts/qwen38/README.md` |
 | `docs/receipts/KvTierW5/tables.md` | `work/KvTierW5/tables.md` | `f5f767e52ad99a8a` | (index only) |
+| `docs/receipts/OTS601/RESULT.md` | (authored here) | `21420571e4b80324` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/OTS601/leg-analysis.txt` | (authored here) | `8697890962bf9f57` | `docs/receipts/OTS601/RESULT.md` |
+| `docs/receipts/OTS601/nsys-census.txt` | (authored here) | `d08ad2e8ac820ac4` | `docs/receipts/OTS601/RESULT.md` |
+| `docs/receipts/OTS601/sites.txt` | (authored here) | `c4687b107f2b1daf` | `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/OTS601/step0-rows-nvcc-13.0.txt` | (authored here) | `966287051c10fe5c` | `docs/receipts/OTS601/RESULT.md` |
 | `docs/receipts/P5Gpu/CLOSED.md` | `work/P5Gpu/CLOSED.md` | `ab53790599920ac5` | `docs/KNOB-COVERAGE.md` |
 | `docs/receipts/ParityAB/RESULT.md` | `work/ParityAB/RESULT.md` | `ad45cace3fececa9` | (index only) |
 | `docs/receipts/ParityAB/ev.tgz` | `work/ParityAB/ev.tgz` | `b7e4be66df81ae4c` | (index only) |

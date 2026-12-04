@@ -1,0 +1,2 @@
+# OTS-601 read sites: the staged dev tree (patches/main-b25ea98de-r5-dev, 0052-qmmf-ldo.patch on upstream b25ea98de), one line per setting this issue's env rows state.
+TF_QMMF_LDO  zig/src/families/flashnext/cuda_batch.zig:63: return @import("sys").environment.read(bool, "TF_QMMF_LDO", false) catch false;
