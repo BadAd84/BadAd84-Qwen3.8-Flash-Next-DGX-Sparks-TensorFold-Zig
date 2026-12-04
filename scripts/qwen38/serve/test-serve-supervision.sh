@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Mock test of serve-supervise.sh and serve-evidence.sh, on forge (no Spark, no GPU, no real container).
+# docker, ssh and curl are stubs reading per-host state files under a temp dir; locks are real flock locks on temp
+# files, so /proc/locks is read for real; window scripts are real processes with the right command line.
+# Each case starts the supervisor (TICK=1, CONFIRM=2), lets it run, stops it, and checks how many restarts it ran
+# and what it logged. The hold-off cases put the serve DOWN (container exited) and expect zero restarts; the
+# positive controls expect exactly one, so a supervisor that never restarts cannot pass.
+# Usage: test-serve-supervision.sh        (exit 0 = every case passed)
+set -u
+HERE=$(dirname "$(readlink -f "$0")")
+T=$(mktemp -d "${TMPDIR:-/tmp}/serve-sup-test.XXXXXX")
+killpids() { [[ -s "$T/pids" ]] && kill $(cat "$T/pids") 2>/dev/null; : > "$T/pids"; }
+trap 'killpids; rm -rf "$T"' EXIT
+FB=$T/bin; mkdir -p "$FB"
+pass=0 fail=0
+ok() { echo "PASS $*"; pass=$((pass + 1)); }
+bad() { echo "FAIL $*"; fail=$((fail + 1)); }
+
+# ---- stubs --------------------------------------------------------------------------------------------------------
+cat > "$FB/docker" <<'EOF'
+#!/usr/bin/env bash
+# state: $HOME/.fake/containers, lines "name status image"
+db=$HOME/.fake/containers; touch "$db"
+case $1 in
+  inspect)
+    if [[ $2 == -f ]]; then fmt=$3 name=$4; else fmt="" name=$2; fi
+    line=$(awk -v n="$name" '$1 == n' "$db"); [[ -n $line ]] || exit 1
+    read -r _ st img <<<"$line"
+    case $fmt in
+      "") echo "[{}]" ;;
+      *"json .State"*) echo "{\"Status\":\"$st\"}" ;;
+      *Status*Image*) echo "$st $img" ;;
+      *Status*) echo "$st" ;;
+      *Running*) [[ $st == running ]] && echo true || echo false ;;
+    esac ;;
+  ps)
+    if [[ $2 == -a ]]; then awk '{print $1}' "$db"; else awk '$2 == "running" {print $1}' "$db"; fi ;;
+  logs)
+    since=""; prev=""; for a in "$@"; do [[ $prev == --since ]] && since=$a; prev=$a; done
+    if [[ " $* " == *" -f "* ]]; then awk -v s="$since" 's == "" || $1 >= s' "$HOME/.fake/log" 2>/dev/null; exec sleep 600; fi
+    tail -n 5 "$HOME/.fake/log" 2>/dev/null ;;
+esac
+EOF
+cat > "$FB/ssh" <<'EOF'
+#!/usr/bin/env bash
+# ssh [-o x]... host cmd...  ->  run cmd locally with HOME=$T/home-<host>
+while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done
+h=${1#*@}; shift
+exec env HOME="$FAKE_ROOT/home-$h" bash -c "$*"
+EOF
+cat > "$FB/curl" <<'EOF'
+#!/usr/bin/env bash
+[[ -e "$FAKE_ROOT/health_ok" ]] && echo '{"ok": true}'
+exit 0
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$FB/logger"
+chmod +x "$FB"/*
+export FAKE_ROOT=$T PATH="$FB:$PATH"
+
+# ---- per-case setup -----------------------------------------------------------------------------------------------
+H0=$T/home-head
+setc() { # host, lines... (name status image)
+  local d=$T/home-$1/.fake; mkdir -p "$d"; : > "$d/containers"
+  shift; for l in "$@"; do echo "$l" >> "$d/containers"; done
+}
+# a restart that "works": record it, bring every rank's serve back up and healthy
+cat > "$T/restart-ok.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$(date +%s) restart" >> $T/restarts
+for f in $T/home-*/.fake/containers; do sed -i 's/^\(srv\) [a-z]*/\1 running/' "\$f"; done
+touch $T/health_ok
+EOF
+printf '#!/usr/bin/env bash\necho "$(date +%%s) restart" >> %s/restarts\nexit 1\n' "$T" > "$T/restart-fail.sh"
+chmod +x "$T"/restart-*.sh
+
+write_conf() { # extra lines...
+  cat > "$T/test.conf" <<EOF
+NAME=mock
+C=srv
+LOGDIR=\$HOME/mock-logs
+RANK_HOSTS=("")
+HEALTH_URL=http://127.0.0.1:1/health
+prod_image() { echo prod:img; }
+RESTART_CMD=$T/restart-ok.sh
+RESTART_HINT=by-hand
+HOLD_LOCKS="work/gpu.lock"
+PROD_HOLDER_RE='^qwen6-gpu-lock-holder '
+IGNORE_RE='^(samplers|pwcap)\$'
+SCRIPT_RE='\.launch-[0-9TZ]+-[0-9]+\.sh'
+RECIPE_RE='(^|/)(start|stop)\.sh( |$)'
+RECIPE_DIRS="recipe"
+EOF
+  for l in "$@"; do echo "$l" >> "$T/test.conf"; done
+}
+reset() {
+  killpids; sleep 0.2
+  rm -rf "$T"/home-* "$T/restarts" "$T/health_ok"
+  mkdir -p "$H0/work" "$H0/recipe"; touch "$H0/work/gpu.lock"
+  setc head "srv exited prod:img"
+  write_conf
+}
+run_sup() { # seconds, extra env...
+  local secs=$1; shift
+  ( cd "$T" && exec env HOME="$H0" TICK=1 CONFIRM=2 BOOT_HOLD_S=0 "$@" setsid bash "$HERE/serve-supervise.sh" "$T/test.conf" ) > "$T/sup.log" 2>&1 &
+  local p=$!
+  sleep "$secs"; kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+}
+nrest() { [[ -e "$T/restarts" ]] && wc -l < "$T/restarts" || echo 0; }
+hold_lock() { # name-in-cmdline, lockfile: a real flock holder whose argv[0] is the given name
+  mkdir -p "$T/lockers"
+  ( exec -a "$1" flock -o "$2" sleep 600 ) & echo $! >> "$T/pids"; sleep 0.3
+}
+expect() { # case-name, expected restarts, log pattern
+  local n; n=$(nrest)
+  if [[ "$n" == "$2" ]] && grep -qE "$3" "$T/sup.log"; then ok "$1 (restarts=$n; log: $(grep -oE "$3" "$T/sup.log" | head -1))"
+  else bad "$1 (restarts=$n, want $2; log pattern '$3')"; sed 's/^/    /' "$T/sup.log" | tail -8; fi
+}
+
+# ---- cases ---------------------------------------------------------------------------------------------------------
+# guard against forge processes that would match the test's window pattern by accident
+pgrep -u "$(id -u)" -f '\.launch-[0-9TZ]+-[0-9]+\.sh' >/dev/null && { echo "SKIP: a .launch- script runs on this host"; exit 2; }
+
+reset; run_sup 6
+expect "A  positive control: serve exited, no hold-off -> one restart" 1 "RESTORED after"
+
+reset; mkdir -p "$H0/poolreceipts"; touch "$H0/poolreceipts/ARMED"; run_sup 8
+expect "B  ~/poolreceipts/ARMED + serve exited -> nothing" 0 "paused: poolreceipts/ARMED"
+
+reset; hold_lock mock-window-driver "$H0/work/gpu.lock"; run_sup 8
+expect "C  gpu.lock held by a window + serve exited -> nothing" 0 "paused: lock held on rank 0 .*work/gpu.lock:pid[0-9]+:mock-window-driver"
+
+reset; mkdir -p "$H0/mock-logs"; echo "Engineer (GLM) archived at X" > "$H0/mock-logs/AGENT-ARCHIVED"; run_sup 8
+expect "D  pool agent archived + serve exited -> nothing" 0 "paused: pool agent archived"
+
+reset; setc head "srv exited prod:img" "w9-arm running glm53-zig:w9ck"; run_sup 8
+expect "E  a bench container runs + serve exited -> nothing" 0 "paused: other container running .*w9-arm"
+
+reset; setc head "srv exited glm53-zig:dev" ; run_sup 8
+expect "F  dev image under the serve's name, exited -> nothing" 0 "runs glm53-zig:dev, not production's prod:img"
+
+reset; mkdir -p "$T/lockers"; printf '#!/usr/bin/env bash\nsleep 600\n' > "$T/lockers/w9.launch-20261204T1500Z-4242.sh"
+( exec bash "$T/lockers/w9.launch-20261204T1500Z-4242.sh" ) & echo $! >> "$T/pids"; sleep 0.3; run_sup 8
+expect "G  a window launcher runs + serve exited -> nothing" 0 "paused: window or recipe script running .*launch-20261204T1500Z-4242"
+
+reset; ( cd "$H0/recipe" && exec -a ./start.sh bash -c 'sleep 600; :' ) & echo $! >> "$T/pids"; sleep 0.3; run_sup 8
+expect "G2 the recipe's start.sh runs in its directory + serve exited -> nothing" 0 "paused: window or recipe script running .*start\.sh"
+
+reset; setc head; run_sup 8
+expect "H  every rank's container gone (deliberate stop) -> nothing" 0 "paused: every rank's srv is gone"
+
+reset; mkdir -p "$H0/mock-logs"; touch "$H0/mock-logs/SUPERVISE-OFF"; run_sup 8
+expect "I  SUPERVISE-OFF + serve exited -> nothing" 0 "paused: SUPERVISE-OFF present"
+
+reset; setc head "srv exited prod:img" "srv.prod-ots42 exited prod:img"; run_sup 8
+expect "J  production parked under another name -> nothing" 0 "paused: parked serve .*srv.prod-ots42"
+
+reset; run_sup 8 BOOT_HOLD_S=999999999
+expect "K  host just booted -> nothing" 0 "booted [0-9]+s ago"
+
+reset; mkdir -p "$H0/poolreceipts"; touch "$H0/poolreceipts/ARMED"; hold_lock mock-window-driver "$H0/work/gpu.lock"
+setc head "srv exited prod:img"; run_sup 12
+expect "P  THE ISSUE'S CASE: window armed (ARMED + gpu.lock), serve stopped, 12 ticks -> nothing" 0 "paused: poolreceipts/ARMED"
+
+reset; hold_lock qwen6-gpu-lock-holder "$H0/work/gpu.lock"; run_sup 6
+expect "C2 gpu.lock held only by production's own holder: not a window -> one restart" 1 "RESTORED after"
+
+# 3 ranks: head + two workers reached over (stub) ssh
+reset; write_conf 'RANK_HOSTS=("" adam@w1 adam@w2)'
+setc head "srv running prod:img"; setc w1 "srv running prod:img"; setc w2 "srv exited prod:img"; run_sup 6
+expect "L  3 ranks, rank 2 exited on its worker -> one restart of every rank" 1 "DOWN \(ranks running running exited\)"
+grep -q "srv running" "$T/home-w2/.fake/containers" && ok "L' rank 2 back up after the restart" || bad "L' rank 2 still down"
+
+reset; write_conf 'RANK_HOSTS=("" adam@w1 adam@w2)'
+setc head "srv running prod:img"; setc w1 "srv exited prod:img"; setc w2 "srv running prod:img"
+mkdir -p "$T/home-w1/poolreceipts"; touch "$T/home-w1/poolreceipts/ARMED"; run_sup 8
+expect "L2 3 ranks, ARMED on a worker, rank 1 exited -> nothing" 0 "paused: poolreceipts/ARMED on rank 1 \(adam@w1\)"
+
+reset; write_conf 'RANK_HOSTS=("" adam@w1 adam@w2)'
+setc head "srv running prod:img"; setc w1 "srv running prod:img"; setc w2 "srv exited prod:img" "dsv41-tp2-arm running ds:img"; run_sup 8
+expect "L3 3 ranks, a DeepSeek TP=2 leg's container on a worker -> nothing" 0 "paused: other container running on rank 2 \(adam@w2\): dsv41-tp2-arm"
+
+reset; setc head "srv running prod:img"; setc w1 "srv missing x"; write_conf 'RANK_HOSTS=("" adam@w1)'
+setc w1; run_sup 6
+expect "L4 2 ranks, head runs, worker's container gone -> one restart" 1 "DOWN \(ranks running missing\)"
+
+reset; write_conf "RESTART_CMD=$T/restart-fail.sh"; run_sup 16 BACKOFF_S="0 2 4"
+n_gu=$(grep -c "GAVE UP" "$T/sup.log")
+expect "M  restart keeps failing: 3 restarts (backoff 0/2/4 s) then GAVE UP" 3 "GAVE UP"
+[[ $n_gu == 1 ]] && ok "M' exactly one GAVE-UP alert ($n_gu)" || bad "M' GAVE-UP alerts: $n_gu, want 1"
+t=($(awk '{print $1}' "$T/restarts")); (( t[1] - t[0] >= 2 && t[2] - t[1] >= 4 )) && ok "M'' gaps ${t[1]}-${t[0]}, ${t[2]}-${t[1]} respect the backoff" || bad "M'' gaps ${t[*]}"
+
+reset; setc head "srv running prod:img"; run_sup 6 HUNG_ALERT_S=2
+expect "N  serve up but /health silent -> alert, no restart" 0 "has not answered for 2s \(not restarting"
+
+# rc 75: the restart takes gpu.lock with flock -n, as qwen38.conf does; production's holder still holds it
+reset; hold_lock qwen6-gpu-lock-holder "$H0/work/gpu.lock"
+write_conf "RESTART_CMD='flock -o -n -E 75 \"\$HOME/work/gpu.lock\" $T/restart-ok.sh'"; run_sup 6
+expect "O  restart's flock -n finds the lock taken -> rc 75, nothing stopped, not counted" 0 "restart abandoned: .*rc 75"
+
+# the real qwen38.conf RESTART_CMD, against stub stop.sh / qwen6-start-prod.sh: lock held during the start?
+if [[ -e "$HERE/qwen38.conf" ]]; then
+reset; mkdir -p "$H0/qwen-zig-prod"
+printf '#!/usr/bin/env bash\necho stop >> %s/calls\n' "$T" > "$H0/qwen-zig-prod/stop.sh"
+printf '#!/usr/bin/env bash\nflock -n "$HOME/work/gpu.lock" true && echo "start LOCK_HOLDER=$LOCK_HOLDER lock=FREE" >> %s/calls || echo "start LOCK_HOLDER=$LOCK_HOLDER lock=HELD" >> %s/calls\nexec %s/restart-ok.sh\n' "$T" "$T" "$T" > "$H0/qwen6-start-prod.sh"
+chmod +x "$H0/qwen-zig-prod/stop.sh" "$H0/qwen6-start-prod.sh"
+rc_line=$(grep '^RESTART_CMD=' "$HERE/qwen38.conf")
+write_conf "$rc_line"; rm -f "$T/calls"; run_sup 6
+expect "Q  qwen38.conf's RESTART_CMD runs (stop, then start)" 1 "RESTORED after"
+[[ "$(paste -sd' ' "$T/calls" 2>/dev/null)" == "stop start LOCK_HOLDER=0 lock=HELD" ]] && ok "Q' stop then start, gpu.lock held through the start, deferred holder (calls: $(paste -sd' ' "$T/calls"))" || bad "Q' calls: $(cat "$T/calls" 2>/dev/null)"
+else echo "SKIP Q  (qwen38.conf is not beside this script)"; fi
+
+# the real configs' window patterns against real command lines
+for c in glm53 qwen38; do
+  [[ -e "$HERE/$c.conf" ]] || continue
+  ( . "$HERE/$c.conf"
+    for cmd in "bash /home/adam/work/w9.launch-20261204T150000Z-12345.sh" "bash /home/adam/work/OTS-704/leg1.sh" \
+               "bash /home/adam/work/QRerun/window.sh" "bash /home/adam/work/parity2/window3.sh" "bash /home/adam/work/ots42/run.sh"; do
+      [[ "$cmd" =~ $SCRIPT_RE ]] && echo "PASS R  $c.conf SCRIPT_RE matches '$cmd'" || echo "FAIL R  $c.conf SCRIPT_RE misses '$cmd'"
+    done
+    for cmd in "/bin/bash /home/adam/.local/lib/serve-supervision/serve-supervise.sh /home/adam/.local/lib/serve-supervision/$c.conf" \
+               "/bin/bash /home/adam/.local/lib/serve-supervision/serve-evidence.sh /home/adam/.local/lib/serve-supervision/$c.conf 0" \
+               "qwen6-gpu-lock-holder -o /home/adam/work/gpu.lock bash -c up" "/usr/bin/python3 /usr/local/bin/tensorfold serve x"; do
+      [[ "$cmd" =~ $SCRIPT_RE ]] && echo "FAIL R  $c.conf SCRIPT_RE matches its own sidecar/serve '$cmd'" || echo "PASS R  $c.conf SCRIPT_RE leaves '${cmd:0:60}' alone"
+    done ) > "$T/r.out"
+  pass=$((pass + $(grep -c '^PASS' "$T/r.out"))); fail=$((fail + $(grep -c '^FAIL' "$T/r.out"))); cat "$T/r.out"
+done
+[[ -e "$HERE/glm53.conf" ]] && { ( . "$HERE/glm53.conf"; [[ "glm-v110-start.sh" =~ $SCRIPT_RE && "/home/adam/prod-stop.sh" =~ $SCRIPT_RE ]] ) && ok "R  glm53.conf SCRIPT_RE sees glm-v110-start.sh and prod-stop.sh" || bad "R  glm53.conf misses production's scripts"; }
+[[ -e "$HERE/qwen38.conf" ]] && { ( . "$HERE/qwen38.conf"; [[ "bash /home/adam/qwen6-start-prod.sh" =~ $SCRIPT_RE && "bash zab_rm.sh x" =~ $SCRIPT_RE ]] ) && ok "R  qwen38.conf SCRIPT_RE sees qwen6-start-prod.sh and zab_rm.sh" || bad "R  qwen38.conf misses them"; }
+
+# ---- the evidence logger ------------------------------------------------------------------------------------------
+reset; mkdir -p "$H0/.fake"; d=$(date -u +%Y-%m-%d)
+{ for i in 1 2 3; do
+    echo "${d}T10:00:0${i}.000000001Z [tensorfold] 192.168.99.111 \"GET /health HTTP/1.1\" 200 -"
+    echo "${d}T10:00:0${i}.000000002Z [tensorfold] 192.168.99.111 \"GET /metrics HTTP/1.1\" 200 -"
+    echo "${d}T10:00:0${i}.000000003Z [tensorfold] 192.168.99.111 \"GET /v1/models HTTP/1.1\" 200 -"
+    echo "${d}T10:00:0${i}.000000004Z info: prompt cache: 8351$i tokens, resumed"
+  done
+  echo "${d}T10:00:09.000000005Z [tensorfold] 192.168.99.111 \"POST /v1/chat/completions HTTP/1.1\" 200 -"; } > "$H0/.fake/log"
+setc head "srv running prod:img"
+printf 'MemTotal: 129732608 kB\nMemAvailable: 3145728 kB\n' > "$T/meminfo"
+( exec env HOME="$H0" ROW_S=2 SAMPLE_S=1 PROC_MEMINFO="$T/meminfo" setsid bash "$HERE/serve-evidence.sh" "$T/test.conf" 0 ) > "$T/ev.log" 2>&1 &
+p=$!; sleep 5.5; kill -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
+rl="$H0/mock-logs/rank0-${d//-/}.log"; mt="$H0/mock-logs/mem-$(date -u +%Y%m%d).tsv"
+[[ -s "$rl" ]] && ! grep -q 'GET /' "$rl" && [[ $(grep -c 'prompt cache' "$rl") == 3 ]] && grep -q 'POST /v1/chat' "$rl" &&
+  ok "E1 rank log keeps the 4 real lines and drops all 9 probe lines" || { bad "E1 rank log"; cat "$rl" 2>/dev/null | head; }
+rows=$(tail -n +2 "$mt" 2>/dev/null | wc -l); cols=$(tail -1 "$mt" 2>/dev/null | awk -F'\t' '{print NF}')
+(( rows >= 1 )) && [[ "$(head -1 "$mt" | awk -F'\t' '{print NF}')" == 11 && "$cols" == 11 ]] && tail -1 "$mt" | grep -qP '\t3072\t3072\trunning\t' &&
+  ok "E2 mem tsv: $rows row(s) of 11 columns, MemAvailable 3072 MiB, state running ($(tail -1 "$mt" | tr '\t' ' '))" || { bad "E2 mem tsv"; cat "$mt" 2>/dev/null; }
+grep -q "ALERT MemAvailable 3072 MiB < 4 GiB" "$H0/mock-logs/ALERTS.log" 2>/dev/null && [[ $(grep -c ' ALERT ' "$H0/mock-logs/ALERTS.log") == 1 ]] &&
+  ok "E3 one low-memory ALERT with the top RSS list (rate-limited to 1 per 5 min)" || { bad "E3 alert"; cat "$H0/mock-logs/ALERTS.log" 2>/dev/null; }
+# a re-attach (new container, same log) must not duplicate lines: run it again from the saved --since point
+( exec env HOME="$H0" ROW_S=2 SAMPLE_S=1 PROC_MEMINFO="$T/meminfo" setsid bash "$HERE/serve-evidence.sh" "$T/test.conf" 0 ) > "$T/ev.log" 2>&1 &
+p=$!; sleep 2.5; kill -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
+[[ $(grep -c 'prompt cache' "$rl") == 3 && $(grep -c 'POST' "$rl") == 1 ]] && ok "E4 re-attach from .since adds no duplicate lines" || bad "E4 duplicates: $(wc -l < "$rl") lines"
+
+echo; echo "$pass passed, $fail failed"
+(( fail == 0 ))
