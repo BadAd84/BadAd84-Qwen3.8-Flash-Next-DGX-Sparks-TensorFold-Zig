@@ -32,6 +32,14 @@ PROD_ENV_FILE=$BOX/prod-env.txt
 mkdir -p "$OUT"
 LOG=$OUT/run.log
 log() { echo "$*" >> "$LOG"; }
+# The lane's launcher: the widened-filter deployment (upstream/recipe-launcher-tf-env, filter
+# ^(TENSORFOLD|TF_)_, proved boot-identical by docs/receipts/LauncherAB/). The knob lane used to boot
+# through the pristine recipe at ~/work/lanes/rpr/recipe, whose ^(TENSORFOLD|TF_FLASHNEXT)_ filter
+# silently dropped bare TF_* overrides - TF_CACHE_EVICT and TF_SHARED_PRICE_LOG never reached the
+# container and the 2026-11-20 windows measured the control twice (OTS-589 re-check, OTS-597 0a).
+RECIPE_DIR=${RECIPE_DIR:-$HOME/qwen-zig}
+# OTS-597 0b: the harness copy of the delivery guard; a dropped switch fails the boot and the analysis.
+GUARD=$(dirname "$SELF")/knob_env_guard.py
 PLAN=$BOX/plans/$WINDOW.tsv
 [ -f "$PLAN" ] || { echo "no plan $PLAN" >&2; exit 1; }
 
@@ -62,7 +70,7 @@ gets() {
 }
 foreign() { sed -n 's/.*nonlocal=\([0-9][0-9]*\).*/\1/p' "$1/gets.txt" 2>/dev/null | awk '{s+=$1} END{print s+0}'; }
 restore() {
-  ( cd "$HOME/work/lanes/rpr/recipe" && ./stop.sh ) >> "$LOG" 2>&1 || true
+  ( cd "$RECIPE_DIR" && ./stop.sh ) >> "$LOG" 2>&1 || true
   ( env LOCK_HOLDER=0 "$HOME/qwen6-start-prod.sh" </dev/null ) > "$OUT/prod.out" 2>&1
   local rc=$? code=000 i
   for i in $(seq 1 60); do
@@ -129,6 +137,9 @@ if [ "${DRY:-0}" = 1 ]; then
       else
         printf '%s\n' "${local_args[@]}" | grep -qx "$kv" && echo "  SET $kv ok" || echo "  SET $kv FAILED"
       fi
+      if [ -n "$(python3 "$GUARD" --old-filter-drops "$kv")" ]; then
+        echo "  FILTER $k: the pristine recipe's ^(TENSORFOLD|TF_FLASHNEXT)_ filter drops this name; boot via the widened launcher (RECIPE_DIR)"
+      fi
     done
   done < "$PLAN"
   echo "DRY arms $n"
@@ -141,7 +152,7 @@ if ! docker image inspect "tensorfold-qwen38:$MI" > /dev/null 2>&1; then log "IM
 log "IMAGE $MI $(docker image inspect -f '{{.Id}} created={{.Created}} kernels={{index .Config.Labels "tf.kernels"}}' "tensorfold-qwen38:$MI")"
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
-( cd "$HOME/work/lanes/rpr/recipe" && ./stop.sh ) >> "$LOG" 2>&1 || true
+( cd "$RECIPE_DIR" && ./stop.sh ) >> "$LOG" 2>&1 || true
 log "STOPPED the existing serve: :8888 $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/health); mem_avail $(memavail) GiB; gpu $(gpu)"
 
 rm -rf "$H" && mkdir -p "$H"
@@ -164,7 +175,7 @@ boot() { # dir image par ctx overrides extra...
   mem=$(memavail)
   { echo "gpu $(gpu)"; echo "mem_avail_gib $mem"; echo "ctx $ctx"; echo "par $par"; echo "overrides ${ovs:-none}"; } > "$d/boot_time.txt"
   t0=$(date +%s.%N)
-  ( cd "$HOME/work/lanes/rpr/recipe" && timeout 1800 env "${envs[@]}" PREPARE=0 IMAGE="tensorfold-qwen38:$img" \
+  ( cd "$RECIPE_DIR" && timeout 1800 env "${envs[@]}" PREPARE=0 IMAGE="tensorfold-qwen38:$img" \
       CHECKPOINT=nvfp4 VISION=0 TENSORFOLD_CUDA_KERNELS=native KV_DTYPE=bf16 PARALLEL="$par" CONTEXT="$ctx" \
       HOST=127.0.0.1 PORT=8080 MEM_CHECK=0 ./start.sh restart "$@" </dev/null ) > "$d/boot.log" 2>&1 || rc=$?
   t1=$(date +%s.%N)
@@ -174,6 +185,11 @@ boot() { # dir image par ctx overrides extra...
     docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CN" 2>/dev/null | grep -E '^(TF_|TENSORFOLD_)' | sort
     docker inspect -f '{{join .Config.Entrypoint " "}} | {{join .Config.Cmd " "}}' "$CN" 2>/dev/null
   } > "$d/env.txt"
+  if [ -n "$ovs" ] && ! python3 "$GUARD" --env-file "$d/env.txt" --overrides "$ovs" >> "$LOG" 2>&1; then
+    log "ENV-DROPPED ${d#$OUT/}: an override never reached the container (OTS-597 0b); failing the boot"
+    sed -i 's/^boot_rc .*/boot_rc 4/' "$d/boot_time.txt" # the artifact must not also carry the start's boot_rc 0
+    return 1
+  fi
   log "BOOT ${d#$OUT/} rc $rc ctx $ctx par $par ovs ${ovs:-none} wall $(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')s $(grep -aoE 'Server answered after [0-9]+s' "$d/boot.log" | head -1) $(date -Is) gpu $(gpu) mem_avail $(memavail)"
   log "MEMLINE ${d#$OUT/} $(docker logs "$CN" 2>&1 | grep -a -m1 -o 'model [0-9.]* GiB[^|]*' | cut -c1-300)"
   docker logs -t "$CN" > "$d/server-timed.log" 2>&1 || true
@@ -188,7 +204,7 @@ down() {
   local d=$1
   docker logs "$CN" > "$d/server.log" 2>&1 || true
   echo "final $(gets)" >> "$d/gets.txt"
-  ( cd "$HOME/work/lanes/rpr/recipe" && ./stop.sh ) >> "$LOG" 2>&1 || true
+  ( cd "$RECIPE_DIR" && ./stop.sh ) >> "$LOG" 2>&1 || true
   log "DOWN ${d#$OUT/} foreign $(foreign "$d") $(date -Is) gpu $(gpu)"
 }
 probe() { # dir name command...
@@ -204,13 +220,8 @@ probe() { # dir name command...
   log "PROBE ${d#$OUT/} $name rc $rc $(date -Is) gpu $(gpu)"
   return $rc
 }
-arm_ok() { # dir probe_rc -> 0 ok, 1 boot, 2 foreign requests, 3 probe rc
-  local d=$1 prc=${2:-0}
-  [ "$prc" = 0 ] || return 3
-  grep -q '^boot_rc 0' "$d/boot_time.txt" 2>/dev/null || return 1
-  [ "$(foreign "$d")" = 0 ] || return 2
-  return 0
-}
+# The arm verdict (arm_ok, run_arm), in their own file so the arm test can drive them with stubs.
+. "$(dirname "$SELF")/run_knobs_arm.sh"
 
 pass_a() { # dir par ctx
   local d=$1 par=$2 ctx=$3 prc=0
@@ -260,46 +271,6 @@ pass_d() { # dir
   probe "$d" conc_t0 python3 "$H/bench_concurrent.py" "$URL" "$MODEL" --tokens 256 --reps 3 \
     --levels 1,2,4 --alone --serial --temperatures 0 --label "$(basename "$d")" --output "$d/conc_t0.json" || prc=$?
   return $prc
-}
-
-run_arm() { # arm passes parA ctxA overrides
-  local arm=$1 passes=$2 parA=$3 ctxA=$4 ovs=$5 d=$OUT/$1
-  local st prc attempt sub
-  for attempt in 1 2; do
-    rm -rf "$d"
-    prc=0
-    st=0
-    case "$passes" in
-    *A*)
-      if boot "$d/a" "$MI" "$parA" "$ctxA" "$ovs"; then pass_a "$d/a" "$parA" "$ctxA" || prc=$?; else st=1; fi
-      down "$d/a"
-      arm_ok "$d/a" "$prc"; st=$?
-      ;;
-    esac
-    if [ "$st" = 0 ] && [[ "$passes" == *B* ]]; then
-      prc=0
-      if boot "$d/b" "$MI" 4 131072 "$ovs" --prompt-cache-gib 0; then pass_b "$d/b" "$d/a" || prc=$?; else st=1; fi
-      down "$d/b"
-      arm_ok "$d/b" "$prc"; st=$?
-    fi
-    if [ "$st" = 0 ] && [[ "$passes" == *P* ]]; then
-      prc=0
-      if boot "$d/p" "$MI" 1 131072 "$ovs" --prompt-cache-gib 0; then pass_p "$d/p" || prc=$?; else st=1; fi
-      down "$d/p"
-      arm_ok "$d/p" "$prc"; st=$?
-    fi
-    if [ "$st" = 0 ] && [[ "$passes" == *D* ]]; then
-      prc=0
-      if boot "$d/d" "$MI" 2 131072 "$ovs"; then pass_d "$d/d" || prc=$?; else st=1; fi
-      down "$d/d"
-      arm_ok "$d/d" "$prc"; st=$?
-    fi
-    [ "$st" = 0 ] && { log "ARM-OK $arm $(date -Is)"; return 0; }
-    log "ARM-RETRY $arm attempt $attempt status $st (1 boot, 2 foreign, 3 probe); rerunning on fresh boots"
-    mv "$d" "$d.rejected$attempt"
-  done
-  log "ARM-FAILED $arm after 2 attempts"
-  return 1
 }
 
 while IFS=$'\t' read -r arm passes parA ctxA ovs; do

@@ -1,0 +1,9 @@
+{
+  "prompt_tokens": 8602,
+  "cached_tokens": 0,
+  "completion_tokens": 16,
+  "ttft_s": 3.7149612689972855,
+  "elapsed_s": 4.090204436972272,
+  "token_sha256": "c4e39c99f74c1f960072504dee123e9c02b60f86747ff92fb4a1a8dc816c60d5",
+  "complete": true
+}

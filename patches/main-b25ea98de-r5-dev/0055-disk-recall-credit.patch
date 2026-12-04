@@ -1,0 +1,60 @@
+diff --git a/zig/src/core/prompt_cache_index_persistence_test.zig b/zig/src/core/prompt_cache_index_persistence_test.zig
+index e8cafc67b6..6412894a5e 100644
+--- a/zig/src/core/prompt_cache_index_persistence_test.zig
++++ b/zig/src/core/prompt_cache_index_persistence_test.zig
+@@ -159,6 +159,40 @@ test "snapshot index: row-file restart publishes exact spans and a byte-equal re
+     try oracle.check(&s);
+ }
+ 
++test "snapshot index: a disk recall that evicts a credited state counts the pick" {
++    var arena: std.heap.ArenaAllocator = .init(a);
++    defer arena.deinit();
++    var buf: [128]u8 = undefined;
++    const dir = try root(&buf, "rows-credit");
++    defer rmTree(dir);
++    var prompt: [1500]u32 = undefined;
++    rowPrompt(&prompt);
++    try seedRows(dir, arena.allocator(), &prompt);
++    var f: RowFake = .{ .gpa = a, .prompt = &prompt, .spans = &.{.{ 500, 600 }} };
++    const r = try rows.Rows.open(a, f.snapshots(), options(dir));
++    defer r.deinit();
++    var s = pc.Store.init(a, f.snapshots(), rules, 1 << 30);
++    defer s.deinit();
++    s.most = 2; // the recall's state needs a slot: one policy-selected eviction, of the credited other conversation
++    // another conversation's state, carrying resume credit: the one the recall must free
++    const other = [_]u32{ 2, 2, 2, 2, 9 };
++    f.at = other.len - 1; // keepBorn's lookahead: a state is at most the prompt minus one token
++    f.prompt = &other;
++    try std.testing.expect(s.keep(&other, other.len - 1, null, &.{}, &.{}));
++    s.entries.items[0].resume_credit = 2;
++    f.prompt = &prompt;
++    f.at = 200;
++    try std.testing.expect(s.keep(&prompt, 200, null, &.{}, f.spans)); // the shorter state the lookup resumes from
++    s.disk = r;
++    const plan = try s.begin(arena.allocator(), &prompt, 0, &.{}, &.{}, null, f.spans);
++    try std.testing.expectEqual(@as(u32, 1400), plan.from);
++    // rows_read's disk-recall eviction is a policy pick: counted under the policy and, with credit, credited
++    try std.testing.expectEqual(@as(u64, 1), s.counts.evicted);
++    try std.testing.expectEqual(@as(u64, 1), s.counts.evicted_by_policy[@backingInt(s.eviction)]);
++    try std.testing.expectEqual(@as(u64, 1), s.counts.credited_victims);
++    try oracle.check(&s);
++}
++
+ test "snapshot index: row recall unwinds metadata spans and either publication allocation" {
+     var arena: std.heap.ArenaAllocator = .init(a);
+     defer arena.deinit();
+diff --git a/zig/src/core/rows_read.zig b/zig/src/core/rows_read.zig
+index 129a86b220..eb94c162ef 100644
+--- a/zig/src/core/rows_read.zig
++++ b/zig/src/core/rows_read.zig
+@@ -136,7 +136,9 @@ fn attempt(s: *pc.Store, prompt: []const u32, born: u32, starts: []const u32, sp
+             trim(s.family.ptr, s.budget -| s.held -| bytes);
+             if (s.spare() < spare) continue;
+         }
+-        s.remove(@import("prompt_cache_others.zig").victim(s, have, prompt, born, bytes, 1) orelse return have);
++        const i = @import("prompt_cache_others.zig").victim(s, have, prompt, born, bytes, 1) orelse return have;
++        s.noteVictimPick(s.entries.items[i].resume_credit);
++        s.remove(i);
+         s.counts.evicted += 1;
+     }
+     const i = r.find(name) orelse return have; // a spill that made room went past the disk cap and took it

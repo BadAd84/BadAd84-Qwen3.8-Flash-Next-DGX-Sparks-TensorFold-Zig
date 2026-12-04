@@ -382,6 +382,18 @@ def main(argv=None):
     for b in boots:
         b["differs_by"] = sorted(set(b["env"]) ^ set(base_env))
 
+    # OTS-597 0b: a named switch the launcher dropped must fail the analysis, never yield a level
+    # verdict - the 2026-11-20 EVICT and PRICE arms carried differs_by [] and measured the control
+    # twice (OTS-589 re-check).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import knob_env_guard
+    for b in boots:
+        bad = knob_env_guard.uncovered(b.get("overrides"), b["differs_by"], base_env)
+        if bad:
+            sys.exit(f"knob-env-guard: arm {b['arm']} overrides {', '.join(bad)} never reached the "
+                     f"container (differs_by {b['differs_by']}); the window measured the control "
+                     f"twice - fix delivery and re-run, do not score it")
+
     summary = {
         "counts": counts,
         "window": a.window or os.path.basename(out.rstrip("/")),

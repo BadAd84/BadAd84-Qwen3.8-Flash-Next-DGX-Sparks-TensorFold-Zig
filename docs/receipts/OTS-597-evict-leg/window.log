@@ -1,0 +1,12 @@
+[2026-12-03T08:07:35+00:00] OPEN start
+[2026-12-03T08:07:35+00:00] OPEN lock before: '7: FLOCK  ADVISORY  WRITE 2171687 103:02:18912587 0 EOF;'
+[2026-12-03T08:07:35+00:00] OPEN production holder 2171687 (holding) - stopping production first
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-03T08:07:38+00:00] OPEN production stop rc 0
+[2026-12-03T08:07:46+00:00] OPEN lock free: ''
+[2026-12-03T08:07:48+00:00] OPEN window lock holder pid 2286405 pgid 2286405 waiters 'none' cmd qwen6-ots597-window-lock -o /home/adam/work/gpu.lock sleep 14400
+[2026-12-03T08:07:48+00:00] OPEN health after stop 000
+[2026-12-03T08:07:48+00:00] OPEN compute apps ''
+[2026-12-03T08:07:48+00:00] OPEN mem total=123 used=9 avail=114
+[2026-12-03T08:07:48+00:00] OPEN-DONE

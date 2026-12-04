@@ -1,0 +1,32 @@
+[
+  {
+    "prompt_tokens": 8673,
+    "cached_tokens": 0,
+    "completion_tokens": 16,
+    "ttft_s": 3.7490458259999286,
+    "elapsed_s": 4.001084480998543,
+    "token_sha256": "031d2805d14142db8124d0429733fe42ca42b8401ca4639ee65eb4a807c49d4d",
+    "complete": true,
+    "run": 0
+  },
+  {
+    "prompt_tokens": 8665,
+    "cached_tokens": 0,
+    "completion_tokens": 16,
+    "ttft_s": 3.5907551829986915,
+    "elapsed_s": 3.8199548319971655,
+    "token_sha256": "4c2f78d3fd1a68d288bed91aa4ca3afc7f20fd60b0a70381c03aa31a4002ba22",
+    "complete": true,
+    "run": 1
+  },
+  {
+    "prompt_tokens": 8630,
+    "cached_tokens": 0,
+    "completion_tokens": 14,
+    "ttft_s": 3.553475092001463,
+    "elapsed_s": 3.7564413879990752,
+    "token_sha256": "a8faa02811007bb131276cc17c7b7cfcf835ce5021db1ac9004c4e90ec36941c",
+    "complete": true,
+    "run": 2
+  }
+]

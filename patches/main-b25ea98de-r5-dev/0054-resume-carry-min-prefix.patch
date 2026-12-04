@@ -1,0 +1,353 @@
+diff --git a/zig/src/core/engine_status.zig b/zig/src/core/engine_status.zig
+index 0b8cd2794e..2b36434b22 100644
+--- a/zig/src/core/engine_status.zig
++++ b/zig/src/core/engine_status.zig
+@@ -60,6 +60,8 @@ pub const Status = struct {
+         evicted: u64 = 0,
+         /// Victims the store chose, per eviction policy (`eviction_policy_names`'s order).
+         evicted_by_policy: [2]u64 = @splat(0),
++        /// Victims that carried resume credit when picked: the credit's own effect, visible to a leg's `/stats`.
++        credited_victims: u64 = 0,
+         refused: u64 = 0,
+         failed: u64 = 0,
+         budget_bytes: u64 = 0,
+@@ -80,6 +82,7 @@ pub const Status = struct {
+             last_access_ms: i64 = 0,
+             created_at_ms: i64 = 0,
+             hits: u64 = 0,
++            credit: u8 = 0, // the entry's bounded resume credit (decayed_resume's policy metadata)
+         };
+     };
+     pub const DiskCache = struct {
+diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
+index f6bb3402ee..02def44264 100644
+--- a/zig/src/core/prompt_cache.zig
++++ b/zig/src/core/prompt_cache.zig
+@@ -106,7 +106,7 @@ pub const Entry = struct {
+     ext: std.ArrayList(*Entry) = .empty, // live extensions born no earlier
+     own: []u32 = &.{}, // the kept prompt's one copy, which `tokens` and at first `last` slice (empty: they own theirs)
+ };
+-pub const Counts = struct { hits: u64 = 0, misses: u64 = 0, kept: u64 = 0, evicted: u64 = 0, evicted_by_policy: [2]u64 = @splat(0), refused: u64 = 0, failed: u64 = 0, trimmed: u64 = 0 };
++pub const Counts = struct { hits: u64 = 0, misses: u64 = 0, kept: u64 = 0, evicted: u64 = 0, evicted_by_policy: [2]u64 = @splat(0), credited_victims: u64 = 0, refused: u64 = 0, failed: u64 = 0, trimmed: u64 = 0 };
+ /// `Counts.evicted_by_policy`'s names in order: `prompt_cache_decay.Policy`'s fields.
+ pub const eviction_policy_names = [_][]const u8{ "main", "decayed_resume" };
+ pub const RestoreDetails = @import("prompt_cache_restore.zig").Details;
+@@ -242,9 +242,10 @@ pub const Store = struct {
+             const skip = for (s.entries.items) |e| {
+                 if (restoring != null and e.saved == restoring.?) break e;
+             } else null;
+-            s.remove(s.victimBut(skip, prompt, @intCast(prompt.len)) orelse return false);
++            const i = s.victimBut(skip, prompt, @intCast(prompt.len)) orelse return false;
++            s.noteVictimPick(s.entries.items[i].resume_credit);
++            s.remove(i);
+             s.counts.evicted += 1;
+-            s.noteVictimPick();
+         }
+         return true;
+     }
+@@ -525,9 +526,10 @@ pub const Store = struct {
+         if (!modes.equal(&.{}, spans, m.at)) return have; // the request decodes rows the learned prompt pass prefilled
+         const bytes = s.family.vtable.bytes(s.family.ptr, m.at);
+         while (bytes <= s.budget and (s.held + s.spare() + bytes > s.budget or s.entries.items.len >= s.most)) {
+-            s.remove(others.victim(s, have, prompt, born, bytes, 1) orelse return have);
++            const i = others.victim(s, have, prompt, born, bytes, 1) orelse return have;
++            s.noteVictimPick(s.entries.items[i].resume_credit);
++            s.remove(i);
+             s.counts.evicted += 1;
+-            s.noteVictimPick();
+         }
+         if (bytes > s.budget) return have;
+         const e = s.gpa.create(Entry) catch return have;
+@@ -570,9 +572,10 @@ pub const Store = struct {
+     pub const victimBut = policy.victimBut;
+     pub const victimMain = policy.victimMain;
+ 
+-    /// A victim the store chose: counted under the eviction policy that picked it (OTS-597's engagement counter).
+-    pub fn noteVictimPick(s: *Store) void {
++    /// A victim the store chose: counted under the picking policy, and credited when it carried resume credit.
++    pub fn noteVictimPick(s: *Store, credit: u2) void {
+         s.counts.evicted_by_policy[@backingInt(s.eviction)] += 1;
++        if (credit > 0) s.counts.credited_victims += 1;
+     }
+     const extended = policy.extended;
+ };
+diff --git a/zig/src/core/prompt_cache_decay.zig b/zig/src/core/prompt_cache_decay.zig
+index d9e01371e3..4a4fd6007a 100644
+--- a/zig/src/core/prompt_cache_decay.zig
++++ b/zig/src/core/prompt_cache_decay.zig
+@@ -16,7 +16,11 @@ pub fn fromEnv() Policy {
+ pub fn resumed(s: *pc.Store, e: *pc.Entry) void {
+     if (s.eviction != .decayed_resume) return;
+     e.resume_credit = @min(@as(u3, e.resume_credit) + 1, 2);
+-    s.resume_carry = if (e.shared) .{} else .{ .key = pc.Store.sharedKey(e.tokens), .n = e.tokens.len, .at = e.at, .resumes = e.resume_credit };
++    // A state shorter than min_gap is a cut inside one kept span, not a conversation prefix: no carry (OTS-597).
++    s.resume_carry = if (e.shared or e.tokens.len < s.rules.min_gap)
++        .{}
++    else
++        .{ .key = pc.Store.sharedKey(e.tokens), .n = e.tokens.len, .at = e.at, .resumes = e.resume_credit };
+ }
+ 
+ pub fn kept(s: *pc.Store, e: *pc.Entry, prompt: []const u32) void {
+diff --git a/zig/src/core/prompt_cache_decay_test.zig b/zig/src/core/prompt_cache_decay_test.zig
+index 7724c321a3..3e9a0694bf 100644
+--- a/zig/src/core/prompt_cache_decay_test.zig
++++ b/zig/src/core/prompt_cache_decay_test.zig
+@@ -103,3 +103,138 @@ test "a state resumed under decayed_resume earns its credit; main's resumes give
+     const v = s.victimBut(null, &b_conv, @intCast(b_conv.len));
+     try std.testing.expect(v != null); // a victim exists; which one is the oversubscription test's
+ }
++
++// OTS-597's leg shape: every request resumes one 2-token template prefix, so kept() credited every conversation alike.
++const template = [_]u32{ 1, 2 };
++const chat_a = [_]u32{ 1, 2, 3, 3, 3, 3, 3, 3 };
++const chat_b = [_]u32{ 1, 2, 4, 4, 4, 4, 4, 4 };
++const chat_c = [_]u32{ 1, 2, 5, 5, 5, 5, 5, 5 };
++const chat_probe = [_]u32{ 6, 6, 6, 6, 6, 6, 6, 6 }; // no kept state lies on its token path
++
++fn chatStore(f: *Fake, s: *Store) !void {
++    f.at = 2;
++    try std.testing.expect(s.keep(&template, 2, null, &.{}, &.{}));
++    for ([_]*const [8]u32{ &chat_a, &chat_b, &chat_c }) |conv| {
++        const l = try s.lookup(std.testing.allocator, conv, @intCast(conv.len), &.{}, &.{}, &.{});
++        try std.testing.expect(l.entry != null); // the template state every request resumes
++        s.resumed(l.entry.?, conv, true);
++        f.at = 8;
++        try std.testing.expect(s.keep(conv, 8, null, &.{}, &.{}));
++    }
++}
++
++test "a resumed 2-token template prefix credits no conversation (OTS-597 leg shape)" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .min_prompt = 0 }, 1 << 20);
++    defer s.deinit();
++    s.eviction = .decayed_resume;
++    try chatStore(&f, &s);
++
++    // No state is credited, so decayed_resume picks exactly main's victim: the oldest conversation.
++    s.eviction = .main;
++    const vm = s.victimBut(null, &chat_probe, @intCast(chat_probe.len)).?;
++    s.eviction = .decayed_resume;
++    const vd = s.victimBut(null, &chat_probe, @intCast(chat_probe.len)).?;
++    try std.testing.expectEqual(vm, vd);
++    try std.testing.expectEqual(@as(u32, 8), s.entries.items[vd].at);
++
++    // The template state still earns its own credit; its carry stops at min_gap, the store's kept-state spacing.
++    var credits: [3]u2 = undefined;
++    var n: usize = 0;
++    var template_credit: u2 = 0;
++    for (s.entries.items) |e| {
++        if (e.at == 2) template_credit = e.resume_credit;
++        if (e.at == 8) {
++            credits[n] = e.resume_credit;
++            n += 1;
++        }
++    }
++    try std.testing.expectEqual(@as(usize, 3), n);
++    try std.testing.expectEqual(@as(u2, 2), template_credit);
++    try std.testing.expectEqualSlices(u2, &.{ 0, 0, 0 }, &credits);
++}
++
++fn longConv(comptime len: usize, comptime tag: u32) [len]u32 {
++    var out: [len]u32 = undefined;
++    out[0] = 1;
++    out[1] = 2;
++    for (out[2..], 2..) |*x, i| x.* = tag + @as(u32, @intCast(i));
++    return out;
++}
++
++test "a resume shorter than min_gap carries nothing; one at min_gap does" {
++    const gpa = std.testing.allocator;
++    const short = longConv(255, 3000);
++    const long = longConv(256, 3000);
++    const next_short = longConv(271, 3000);
++    const next_long = longConv(272, 3000);
++
++    var fs: Fake = .{ .gpa = gpa };
++    var ss = Store.init(gpa, fs.snapshots(), .{ .min_prompt = 0 }, 1 << 20);
++    defer ss.deinit();
++    ss.eviction = .decayed_resume;
++    fs.at = 255;
++    try std.testing.expect(ss.keep(&short, 255, null, &.{}, &.{}));
++    var l = try ss.lookup(gpa, &next_short, @intCast(next_short.len), &.{}, &.{}, &.{});
++    ss.resumed(l.entry.?, &next_short, true);
++    l = try ss.lookup(gpa, &next_short, @intCast(next_short.len), &.{}, &.{}, &.{});
++    ss.resumed(l.entry.?, &next_short, true);
++    fs.at = 271;
++    try std.testing.expect(ss.keep(&next_short, 271, null, &.{}, &.{}));
++    var short_credit: u2 = 0;
++    for (ss.entries.items) |e| {
++        if (e.at == 271) short_credit = e.resume_credit;
++    }
++    try std.testing.expectEqual(@as(u2, 0), short_credit);
++
++    var fl: Fake = .{ .gpa = gpa };
++    var sl = Store.init(gpa, fl.snapshots(), .{ .min_prompt = 0 }, 1 << 20);
++    defer sl.deinit();
++    sl.eviction = .decayed_resume;
++    fl.at = 256;
++    try std.testing.expect(sl.keep(&long, 256, null, &.{}, &.{}));
++    l = try sl.lookup(gpa, &next_long, @intCast(next_long.len), &.{}, &.{}, &.{});
++    sl.resumed(l.entry.?, &next_long, true);
++    l = try sl.lookup(gpa, &next_long, @intCast(next_long.len), &.{}, &.{}, &.{});
++    sl.resumed(l.entry.?, &next_long, true);
++    fl.at = 272;
++    try std.testing.expect(sl.keep(&next_long, 272, null, &.{}, &.{}));
++    var long_credit: u2 = 0;
++    for (sl.entries.items) |e| {
++        if (e.at == 272) long_credit = e.resume_credit;
++    }
++    try std.testing.expectEqual(@as(u2, 2), long_credit);
++}
++
++test "a conversation resumed at min_gap keeps its state where main evicts it" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .min_prompt = 0 }, 1 << 20);
++    defer s.deinit();
++    s.eviction = .decayed_resume;
++    const a256 = longConv(256, 3000);
++    const a_next = longConv(272, 3000);
++    const b272 = longConv(272, 4000);
++    const c272 = longConv(272, 5000);
++    const probe = longConv(272, 6000); // no kept state lies on its token path
++
++    f.at = 256;
++    try std.testing.expect(s.keep(&a256, 256, null, &.{}, &.{}));
++    var l = try s.lookup(gpa, &a_next, @intCast(a_next.len), &.{}, &.{}, &.{});
++    try std.testing.expect(l.entry != null);
++    s.resumed(l.entry.?, &a_next, true);
++    l = try s.lookup(gpa, &a_next, @intCast(a_next.len), &.{}, &.{}, &.{});
++    s.resumed(l.entry.?, &a_next, true); // two resumes lift A's own credit to its u2 cap of 2
++    f.at = 272;
++    try std.testing.expect(s.keep(&b272, 272, null, &.{}, &.{}));
++    try std.testing.expect(s.keep(&c272, 272, null, &.{}, &.{}));
++    s.clock += 40;
++
++    s.eviction = .main;
++    const vm = s.entries.items[s.victimBut(null, &probe, @intCast(probe.len)).?];
++    try std.testing.expectEqual(@as(u32, 3002), vm.tokens[2]); // A goes under main
++    s.eviction = .decayed_resume;
++    const vd = s.entries.items[s.victimBut(null, &probe, @intCast(probe.len)).?];
++    try std.testing.expectEqual(@as(u32, 4002), vd.tokens[2]); // B goes: A's credit keeps it
++}
+diff --git a/zig/src/core/prompt_cache_keep.zig b/zig/src/core/prompt_cache_keep.zig
+index 79854e66c1..2954755991 100644
+--- a/zig/src/core/prompt_cache_keep.zig
++++ b/zig/src/core/prompt_cache_keep.zig
+@@ -64,12 +64,13 @@ pub fn keepBorn(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*any
+             if (s.family.vtable.trim) |f| f(s.family.ptr, limit -| s.held -| bytes); // trim unusable spare first
+             if (s.spare() < free_) continue;
+         }
+-        s.remove(others.victim(s, null, prompt, born, bytes, 1) orelse {
++        const i = others.victim(s, null, prompt, born, bytes, 1) orelse {
+             s.ring.note(prompt[0..n], at, .not_kept);
+             return if (s.keep_others) others.refuse(s, at, bytes) else s.fail(at, error.CacheBorrowed);
+-        });
++        };
++        s.noteVictimPick(s.entries.items[i].resume_credit);
++        s.remove(i);
+         s.counts.evicted += 1;
+-        s.noteVictimPick();
+     }
+     if (bytes > limit or slots == 0) {
+         s.ring.note(prompt[0..n], at, .not_kept);
+diff --git a/zig/src/core/prompt_cache_report.zig b/zig/src/core/prompt_cache_report.zig
+index 4689992c85..80c9718814 100644
+--- a/zig/src/core/prompt_cache_report.zig
++++ b/zig/src/core/prompt_cache_report.zig
+@@ -34,10 +34,10 @@ pub fn renderAt(s: *pc.Store, prompt: usize, from: u32, kept: u64, now: i96, buf
+         state.holding = true;
+         state.warned_at = now;
+         if (reminder) return .{ .level = .warning, .text = "prompt cache: memory pressure still prevents new prompt states" };
+-        return .{ .level = .warning, .text = try std.fmt.bufPrint(buf, summary ++ "; memory pressure: new prompt states are not kept", .{ prompt, from, kept, s.entries.items.len, s.held >> 20, s.spare() >> 20, s.budget >> 20, s.counts.hits, s.counts.misses, s.counts.evicted, s.counts.refused, s.counts.failed, s.counts.trimmed, s.counts.evicted_by_policy[0], s.counts.evicted_by_policy[1] }) };
++        return .{ .level = .warning, .text = try std.fmt.bufPrint(buf, summary ++ "; memory pressure: new prompt states are not kept", .{ prompt, from, kept, s.entries.items.len, s.held >> 20, s.spare() >> 20, s.budget >> 20, s.counts.hits, s.counts.misses, s.counts.evicted, s.counts.refused, s.counts.failed, s.counts.trimmed, s.counts.evicted_by_policy[0], s.counts.evicted_by_policy[1], s.counts.credited_victims }) };
+     }
+     state.holding = s.hold;
+-    return .{ .level = .info, .text = try std.fmt.bufPrint(buf, summary, .{ prompt, from, kept, s.entries.items.len, s.held >> 20, s.spare() >> 20, s.budget >> 20, s.counts.hits, s.counts.misses, s.counts.evicted, s.counts.refused, s.counts.failed, s.counts.trimmed, s.counts.evicted_by_policy[0], s.counts.evicted_by_policy[1] }) };
++    return .{ .level = .info, .text = try std.fmt.bufPrint(buf, summary, .{ prompt, from, kept, s.entries.items.len, s.held >> 20, s.spare() >> 20, s.budget >> 20, s.counts.hits, s.counts.misses, s.counts.evicted, s.counts.refused, s.counts.failed, s.counts.trimmed, s.counts.evicted_by_policy[0], s.counts.evicted_by_policy[1], s.counts.credited_victims }) };
+ }
+ 
+-const summary = "prompt cache: {d} tokens, resumed at {d}, kept {d}; {d} states, {d} MiB and {d} MiB spare of {d} MiB (hits {d}, misses {d}, evicted {d}, refused {d}, failed {d}, trimmed {d}; victims: main {d}, decayed_resume {d})";
++const summary = "prompt cache: {d} tokens, resumed at {d}, kept {d}; {d} states, {d} MiB and {d} MiB spare of {d} MiB (hits {d}, misses {d}, evicted {d}, refused {d}, failed {d}, trimmed {d}; victims: main {d}, decayed_resume {d}, credited {d})";
+diff --git a/zig/src/core/prompt_cache_reserve.zig b/zig/src/core/prompt_cache_reserve.zig
+index b0c829be85..6fb55daf04 100644
+--- a/zig/src/core/prompt_cache_reserve.zig
++++ b/zig/src/core/prompt_cache_reserve.zig
+@@ -116,9 +116,9 @@ pub fn reserve(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, m
+     };
+     while (s.held + need > s.budget or s.entries.items.len + @min(new, s.most) > s.most) {
+         const i = others.victim(s, from, prompt, born, need, @min(new, s.most)) orelse return;
++        s.noteVictimPick(s.entries.items[i].resume_credit);
+         s.remove(i);
+         s.counts.evicted += 1;
+-        s.noteVictimPick();
+     }
+ }
+ 
+@@ -150,9 +150,9 @@ fn reserveOne(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, pl
+         const i = others.victim(s, from, prompt, born, need, @intCast(new_slots)) orelse return;
+         bytes += s.entries.items[i].bytes;
+         slots += 1;
++        s.noteVictimPick(s.entries.items[i].resume_credit);
+         s.remove(i);
+         s.counts.evicted += 1;
+-        s.noteVictimPick();
+     }
+ }
+ 
+diff --git a/zig/src/core/prompt_cache_shed.zig b/zig/src/core/prompt_cache_shed.zig
+index 4f2f53c65c..740234d79d 100644
+--- a/zig/src/core/prompt_cache_shed.zig
++++ b/zig/src/core/prompt_cache_shed.zig
+@@ -7,9 +7,9 @@ pub fn shed(s: *pc.Store, mark: u64) bool {
+     var went = false;
+     if (s.held > mark) if (s.victimBut(null, &.{}, 0)) |i| {
+         s.entries.items[i].removed_as = .shed;
++        s.noteVictimPick(s.entries.items[i].resume_credit);
+         s.remove(i);
+         s.counts.evicted += 1;
+-        s.noteVictimPick();
+         went = true;
+     };
+     const room = mark -| s.held;
+diff --git a/zig/src/core/prompt_cache_status.zig b/zig/src/core/prompt_cache_status.zig
+index abaef4523a..a5da8078f9 100644
+--- a/zig/src/core/prompt_cache_status.zig
++++ b/zig/src/core/prompt_cache_status.zig
+@@ -55,6 +55,7 @@ pub fn PromptCache(s: *const pc.Store) status.PromptCache {
+         .kept = s.counts.kept,
+         .evicted = s.counts.evicted,
+         .evicted_by_policy = s.counts.evicted_by_policy,
++        .credited_victims = s.counts.credited_victims,
+         .refused = s.counts.refused,
+         .failed = s.counts.failed,
+         .budget_bytes = s.budget,
+@@ -79,6 +80,7 @@ pub fn PromptCache(s: *const pc.Store) status.PromptCache {
+             .last_access_ms = e.seen.last_ms,
+             .created_at_ms = e.seen.created_ms,
+             .hits = e.seen.hits,
++            .credit = e.resume_credit,
+         };
+     }
+     return out;
+diff --git a/zig/src/server/stats_snapshot.zig b/zig/src/server/stats_snapshot.zig
+index 6a1f12c1f5..5a730eeb58 100644
+--- a/zig/src/server/stats_snapshot.zig
++++ b/zig/src/server/stats_snapshot.zig
+@@ -73,6 +73,7 @@ fn promptCacheValue(a: Allocator, c: api.Status.PromptCache) Allocator.Error!Val
+     for (@TypeOf(c).eviction_policy_names, c.evicted_by_policy) |pname, v|
+         try evictions.put(a, pname, try json.intValue(a, v));
+     try o.put(a, "evictions_by_policy", .{ .object = evictions });
++    try o.put(a, "credited_victims", try json.intValue(a, c.credited_victims));
+     try o.put(a, "refused", try json.intValue(a, c.refused));
+     try o.put(a, "failed", try json.intValue(a, c.failed));
+     try o.put(a, "last_access_ms", try json.intValue(a, c.last_access_ms));
+@@ -89,6 +90,7 @@ fn promptCacheValue(a: Allocator, c: api.Status.PromptCache) Allocator.Error!Val
+         try entry.put(a, "last_access_ms", try json.intValue(a, e.last_access_ms));
+         try entry.put(a, "created_at_ms", try json.intValue(a, e.created_at_ms));
+         try entry.put(a, "hits", try json.intValue(a, e.hits));
++        try entry.put(a, "credit", try json.intValue(a, e.credit));
+         list.array[i] = .{ .object = entry };
+     }
+     try o.put(a, "entries", list);

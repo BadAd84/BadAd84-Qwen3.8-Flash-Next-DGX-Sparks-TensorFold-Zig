@@ -1,0 +1,92 @@
+
+
+  Mia's TensorFold Start Script
+  nvidia/Qwen3.8-Flash-Next-FP4-Local · 1 at once · 131072-token window · bf16 KV · vision off · drafts MTP · port 8080
+
+[1/5] Setup: image and checkpoint
+[start.sh] Ready: tensorfold-qwen38:ots632l4-evict (patches da5e32ac724a) and nvidia/Qwen3.8-Flash-Next-FP4-Local
+[2/5] Checks: arguments, previous server, port, memory
+[start.sh] Arguments OK, port 8080 free, 115 GiB memory available (this window needs ~105 at start)
+[3/5] Launch: container qwen38-flash-next-tf
+[start.sh] tensorfold-native serve /root/.cache/huggingface/hub/models--nvidia--Qwen3.8-Flash-Next-FP4-Local/snapshots/b9ce18a6887e18c089fdea8509a33e63429a3300 --name Qwen3.8-Flash-Next --host 127.0.0.1 --port 8080 --context 131072 --parallel 1 --max-tokens 32768 --temperature 1.0 --top-p 0.95 --top-k 20 --thinking --kv-cache bf16 --dashboard --prompt-cache-gib 4
+[4/5] Loading: ~81 GiB of weights (the FP8 n-gram table included)
+  │ GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+  │ and the Product-Specific Terms for NVIDIA AI Products
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+  │ info: flashnext: rank 1/1 loaded layer 1/48
+  │ info: flashnext: rank 1/1 loaded layer 2/48
+  │ info: flashnext: rank 1/1 loaded layer 3/48
+  │ info: flashnext: rank 1/1 loaded layer 4/48
+  │ info: flashnext: rank 1/1 loaded layer 5/48
+  │ info: flashnext: rank 1/1 loaded layer 6/48
+  │ info: flashnext: rank 1/1 loaded layer 7/48
+  │ info: flashnext: rank 1/1 loaded layer 8/48
+  │ info: flashnext: rank 1/1 loaded layer 9/48
+  │ info: flashnext: rank 1/1 loaded layer 10/48
+  │ info: flashnext: rank 1/1 loaded layer 11/48
+  │ info: flashnext: rank 1/1 loaded layer 12/48
+  │ info: flashnext: rank 1/1 loaded layer 13/48
+  │ info: flashnext: rank 1/1 loaded layer 14/48
+  │ info: flashnext: rank 1/1 loaded layer 15/48
+  ⋯ 15s elapsed, 25.5 GiB on the GPU (85 GiB free)
+  │ info: flashnext: rank 1/1 loaded layer 16/48
+  │ info: flashnext: rank 1/1 loaded layer 17/48
+  │ info: flashnext: rank 1/1 loaded layer 18/48
+  │ info: flashnext: rank 1/1 loaded layer 19/48
+  │ info: flashnext: rank 1/1 loaded layer 20/48
+  │ info: flashnext: rank 1/1 loaded layer 21/48
+  │ info: flashnext: rank 1/1 loaded layer 22/48
+  │ info: flashnext: rank 1/1 loaded layer 23/48
+  │ info: flashnext: rank 1/1 loaded layer 24/48
+  │ info: flashnext: rank 1/1 loaded layer 25/48
+  │ info: flashnext: rank 1/1 loaded layer 26/48
+  │ info: flashnext: rank 1/1 loaded layer 27/48
+  │ info: flashnext: rank 1/1 loaded layer 28/48
+  │ info: flashnext: rank 1/1 loaded layer 29/48
+  │ info: flashnext: rank 1/1 loaded layer 30/48
+  │ info: flashnext: rank 1/1 loaded layer 31/48
+  │ info: flashnext: rank 1/1 loaded layer 32/48
+  │ info: flashnext: rank 1/1 loaded layer 33/48
+  │ info: flashnext: rank 1/1 loaded layer 34/48
+  │ info: flashnext: rank 1/1 loaded layer 35/48
+  │ info: flashnext: rank 1/1 loaded layer 36/48
+  │ info: flashnext: rank 1/1 loaded layer 37/48
+  │ info: flashnext: rank 1/1 loaded layer 38/48
+  │ info: flashnext: rank 1/1 loaded layer 39/48
+  │ info: flashnext: rank 1/1 loaded layer 40/48
+  │ info: flashnext: rank 1/1 loaded layer 41/48
+  │ info: flashnext: rank 1/1 loaded layer 42/48
+  ⋯ 30s elapsed, 62.6 GiB on the GPU (46 GiB free)
+  │ info: flashnext: rank 1/1 loaded layer 43/48
+  │ info: flashnext: rank 1/1 loaded layer 44/48
+  │ info: flashnext: rank 1/1 loaded layer 45/48
+  │ info: flashnext: rank 1/1 loaded layer 46/48
+  │ info: flashnext: rank 1/1 loaded layer 47/48
+  │ info: flashnext: rank 1/1 loaded layer 48/48
+  │ info: int4 kernels: prompt gate/up int4_prompt_kernel, lm_head 32-row items past 16 rows
+  │ info: flashnext: read-outs in 12 bits: 194 matrices, 1.07 GB beside their rows (76.2% of them), 99304 escapes
+  │ info: flashnext: prompt passes of 8192 rows, 3072 while another stream decodes
+  │ info: shared expert: forked before the router in decode windows of at most 6 rows (TF_FLASHNEXT_SHARED_EARLY_ROWS)
+  │ info: copy policy: miss first, ramp double, shared rounds first width, resync off
+  │ warning: libtfgrammar.so is required for structured output and required tool calls (HTTP 400 when missing); restore the matching release archive's lib/ directory or run zig build grammar -Dxgrammar=DIR; prepare DIR with git clone --branch v0.2.8 --recurse-submodules https://github.com/mlc-ai/xgrammar
+  │ [tensorfold] chat template: the checkpoint's
+  │ [tensorfold] open-file limit raised: soft 1024 -> 524288
+  │ [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 76.93 GiB; 1 stream at once, 4.23 GiB each at a 131072-token window, of 24.8 GiB left after a 10.0 GiB reserve; prompts in passes of up to 8192 rows, a 4.0 GiB prompt cache; own glue kernels
+  │ [tensorfold] profile: stable; registered overrides: TF_CACHE_EVICT=decayed_resume (experimental, env)
+  │ [tensorfold] serving Qwen3.8-Flash-Next at http://127.0.0.1:8080/v1 (sampling: temperature 1.0, top_k 20, top_p 0.95; drafts: MTP + copies; context: 131072; loaded in 36.3s)
+  │ [tensorfold] thinking on (the chat template's default): replies reason in reasoning_content before the answer in content, and max_tokens counts both. --no-thinking turns it off; a request can send chat_template_kwargs {"enable_thinking": false}
+[start.sh] Server answered after 40s
+[5/5] Smoke test: one chat completion
+[start.sh] OK: 'OK', 2 tokens
+
+  ✔ Qwen3.8-Flash-Next is now LIVE! on port 8080
+
+    API      http://127.0.0.1:8080/v1   (model: Qwen3.8-Flash-Next)
+    Loaded   in 40s · 115 GiB was free
+    Model    nvidia/Qwen3.8-Flash-Next-FP4-Local @ b9ce18a6 (NVIDIA FP4 QAD: NVFP4 experts, MXFP8)
+    Window   131072 tokens · 1 at once · bf16 KV · drafts MTP
+    Logs     docker logs -f qwen38-flash-next-tf
+    Restart  ./start.sh restart
+    Stop     ./stop.sh
+

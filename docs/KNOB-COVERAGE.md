@@ -75,9 +75,9 @@ launcher switch, and `TF_FLASHNEXT_KV_PAGES` is the series' page pool.
 
 | setting | scope | dev.env | verdict | class | evidence (record and cell) | read site, and speed effect |
 | --- | --- | --- | --- | --- | --- | --- |
-| `TF_CACHE_EVICT` | common | explicit default | **MEASURED-LEVEL** | cache/memory plan | `docs/receipts/KnobTest/VERDICTS.md` (the resumed conversation kept its snapshot under both policies, A3 TTFT level) and `docs/receipts/KnobTest/RESULT.md` window 3 (EVICT decode level; no victim on our trace) | `zig/src/core/prompt_cache_decay.zig:13` reads the policy; qwen4_exp is in cuda_cache (`core/profile.zig:141`) |
+| `TF_CACHE_EVICT` | common | explicit default | **MECHANISM PROVEN (OTS-597 leg 2 with 0054; speed on real traffic not measured, default stays `main`)** | cache/memory plan | the 2026-11-20 KnobTest never delivered the name (both EVICT boots carried `differs_by: []` - it sits outside the recipe launcher's `^(TENSORFOLD|TF_FLASHNEXT)_` forward filter, `docs/knob-receipt-2026-11-20/receipt/w3/summary.json`, so both arms ran `main` and the level read was control vs control, OTS-589 re-check); with delivery fixed and 0054's `min_gap` carry gate, the spark6 leg-2 re-run (synthetic oversubscribed workload, 4 GiB pool, A B B A) keeps the resumed conversation `main` evicts: A3 TTFT 0.073 s against 3.6 s, `cached_tokens` 8.6k against 2, boot `credited_victims` 3 and 2 against 0, A3 == A1 == cold (`docs/receipts/OTS-597-evict-leg2/RESULT.md`); a mechanism result, not a speed result on real traffic | `zig/src/core/prompt_cache_decay.zig:13` reads the policy; qwen4_exp is in cuda_cache (`core/profile.zig:141`) |
 | `TF_STARTUP_RECEIPT` | common | explicit default | **NO-SPEED-EFFECT** | diagnostic | `zig/src/server/main.zig:144` enables a boot receipt only; nothing is read on a request path | `zig/src/server/main.zig:144`, boot once |
-| `TF_SHARED_PRICE_LOG` | common | explicit default | **MEASURED-LEVEL** | diagnostic | `docs/receipts/KnobTest/RESULT.md` window 2 PRICE: every measured decode cell level, tokens equal | `zig/src/core/lanes/price_log.zig:5`, a line a priced shared round |
+| `TF_SHARED_PRICE_LOG` | common | explicit default | **CONTROL-VS-CONTROL (KnobTest 2026-11-20: never delivered)** | diagnostic | the PRICE arms' `TF_SHARED_PRICE_LOG=1` never reached the container either (`differs_by: []`, same launcher-filter drop), so window 2's every-cell-level read measured the default 0 twice (OTS-589 re-check) | `zig/src/core/lanes/price_log.zig:5`, a line a priced shared round |
 | `TENSORFOLD_DEVICE_CHECK` | common | explicit default | **MEASURED-LEVEL** | capacity/admission | `docs/receipts/KnobTest/RESULT.md` window 2 DEVCK: startup only, every measured cell level | `zig/src/server/device_cli.zig:85`, a load-time profile check |
 | `TENSORFOLD_VIDEO_TOKENS` | common | launcher | **CAPACITY-OR-ADMISSION** | capacity/admission | production launcher value 16384 (`dev.env` head block); a per-request video token budget, not a speed lever | `zig/src/server/vision_inputs.zig:301-331` caps a request's video tokens, so it changes prompt length |
 | `TENSORFOLD_MAX_PDF_PAGES` | common | explicit default | **CAPACITY-OR-ADMISSION** | capacity/admission | `zig/src/server/pdf.zig:18` default 16; a page cap on OCR input | `zig/src/server/pdf.zig:95`, `zig/src/server/ocr/budget.zig:20` |
@@ -265,8 +265,6 @@ The measured levels and the negative, with the losing values named:
   kept at width 4.
 - `TF_FLASHNEXT_CONFIDENCE=0`: 2.6 percent slower at one stream; `-0.20`: level against the shipped -0.15
   (`docs/receipts/ProseDraft/RESULT.md`, window 4 for the combination).
-- `TF_CACHE_EVICT=decayed_resume`: level on our resume workload, no victim for the policy
-  (`docs/receipts/KnobTest/VERDICTS.md`).
 - `TENSORFOLD_MEMORY_RESERVE_GIB`: level in every cell; it is an admission bound, not a speed arm.
 - `TF_FLASHNEXT_WINDOW_ROWS=32`: 5 percent slower at four streams (`serve-env126.sh`); the default 64 stands.
 - Values that lost inside a setting we otherwise keep: `TF_FLASHNEXT_CHUNK=1536` (6.75 to 8.15 percent slower

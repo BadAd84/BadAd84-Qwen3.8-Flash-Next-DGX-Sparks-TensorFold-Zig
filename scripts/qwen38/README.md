@@ -115,6 +115,7 @@ passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `w
 | `TF_FLASHNEXT_CHUNK_SOLO` | `16384` | +1.12 to +1.39 percent at 32k and 64k, 2k and 8k level | `docs/receipts/KnobTest/VERDICTS.md` |
 | `TF_FLASHNEXT_CHUNK` | `4096` | +3.6 to +4.1 percent cold TTFT at 1k, 8k and 32k | `docs/receipts/GapArms/RESULT.md` |
 | `TF_FLASHNEXT_WINDOW_CHECK` | `1` | +26 and +12 percent on verbatim and one-word copy turns, fail-closed at 32 rows | `docs/receipts/upsubmit/PrCopyWindow/pr-body-g.md` |
+| `TF_CACHE_EVICT` | `main` | mechanism proven on the leg-2 oversubscribed workload: `decayed_resume` keeps the resumed conversation (A3 0.073 s, cached 8.6k) where `main` evicts it (3.6 s, 2), boot credited victims 3 and 2 against 0; speed on real traffic not measured, so the shipped default stays `main` | `docs/receipts/OTS-597-evict-leg2/RESULT.md` |
 | `TF_FLASHNEXT_KV_PAGES` | `4096` | the shape needs it (39.90 GiB against 31.00 without it) and it is the tier's page pool | `docs/receipts/KvTierShip/RESULT.md` |
 | `TF_FLASHNEXT_CONFIDENCE` | `-0.15` | production's launcher value, not a measured lever on this tree (-0.20 is level on prose); the FP4 1.2.7 stack's own optimum was -0.4 (`patches/1.2.7/README.md`), so the value is checkpoint-specific | `docs/receipts/ProseDraft/RESULT.md`, `docs/receipts/ProseDraft/POLICY.md` |
 | `TF_FLASHNEXT_BATCH_DRAWS`, `TF_FLASHNEXT_DEPTH`, `TF_FLASHNEXT_WINDOW`, `TENSORFOLD_MEMORY_RESERVE_GIB`, `TENSORFOLD_NO_UPDATE_CHECK`, `TENSORFOLD_VIDEO_TOKENS` | `1`, `15`, `64`, `10`, `1`, `16384` | production's launcher values carried unchanged; `DEPTH` and `WINDOW` have no reader in this tree | `docs/receipts/ProseDraft/POLICY.md` |
@@ -122,7 +123,7 @@ passage-lost off` (2026-11-27, forge; the earlier capture and its read sites: `w
 | `TF_FLASHNEXT_INT4_TILE`, `TF_FLASHNEXT_INT4_PROMPT_DOWN` | `16`, `1` | the engine's own defaults, unmeasured here (debt): 16-pair items every call, the prompt down on at 2,048 pairs and up | `docs/INT4-PORT.md` |
 
 Measured level or negative, deliberately absent with the reason recorded in the file: `CONFIDENCE=-0.20`,
-`CHUNK=1536`, `HC_Q12`, `TF_CACHE_EVICT`, `READOUT_FUSE`, `FUSED_SPLIT`, `GREEDY_WIDE=8`, production's six draft
+`CHUNK=1536`, `HC_Q12`, `READOUT_FUSE`, `FUSED_SPLIT`, `GREEDY_WIDE=8`, production's six draft
 names (no reader here) and `MTP_WEIGHTS=mxfp8` (absent from `dev.env` as unmeasured on r5; the dev launcher sets it
 by default, so it is a debt the launcher carries until its own A/B).
 
