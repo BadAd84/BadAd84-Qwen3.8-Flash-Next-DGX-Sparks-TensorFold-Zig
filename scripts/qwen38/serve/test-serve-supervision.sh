@@ -227,6 +227,75 @@ done
 [[ -e "$HERE/glm53.conf" ]] && { ( . "$HERE/glm53.conf"; [[ "glm-v110-start.sh" =~ $SCRIPT_RE && "/home/adam/prod-stop.sh" =~ $SCRIPT_RE ]] ) && ok "R  glm53.conf SCRIPT_RE sees glm-v110-start.sh and prod-stop.sh" || bad "R  glm53.conf misses production's scripts"; }
 [[ -e "$HERE/qwen38.conf" ]] && { ( . "$HERE/qwen38.conf"; [[ "bash /home/adam/qwen6-start-prod.sh" =~ $SCRIPT_RE && "bash zab_rm.sh x" =~ $SCRIPT_RE ]] ) && ok "R  qwen38.conf SCRIPT_RE sees qwen6-start-prod.sh and zab_rm.sh" || bad "R  qwen38.conf misses them"; }
 
+# give-up is permanent: after 3 failed restarts, a window longer than WINDOW_S still down -> no more restarts, one alert
+# (TICK 0.5 / CONFIRM 1: three restarts land within the 3 s window, so the window then empties under the give-up)
+reset; write_conf "RESTART_CMD=$T/restart-fail.sh"; run_sup 12 TICK=0.5 CONFIRM=1 WINDOW_S=3 BACKOFF_S="0 0 0"
+n_gu=$(grep -c "GAVE UP" "$T/sup.log")
+expect "M2 give-up stays given up past WINDOW_S (3 s): 3 restarts, none after the window" 3 "GAVE UP"
+[[ $n_gu == 1 ]] && ok "M2' one GAVE-UP alert after the window ($n_gu)" || bad "M2' GAVE-UP alerts: $n_gu, want 1"
+
+# recovery: given up, then the serve is seen healthy (re-arms), then a later crash is restarted and restored
+reset; rm -f "$T/restart-works"; write_conf "RESTART_CMD=$T/restart-flaky.sh"
+cat > "$T/restart-flaky.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$(date +%s) restart" >> $T/restarts
+[[ -e $T/restart-works ]] || exit 1
+sed -i 's/^srv [a-z]*/srv running/' $H0/.fake/containers
+touch $T/health_ok
+EOF
+chmod +x "$T/restart-flaky.sh"
+( sleep 10; touch "$T/restart-works"; echo "srv running prod:img" > "$H0/.fake/containers"; touch "$T/health_ok"
+  sleep 2; echo "srv exited prod:img" > "$H0/.fake/containers"; rm -f "$T/health_ok" ) &
+run_sup 18 WINDOW_S=3600 BACKOFF_S="0 0 0"
+expect "M3 gave up, healthy again re-arms, a later crash is restarted (3 failed + 1 ok)" 4 "serve healthy again: restarts re-armed"
+
+if [[ -e "$HERE/glm53.conf" ]]; then
+# the real glm53.conf RESTART_CMD: stop then start, host.lock held through the start (stubs for the recipe's scripts)
+GLM_RC=$(grep '^RESTART_CMD=' "$HERE/glm53.conf")
+reset; printf '#!/usr/bin/env bash\necho stop >> %s/calls\n' "$T" > "$H0/glm-v110-stop.sh"
+printf '#!/usr/bin/env bash\nflock -n "$HOME/work/host.lock" true && echo "start lock=FREE" >> %s/calls || echo "start lock=HELD" >> %s/calls\nexec %s/restart-ok.sh\n' "$T" "$T" "$T" > "$H0/glm-v110-start.sh"
+chmod +x "$H0/glm-v110-stop.sh" "$H0/glm-v110-start.sh"; touch "$H0/work/host.lock"
+write_conf "$GLM_RC"; rm -f "$T/calls"; run_sup 6
+expect "Q3 glm53.conf's RESTART_CMD runs (stop, then start)" 1 "RESTORED after"
+[[ "$(paste -sd' ' "$T/calls" 2>/dev/null)" == "stop start lock=HELD" ]] && ok "Q3' stop then start, host.lock held through the start (calls: $(paste -sd' ' "$T/calls"))" || bad "Q3' calls: $(cat "$T/calls" 2>/dev/null)"
+
+# a window takes host.lock in the gap after the facts check (the facts do not see it here): flock -n -> rc 75, nothing stopped
+reset; printf '#!/usr/bin/env bash\necho stop >> %s/calls\n' "$T" > "$H0/glm-v110-stop.sh"; chmod +x "$H0/glm-v110-stop.sh"
+touch "$H0/work/host.lock"; hold_lock mock-window-driver "$H0/work/host.lock"; : > "$T/no-locks"
+write_conf "$GLM_RC"; rm -f "$T/calls"; run_sup 6 PROC_LOCKS="$T/no-locks"
+expect "O2 glm53 restart finds host.lock taken -> rc 75, not counted" 0 "restart abandoned: .*rc 75"
+[[ ! -e "$T/calls" ]] && ok "O2' nothing stopped while the window holds host.lock" || bad "O2' stop ran: $(cat "$T/calls")"
+else echo "SKIP Q3/O2 (glm53.conf is not beside this script)"; fi
+
+# serve-holdsync.sh: archived -> marker set; active (null) -> removed; no archived_at key or unparseable -> unchanged
+cat > "$T/multica" <<'EOF'
+#!/usr/bin/env bash
+cat "$FAKE_ROOT/agent.json" 2>/dev/null || exit 1
+EOF
+chmod +x "$T/multica"
+cat > "$T/hs.conf" <<'EOF'
+NAME=mock
+LOGDIR=$HOME/mock-logs
+POOL_AGENT_ID=abc
+FORGE_HOSTS=(spark1)
+EOF
+hs_case() { # name, agent json, marker before (0/1), want after (set|removed|unchanged)
+  local name=$1 json=$2 before=$3 want=$4 m="$T/home-spark1/mock-logs/AGENT-ARCHIVED" st
+  rm -rf "$T/home-spark1" "$T/hs-state"; mkdir -p "$T/home-spark1/mock-logs" "$T/forge-home"
+  printf '%s' "$json" > "$T/agent.json"
+  (( before )) && echo "Engineer (GLM) archived at 2026-12-01" > "$m"
+  HOME="$T/forge-home" STATE="$T/hs-state" MULTICA="$T/multica" FAKE_ROOT="$T" PATH="$FB:$PATH" \
+    bash "$HERE/serve-holdsync.sh" "$T/hs.conf" > "$T/hs.log" 2>&1
+  if [[ -e $m ]]; then st=set; else st=removed; fi
+  if (( before )) && [[ -e $m ]] && grep -q "archived at 2026-12-01" "$m"; then st=unchanged; fi
+  if [[ "$st" == "$want" ]]; then ok "$name (marker $st)"; else bad "$name: marker $st, want $want"; fi
+}
+hs_case "H1 holdsync: archived agent sets the marker" '{"id":"abc","name":"Engineer (GLM)","archived_at":"2026-12-04T10:00:00Z"}' 0 set
+hs_case "H2 holdsync: active agent (archived_at null) removes it" '{"id":"abc","name":"Engineer (GLM)","archived_at":null}' 1 removed
+hs_case "H3 holdsync: agent get ok but no archived_at key leaves the marker" '{"id":"abc","name":"Engineer (GLM)"}' 1 unchanged
+hs_case "H4 holdsync: unparseable agent output leaves the marker" 'not json' 1 unchanged
+hs_case "H5 holdsync: agent get fails (no output) leaves the marker" '' 1 unchanged
+
 # ---- the evidence logger ------------------------------------------------------------------------------------------
 reset; mkdir -p "$H0/.fake"; d=$(date -u +%Y-%m-%d)
 { for i in 1 2 3; do

@@ -184,12 +184,14 @@ while :; do
     continue
   fi
   (( ++bad < CONFIRM )) && continue
+  # given up: stay down with no more restarts (and no more alerts) until a healthy tick re-arms us (see above)
+  (( gave_up )) && continue
 
   now=$(date +%s)
   kept=(); for t in "${restarts[@]}"; do (( now - t < WINDOW_S )) && kept+=("$t"); done; restarts=("${kept[@]}")
   n=${#restarts[@]}
   if (( n >= MAX_RESTARTS )); then
-    (( gave_up )) || alert "$NAME DOWN (ranks ${states[*]}) and $n restarts in the last ${WINDOW_S}s: GAVE UP; restore by hand ($RESTART_HINT) and read $LOGDIR/incident-*"
+    alert "$NAME DOWN (ranks ${states[*]}) and $n restarts in the last ${WINDOW_S}s: GAVE UP; restore by hand ($RESTART_HINT) and read $LOGDIR/incident-*"
     gave_up=1; status "GAVE UP after $n restarts in ${WINDOW_S}s"; continue
   fi
   if (( n > 0 )); then
