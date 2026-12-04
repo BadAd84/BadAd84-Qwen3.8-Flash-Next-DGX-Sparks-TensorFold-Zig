@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OTS-738 memory model — ports the production tree's own allocation formulas
+"""OTS-738 memory model - ports the production tree's own allocation formulas
 (zig/src/families/flashnext/cuda_state.zig Buffers.layout/State, cuda_engine.zig seqBytes/ringBytes,
 cuda_forward.zig Round.init) for the served checkpoint geometry (INT4-AutoRound, world=1, fp8 KV).
 Values: hidden 2560, hc_streams 4, low 320, heads 24, kv_heads 2, head_dim 256, index_heads 4,

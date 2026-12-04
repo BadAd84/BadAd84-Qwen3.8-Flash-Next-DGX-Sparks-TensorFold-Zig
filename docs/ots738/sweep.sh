@@ -101,7 +101,7 @@ for L in $LEGS; do
 done
 
 # probe gate: N=32 leg must have zero dropped requests and MemAvailable min >= 2 GiB.
-# NOTE: the receipt schema is shared_prefix_load.py's own — verify the field names in the dry run
+# NOTE: the receipt schema is shared_prefix_load.py's own - verify the field names in the dry run
 # (dry-run-a-driver-without-a-gpu) and adjust this gate, never the running chain.
 if python3 - "$LEG_DIR/32/mix-cold.json" <<'EOF' 2>/dev/null; then
 import json, sys

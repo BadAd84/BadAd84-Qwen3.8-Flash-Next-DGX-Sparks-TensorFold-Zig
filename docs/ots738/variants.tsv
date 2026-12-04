@@ -1,4 +1,4 @@
-# OTS-738 staged variants — the served shape apart from N (the only lever).
+# OTS-738 staged variants - the served shape apart from N (the only lever).
 # One file per leg; the Stage-2 driver sources exactly one before ~/qwen6-start-prod.sh.
 # Every TF_*/TENSORFOLD_* row stays the launcher's own (production/qwen6-start-prod.sh): PRODUCT_STREAMS=8,
 # SEQ_POOL=8, WARM_POOL=8, MULTI_VERIFY=1, MULTI_MAX=192, SOLO_MAX=1024, PREFILL_ROWS=4096,
