@@ -38,7 +38,7 @@ its token_sha256 is compared: the exactness check against a cold run of the same
 on (seed, run, "A"), so the cold boot sends the same tokens A1 did - a uuid4 filler made that comparison void.
 
 Per arm the leg reports: A3's TTFT (median of --runs), A3's cached_tokens, the eviction count and which policy
-picked the victims (prompt_cache.evictions_by_policy deltas over the run, from /stats - OTS-597's 0052 counter),
+picked the victims (prompt_cache.evictions_by_policy deltas over the run, from /stats - OTS-597's 0053 counter),
 the credited victims, and exactness (A3 == A1 == cold, token_sha256). Engagement: evictions > 0 on both arms, the
 arm's own policy counted picks, credited victims > 0 on the B arm, and A3's cached_tokens differs (kept ~prompt
 tokens under decayed_resume, 0 under main).
@@ -98,12 +98,12 @@ def prompt_cache_stats(base: str) -> dict:
     pc = st.get("prompt_cache")
     if not isinstance(pc, dict):
         raise SystemExit("/stats has no prompt_cache block: this build predates the OTS-597 counters; rebuild "
-                         "with patches/main-b25ea98de-r5-dev 0052")
+                         "with patches/main-b25ea98de-r5-dev 0053")
     if "evictions_by_policy" not in pc:
-        raise SystemExit("/stats prompt_cache has no evictions_by_policy: the 0052 counter is missing; the "
+        raise SystemExit("/stats prompt_cache has no evictions_by_policy: the 0053 counter is missing; the "
                          "engagement check would be blind")
     if "credited_victims" not in pc:
-        raise SystemExit("/stats prompt_cache has no credited_victims: the 0053 counter is missing; the credit's "
+        raise SystemExit("/stats prompt_cache has no credited_victims: the 0054 counter is missing; the credit's "
                          "own effect would be invisible")
     return pc
 
