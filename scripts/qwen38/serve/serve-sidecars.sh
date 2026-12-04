@@ -2,7 +2,10 @@
 # Install, start, stop or show one serve's sidecars, from forge: serve-supervise.sh on the head host (rank 0) and
 # serve-evidence.sh on every rank host, each a user systemd unit (Restart=always). spark1-3 and spark6 run a user
 # systemd manager with Linger=yes, so the units start at boot without a login and come back 30 s after they end;
-# no sudo and no cron needed (spark4 is the exception: its user manager is not running, see the note).
+# no sudo and no cron needed. spark4 runs one too since OTS-737 (it hosts the DeepSeek pair's units, not these).
+# Never run `systemd-analyze --user verify` against the live runtime dir: systemd 255 rebinds
+# $XDG_RUNTIME_DIR/systemd/private and leaves a dead socket, cutting off `systemctl --user` (OTS-737). To verify a
+# unit, give it a scratch dir: XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify <unit>.
 #   deploy     copy serve-supervise.sh, serve-evidence.sh and the config to ~/.local/lib/serve-supervision/ on every
 #              rank host, write the units, enable and (re)start them; prints the deployed sha256s
 #   start|stop start or stop every unit (stop leaves them enabled: they come back at the next boot)

@@ -72,11 +72,11 @@ From forge, in the directory holding the scripts (`~/.local/lib/serve-supervisio
 ./test-serve-supervision.sh                 # mock test on forge: every hold-off, restart, backoff, evidence
 ```
 
-**Reboots:** spark1, spark2, spark3, spark5 and spark6 run a user systemd manager with `Linger=yes`, so these units
-start at boot without a login and need no sudo. spark4 is the exception: `Linger=yes` but its user manager is not
-running (`systemctl --user` → `Failed to connect to bus`), which is why the DeepSeek pair's sidecars run detached there
-and die with a reboot. The fix is one root command, `systemctl start user@1000.service` on spark4 (it then starts at
-every boot by itself, since linger is already on). After that the OTS-725 sidecars can move to user units too.
+**Reboots:** spark1 to spark6 all run a user systemd manager with `Linger=yes`, so these units start at boot without
+a login and need no sudo. spark4's manager stopped answering `systemctl --user` on 2026-12-04 and was restored without root;
+the DeepSeek pair's sidecars now run there as user units too (OTS-737). The cause was `systemd-analyze --user verify`:
+on systemd 255 it rebinds `$XDG_RUNTIME_DIR/systemd/private` and leaves a dead socket. Only ever verify a unit with a
+scratch dir: `XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify <unit>`.
 
 ## Receipts
 
