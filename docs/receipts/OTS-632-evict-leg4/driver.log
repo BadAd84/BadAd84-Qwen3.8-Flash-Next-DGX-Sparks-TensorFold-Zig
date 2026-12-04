@@ -1,0 +1,23 @@
+[2026-12-04T01:15:19+00:00] DRIVER start pid 2847762 driver_sha 30a202e40124591c87a2b61a393099f50f39982453b45ab2cc0e0f9a8d668556
+[2026-12-04T01:15:19+00:00] IMAGE tensorfold-qwen38:ots632l4-evict sha256:7223109e31395bc8ebc34b9d8c6cd4b37e594471130282eedb35dd7733cf05f0; in/ e1a3f2ec7d279566 976dc507e6792569 3e1a2eb005f98da0 
+[2026-12-04T01:15:59+00:00] BOOT 01-A rc 0 health 200 boot_s 40.1 arm_env 'TF_CACHE_EVICT=main' gpu 45,2444MHz,13.79W  mem_avail 30
+[2026-12-04T01:27:54+00:00] WORKLOAD 01-A rc 0 :: pool 4096 MiB, per-state 363.0 MiB -> capacity 9 states; K=8 fillers pre-resume, M=16 post-resume; 27 conversations (~243000 tokens) demanding 9.6 GiB of a 4.0 GiB pool (2.39x) :: SUMMARY a3_ttft_median 3.6338693809993856 cached [2, 2, 2] evictions [26, 26, 26] by_policy [{'main': 50, 'decayed_resume': 0}, {'main': 114, 'decayed_resume': 0}, {'main': 178, 'decayed_resume': 0}] credited [0, 0, 0] credited_boot_total [0, 0, 0] exact_in_boot True
+qwen38-flash-next-tf
+qwen38-flash-next-tf
+[2026-12-04T01:28:36+00:00] BOOT 02-B rc 0 health 200 boot_s 40.1 arm_env 'TF_CACHE_EVICT=decayed_resume' gpu 59,2424MHz,15.94W  mem_avail 31
+[2026-12-04T01:40:20+00:00] WORKLOAD 02-B rc 0 :: pool 4096 MiB, per-state 363.0 MiB -> capacity 9 states; K=8 fillers pre-resume, M=16 post-resume; 27 conversations (~243000 tokens) demanding 9.6 GiB of a 4.0 GiB pool (2.39x) :: SUMMARY a3_ttft_median 0.07466594500147039 cached [8666, 8658, 8623] evictions [25, 25, 25] by_policy [{'main': 0, 'decayed_resume': 47}, {'main': 0, 'decayed_resume': 110}, {'main': 0, 'decayed_resume': 173}] credited [0, 0, 0] credited_boot_total [0, 1, 2] exact_in_boot True
+qwen38-flash-next-tf
+qwen38-flash-next-tf
+[2026-12-04T01:41:01+00:00] BOOT 03-B rc 0 health 200 boot_s 40.1 arm_env 'TF_CACHE_EVICT=decayed_resume' gpu 60,2411MHz,15.75W  mem_avail 31
+[2026-12-04T01:52:45+00:00] WORKLOAD 03-B rc 0 :: pool 4096 MiB, per-state 363.0 MiB -> capacity 9 states; K=8 fillers pre-resume, M=16 post-resume; 27 conversations (~243000 tokens) demanding 9.6 GiB of a 4.0 GiB pool (2.39x) :: SUMMARY a3_ttft_median 0.0736571660017944 cached [8666, 8658, 8623] evictions [25, 25, 25] by_policy [{'main': 0, 'decayed_resume': 47}, {'main': 0, 'decayed_resume': 110}, {'main': 0, 'decayed_resume': 173}] credited [0, 0, 0] credited_boot_total [1, 2, 3] exact_in_boot True
+qwen38-flash-next-tf
+qwen38-flash-next-tf
+[2026-12-04T01:53:27+00:00] BOOT 04-A rc 0 health 200 boot_s 40.0 arm_env 'TF_CACHE_EVICT=main' gpu 58,2463MHz,15.62W  mem_avail 31
+[2026-12-04T02:05:20+00:00] WORKLOAD 04-A rc 0 :: pool 4096 MiB, per-state 363.0 MiB -> capacity 9 states; K=8 fillers pre-resume, M=16 post-resume; 27 conversations (~243000 tokens) demanding 9.6 GiB of a 4.0 GiB pool (2.39x) :: SUMMARY a3_ttft_median 3.6411521890004224 cached [2, 2, 2] evictions [26, 26, 26] by_policy [{'main': 48, 'decayed_resume': 0}, {'main': 112, 'decayed_resume': 0}, {'main': 176, 'decayed_resume': 0}] credited [0, 0, 0] credited_boot_total [0, 0, 0] exact_in_boot True
+qwen38-flash-next-tf
+qwen38-flash-next-tf
+[2026-12-04T02:06:02+00:00] BOOT 99-COLD rc 0 health 200 boot_s 40.0 arm_env 'none' gpu 60,2411MHz,15.79W  mem_avail 31
+[2026-12-04T02:06:14+00:00] COLD rc 0 :: {"prompt_tokens": 8630, "cached_tokens": 0, "completion_tokens": 14, "ttft_s": 3.553475092001463, "elapsed_s": 3.7564413879990752, "token_sha256": "a8faa02811007bb131276cc17c7b7cfcf835ce5021db1ac9004c4e90ec36941c", "complete": true, "run": 2}
+qwen38-flash-next-tf
+qwen38-flash-next-tf
+[2026-12-04T02:06:15+00:00] DRIVER-DONE elapsed 50 min
