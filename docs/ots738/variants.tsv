@@ -1,0 +1,15 @@
+# OTS-738 staged variants — the served shape apart from N (the only lever).
+# One file per leg; the Stage-2 driver sources exactly one before ~/qwen6-start-prod.sh.
+# Every TF_*/TENSORFOLD_* row stays the launcher's own (production/qwen6-start-prod.sh): PRODUCT_STREAMS=8,
+# SEQ_POOL=8, WARM_POOL=8, MULTI_VERIFY=1, MULTI_MAX=192, SOLO_MAX=1024, PREFILL_ROWS=4096,
+# MEMORY_RESERVE_GIB=10, VISION_WORKSPACE_MIB=2048. Nothing here edits them.
+#
+# leg  PARALLEL  file
+# 8    8         env/n08.env   (baseline, same boot shape as production)
+# 12   12        env/n12.env
+# 16   16        env/n16.env
+# 24   24        env/n24.env
+# 32   32        env/n32.env
+# 8'   8         env/n08.env   (drift bracket: the SAME file as the first leg)
+# 48   48        env/n48.env   (probe leg: only if N=32 had zero drops and MemAvailable min >= 2 GiB)
+# 64   64        env/n64.env   (probe leg: engine cap; see docs/ots738/RUNBOOK.md §1 max_streams=64)

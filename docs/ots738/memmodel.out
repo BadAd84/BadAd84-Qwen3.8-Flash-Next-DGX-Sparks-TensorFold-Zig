@@ -1,0 +1,55 @@
+per-position per-layer: kRow=544 vRow=512 ikc=256 pooled~64 -> 1376 B x 13 layers = 17888 B/position
+state fixed per seq: 115,643,136 B = 0.108 GiB; ring/layer 2,097,152
+cacheBytes full 262144: 4,689,231,872 = 4.367 GiB (test: 13*(1056+256)*4096+13*1024*256)
+
+seqBytes full 262k worst case (262,208)     cap=262,208 -> 4,041,532,160 B = 3.764 GiB
+seqBytes 100k prompt + 32k reply            cap=139,264 -> 2,214,912,768 B = 2.063 GiB
+seqBytes 30k prompt + 32k reply             cap= 65,536 -> 1,097,130,752 B = 1.022 GiB
+seqBytes 8k prompt + 32k reply              cap= 40,960 ->   769,975,040 B = 0.717 GiB
+seqBytes 1k prompt + 4k reply (short cell)  cap=  8,192 ->   306,504,448 B = 0.285 GiB
+
+  N buf rows buf+mbuf GiB  pbuf GiB  Round GiB scratch GiB
+  8      128         0.67      1.82       0.18        2.67
+ 12      192         1.01      1.82       0.27        3.10
+ 16      256         1.34      1.82       0.36        3.52
+ 24      384         2.01      1.82       0.54        4.37
+ 32      512         2.68      1.82       0.72        5.22
+ 48      768         4.03      1.82       1.08        6.93
+ 64     1024         5.37      1.82       1.44        8.63
+
+predicted pool at N (P8 minus extra engine scratch), P8=17.8 GiB:
+   N= 8: P(N) ~ 17.80 GiB
+   N=12: P(N) ~ 17.37 GiB
+   N=16: P(N) ~ 16.95 GiB
+   N=24: P(N) ~ 16.10 GiB
+   N=32: P(N) ~ 15.25 GiB
+   N=48: P(N) ~ 13.54 GiB
+   N=64: P(N) ~ 11.84 GiB
+
+P=17.8 GiB (Adam's figure):
+   max N if every stream is all full 262k       :   4
+   max N if every stream is all 100k+32k        :   8
+   max N if every stream is all 30k+32k         :  17
+   max N if every stream is all short 1k+4k     :  62
+   max N with (N-1)x 30k+32k + 1x full 262k:  14
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking conservative 0.33 GiB/stream: N12:13 N16:12 N24:9 N32:6 N48:1 N64:0
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking bottom-up 0.09 GiB/stream: N12:14 N16:14 N24:13 N32:12 N48:11 N64:9
+P=25.8 (reserve 10->2):
+   max N if every stream is all full 262k       :   6
+   max N if every stream is all 100k+32k        :  12
+   max N if every stream is all 30k+32k         :  25
+   max N if every stream is all short 1k+4k     :  90
+   max N with (N-1)x 30k+32k + 1x full 262k:  22
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking conservative 0.33 GiB/stream: N12:21 N16:19 N24:17 N32:14 N48:9 N64:4
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking bottom-up 0.09 GiB/stream: N12:22 N16:21 N24:21 N32:20 N48:19 N64:17
+P=24.1 GiB (SPEED-TARGET C=8 boot line, 2026-11-10):
+   max N if every stream is all full 262k       :   6
+   max N if every stream is all 100k+32k        :  11
+   max N if every stream is all 30k+32k         :  23
+   max N if every stream is all short 1k+4k     :  84
+   max N with (N-1)x 30k+32k + 1x full 262k:  20
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking conservative 0.33 GiB/stream: N12:19 N16:18 N24:15 N32:13 N48:8 N64:2
+   mixed (N-1)x 30k+32k + 1x 262k with pool shrinking bottom-up 0.09 GiB/stream: N12:20 N16:20 N24:19 N32:18 N48:17 N64:16
+
+NOTE: prompt cache (kept states) budget = min(P/4, 16 GiB) shares the same pool; the n-gram table's
+reclaimable pages count in MemAvailable; growth steps refuse below the 10 GiB floor (Budget.leaves).
