@@ -59,12 +59,23 @@ stop_serve() {
   ( cd "$HOME/qwen-zig-prod" && timeout 180 ./stop.sh ) >> "$LOG" 2>&1 || true
   for i in $(seq 1 90); do docker inspect -f '{{.State.Running}}' "$CN" >/dev/null 2>&1 || break; sleep 2; done
 }
+preboot_wait() { # other agents' zig/nvcc builds on this box shrank the CUDA memory budget under three boots (OTS-562 windows 1-2): wait for quiet
+  local i av
+  for i in $(seq 1 60); do
+    av=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
+    if ! pgrep -f '[z]ig build|[c]icc|[n]vcc' >/dev/null && [ "$av" -ge 70 ]; then log "PREBOOT quiet: MemAvailable ${av} GiB, no zig/nvcc build"; return 0; fi
+    [ $((i % 6)) = 1 ] && log "PREBOOT waiting: MemAvailable ${av} GiB, builds: $(pgrep -fc '[z]ig build|[c]icc|[n]vcc')"
+    sleep 10
+  done
+  log "PREBOOT gave up after 10 min: MemAvailable ${av} GiB, builds: $(pgrep -fc '[z]ig build|[c]icc|[n]vcc')"
+}
 run_arm() { # $1 arm ; $2 PARALLEL
   local arm=$1 par=$2 img kv launch d t0 hc box
   img=$(imgfor "$arm"); kv=$(kvfor "$arm"); launch=$(launcherfor "$arm"); box=$(boxfor "$arm")
   d=$B/out/$arm; rm -rf "$d"; mkdir -p "$d"; t0=$(date +%s)
   log "ARM $arm image $img kv $kv parallel $par launcher $launch"
   docker run --rm -v "$CACHE":/cache --entrypoint sh "$IMG_SVC" -c 'rm -rf /cache/kv /cache/kvtier' >> "$LOG" 2>&1 || true
+  preboot_wait
   ( IMAGE="$img" HOST=127.0.0.1 VISION=0 PARALLEL=$par KV_DTYPE="$kv" LOCK_HOLDER=0 timeout 2400 bash "$launch" ) > "$d/boot.log" 2>&1
   local rc=$?
   hc=000; for i in $(seq 1 60); do hc=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL/health"); [ "$hc" = 200 ] && break; sleep 3; done
