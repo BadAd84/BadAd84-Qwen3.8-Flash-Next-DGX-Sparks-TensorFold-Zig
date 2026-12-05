@@ -3,7 +3,7 @@
 #   NoRoom           log lines and requests that ended with reason=error (NoRoom), from the rank logs
 #   MemAvailable     minimum of the per-minute rows serve-evidence.sh writes to mem-<day>.tsv (host-wide, MiB)
 #   failed requests  non-2xx HTTP responses in the rank logs, and requests the engine ended with reason=error
-#   ALERT lines      ALERT lines in ALERTS.log and supervise.log
+#   ALERT lines      ALERT lines in ALERTS.log and supervise.log, each alert counted once
 # Read-only: it reads the log files on the host over ssh and changes nothing there.
 #
 # Usage: qwen-canary-readout.sh --since <RFC3339 UTC> [--host <ssh-host>]
@@ -82,8 +82,12 @@ readout() {
   fi
 
   if ((${#alerts[@]})); then
-    alert_n=$(awk -v key="$key" "$P"' inwin() && /ALERT/ { n++ } END { print n + 0 }' "${alerts[@]}")
-    alert_lines=$(awk -v key="$key" "$P"' inwin() && /ALERT/ { print; if (++n == 5) exit }' "${alerts[@]}" | cut -c1-220)
+    # supervise.log repeats every ALERTS.log line (without the host/tag prefix): count each alert once,
+    # keyed on its timestamp and the text from ALERT on
+    # shellcheck disable=SC2016  # awk program text
+    local D='inwin() && /ALERT/ { k = $1 SUBSEP substr($0, index($0, "ALERT")); if (k in seen) next; seen[k] = 1'
+    alert_n=$(awk -v key="$key" "$P $D"'; n++ } END { print n + 0 }' "${alerts[@]}")
+    alert_lines=$(awk -v key="$key" "$P $D"'; print; if (++n == 5) exit }' "${alerts[@]}" | cut -c1-220)
   fi
 
   printf '### Qwen production canary readout (%s)\n\n' "$(hostname)"
