@@ -6,8 +6,9 @@ evidence.
 
 - **Engine base:** TensorFold `b25ea98de` (r5-dev composition, 46 patches), serving tree **`b0788e6f`**
   — reproduced byte-exactly here, so every record below is the one the leg 9 image measured.
-- **Patch:** `0056-contract-sm121-records.patch` (this directory). On pristine `b25ea98de` +
-  `patches/main-b25ea98de-r5-dev/apply.sh`, it applies cleanly and gives tree **`e7177442`**.
+- **Patch:** seated as `patches/main-b25ea98de-r5-dev/0060-contract-sm121-records.patch` (cut as `0056` on the
+  OTS-549 tree; renumbered at review because OTS-549 already holds 0056/0057/0059). Byte-identical to the cut. On
+  the OTS-549 composition it gives tree **`e7177442`**; on `main`'s 43-patch package it gives **`7f647fe3`**.
 - **Compiler:** nvcc **13.3.73** (`/usr/local/cuda-13.3/bin/nvcc` on adams-wsl), the same release the
   leg 9 image was built with.
 

@@ -1029,6 +1029,7 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-597-evict-leg2/scripts/ots597b-start.sh` | `work/OTS-597-evict-leg2/scripts/ots597b-start.sh` | `480cecb9034783d4` | (index only) |
 | `docs/receipts/OTS-597-evict-leg2/window.log` | `work/OTS-597-evict-leg2/window.log` | `aef5bf92592c5163` | (index only) |
 | `docs/receipts/OTS-738-parallel-sweep.md` | (authored here) | `ec612ac49389b619` | (index only) |
+| `docs/receipts/OTS-777/RESULT.md` | (authored here) | `274ba78f925bcb01` | (index only) |
 
 ## Already tracked elsewhere
 
