@@ -71,7 +71,7 @@ run_arm() { # $1 arm ; $2 PARALLEL
   grep -aE 'streams at once|fp8 KV|bf16 KV|kv-cache|kv-dtype|Loaded in|error|refus' "$d/boot.log" | cut -c1-300 > "$d/plan.txt" 2>/dev/null || true
   if [ "$rc" != 0 ] || [ "$hc" != 200 ]; then log "ARM $arm BOOT FAILED rc $rc health $hc [$(tail -3 "$d/boot.log" | tr '\n' ' ' | cut -c1-300)]"; stop_serve; echo boot-failed > "$d/FAILED"; return 1; fi
   if [ "$(docker inspect -f '{{.Config.Image}}' "$CN")" != "$img" ]; then log "ARM $arm CONTAMINATED"; stop_serve; echo contaminated > "$d/FAILED"; return 1; fi
-  if ! grep -aq "$kv KV cache" "$d/plan.txt"; then log "ARM $arm PLAN LINE does not show $kv KV cache"; stop_serve; echo kv-mismatch > "$d/FAILED"; return 1; fi
+  if ! grep -aq "$kv KV" "$d/plan.txt"; then log "ARM $arm PLAN LINE does not show $kv KV cache"; stop_serve; echo kv-mismatch > "$d/FAILED"; return 1; fi
   docker inspect "$CN" --format '{{.Config.Image}} {{.Image}}' > "$d/image.txt"
   docker inspect "$CN" --format '{{json .Config.Cmd}} {{json .Config.Env}}' > "$d/cmd-env.json" 2>/dev/null || true
   docker exec "$CN" sha256sum /opt/tensorfold/native/bin/tensorfold-native > "$d/binary.txt" 2>&1 || true
@@ -94,7 +94,7 @@ log "PREFLIGHT manifest sha256 $(sha256sum "$MAN" | cut -d' ' -f1)"
 ARMS=${1:-"M8 P8 Mb"}   # arg 1 re-runs named arms only (a second window after a failed boot)
 for arm in $ARMS; do
   if [ $(( $(date +%s) - LOCK_EPOCH )) -ge "$HARD_END_S" ]; then log "HARD END before $arm; skipped"; continue; fi
-  par=6
+  par=6; [ "$arm" = Mb ] && par=4   # ctl bf16 KV needs 47.36 GiB at --parallel 6 and does not fit (window 1, OTS-543): 4, named in the receipt
   run_arm "$arm" "$par"
   if [ "$arm" = Mb ] && [ -f "$B/out/Mb/FAILED" ]; then   # OTS-543: ctl bf16 KV did not boot at --parallel 6; retry once at 4 and say so
     log "ARM Mb retry at --parallel 4 (OTS-543 Cb-p4 precedent); this is a shape deviation to be named in the receipt"
