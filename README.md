@@ -9,7 +9,9 @@ The hardware - the Sparks, provisioning, what runs where - is ots-infra's (`ots-
 
 ## Now (2026-11-26)
 - **Production (spark6 :8888):** stays. The serve is image `tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7`,
-  INT4-AutoRound, fp8 KV, 8 streams at 262,144, its own launcher `~/qwen6-start-prod.sh`; the measured target is the
+  INT4-AutoRound, fp8 KV, `PARALLEL=24` (concurrent streams, OTS-738; the 24 h canary is OTS-763, rollback value 16;
+  it was 8 before OTS-738; `TF_FLASHNEXT_PRODUCT_STREAMS=8` is a different knob, a stop-rule boundary, and stays at 8)
+  at 262,144, its own launcher `~/qwen6-start-prod.sh`; the measured target is the
   `production` branch's `production/SPEED-TARGET.md`.
 - **Our arm (`main`):** the in-dev mainline Zig engine, the 38-patch composition `patches/main-b25ea98de-r5-dev`
   on upstream main `b25ea98de`, which contains #5265 (INT4, KV tier, the draft-head fix, the int4 contract suite, the gate corrections,
