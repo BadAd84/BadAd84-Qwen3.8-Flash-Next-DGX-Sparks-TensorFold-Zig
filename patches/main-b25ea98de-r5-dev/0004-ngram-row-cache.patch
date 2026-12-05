@@ -520,12 +520,13 @@ index f419deeb5918336fbe279f2076a7fc01ed73a2fa..24ef3d6f39a46e889a37865baa7e085f
  }
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b7337bbb8e01b93ccc0a17fd975ba7d11c3c37a
+index 0000000000000000000000000000000000000000..6b90046bfa18f77499037418201c77d7e83dc190
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,480 @@
 +//! The n-gram table's rows through a direct-mapped cache, the rows of later passes asked for ahead.
 +const std = @import("std");
++const builtin = @import("builtin");
 +const core = @import("core");
 +const ple = @import("cuda_ple.zig");
 +const knobs = @import("cuda_knobs.zig");
@@ -566,6 +567,21 @@ index 0000000000000000000000000000000000000000..3b7337bbb8e01b93ccc0a17fd975ba7d
 +    finished: std.atomic.Value(usize) = .init(0),
 +    done: bool = true,
 +};
++
++/// The slots' backing: zeroed anonymous pages, resident only once a slot is written. POSIX mmaps them PRIVATE and
++/// ANONYMOUS; Windows takes the page allocator's demand-zero pages, the same lazily committed memory.
++fn mapSlots(bytes: usize) ![]align(std.heap.page_size_min) u8 {
++    if (builtin.os.tag == .windows) {
++        const ptr = std.heap.PageAllocator.map(bytes, std.mem.Alignment.fromByteUnits(std.heap.page_size_min)) orelse return error.OutOfMemory;
++        return @as([*]align(std.heap.page_size_min) u8, @ptrCast(@alignCast(ptr)))[0..bytes];
++    }
++    return std.posix.mmap(null, bytes, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
++}
++
++fn unmapSlots(mem: []align(std.heap.page_size_min) u8) void {
++    if (builtin.os.tag == .windows) return std.heap.PageAllocator.unmap(mem);
++    std.posix.munmap(mem);
++}
 +
 +pub const Reader = struct {
 +    gpa: std.mem.Allocator,
@@ -608,7 +624,7 @@ index 0000000000000000000000000000000000000000..3b7337bbb8e01b93ccc0a17fd975ba7d
 +        const own_starts = try gpa.dupe(i64, starts);
 +        errdefer gpa.free(own_starts);
 +        // anonymous memory, zero until a slot is written: only the slots in use are resident
-+        const mem = try std.posix.mmap(null, slot_count * @sizeOf(Slot), .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
++        const mem = try mapSlots(slot_count * @sizeOf(Slot));
 +        r.* = .{
 +            .gpa = gpa,
 +            .io = io,
@@ -632,7 +648,7 @@ index 0000000000000000000000000000000000000000..3b7337bbb8e01b93ccc0a17fd975ba7d
 +        for (r.threads[0..r.spawned]) |th| th.join();
 +        for (&r.batches) |*b| if (!b.done) r.gpa.free(b.ids);
 +        for (r.files) |*f| f.close();
-+        std.posix.munmap(@as([*]align(std.heap.page_size_min) u8, @ptrCast(@alignCast(r.slots.ptr)))[0 .. r.slots.len * @sizeOf(Slot)]);
++        unmapSlots(@as([*]align(std.heap.page_size_min) u8, @ptrCast(@alignCast(r.slots.ptr)))[0 .. r.slots.len * @sizeOf(Slot)]);
 +        r.gpa.free(r.files);
 +        r.gpa.free(r.shards);
 +        r.gpa.free(r.starts);
