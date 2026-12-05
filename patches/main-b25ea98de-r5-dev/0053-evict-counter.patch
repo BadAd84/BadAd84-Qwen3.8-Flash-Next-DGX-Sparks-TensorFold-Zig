@@ -1,3 +1,48 @@
+diff --git a/zig/cache_confirm_test.zig b/zig/cache_confirm_test.zig
+index 85fd47dee..c6808d685 100644
+--- a/zig/cache_confirm_test.zig
++++ b/zig/cache_confirm_test.zig
+@@ -7,8 +7,13 @@ const t = std.testing;
+ const pc = @import("cache");
+ const model = @import("cache_replay_model.zig");
+ 
+-fn same(a: *run.Replay, b: *run.Replay) !void {
+-    try t.expectEqualDeep(a.store.counts, b.store.counts);
++fn same(a: *run.Replay, b: *run.Replay, candidate: bool) !void {
++    var ca = a.store.counts;
++    const cb = b.store.counts;
++    // The frozen candidate adapter keeps no resume credit (`Entry.resume_credit` is native-only state), so
++    // `credited_victims` is compared only where both sides run the real selector; `evicted_by_policy` always.
++    if (candidate) ca.credited_victims = cb.credited_victims;
++    try t.expectEqualDeep(ca, cb);
+     try t.expectEqualDeep(a.family.dropped.items, b.family.dropped.items);
+     a.family.dropped.clearRetainingCapacity();
+     b.family.dropped.clearRetainingCapacity();
+@@ -47,7 +52,7 @@ fn compare(candidate: bool) !void {
+             }
+             for (trace.requests) |request| {
+                 try t.expectEqualDeep(try native.request(request), try adapter.request(request));
+-                try same(&native, &adapter);
++                try same(&native, &adapter, candidate);
+             }
+         }
+     };
+diff --git a/zig/cache_replay_policy.zig b/zig/cache_replay_policy.zig
+index a2e668027..33cbfcc05 100644
+--- a/zig/cache_replay_policy.zig
++++ b/zig/cache_replay_policy.zig
+@@ -39,6 +39,11 @@ pub fn reserve(s: *pc.Store, p: Policy, skip: ?*pc.Entry, prompt: []const u32, m
+     };
+     while (s.held + need > s.budget) {
+         const i = victim(s, p, skip, prompt) orelse return;
++        // The adapter's pick is counted under the policy that made it, as the store's own picks are.
++        const kept = s.eviction;
++        s.eviction = if (p == .decayed_resume) .decayed_resume else .main;
++        s.noteVictimPick(s.entries.items[i].resume_credit);
++        s.eviction = kept;
+         s.remove(i);
+         s.counts.evicted += 1;
+     }
 diff --git a/zig/src/core/engine_status.zig b/zig/src/core/engine_status.zig
 index eae20fc82..0b8cd2794 100644
 --- a/zig/src/core/engine_status.zig
