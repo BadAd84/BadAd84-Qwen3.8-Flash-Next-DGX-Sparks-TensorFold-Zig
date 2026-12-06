@@ -493,9 +493,11 @@ class TestReplayAndCompare(unittest.TestCase):
 
         # 2. Without CT105 timing, a cold miss with >1 eligible leaf candidate MUST stay a root
         #    (root_ambiguous_no_timing), never guess by growth.
+        #    seq 0 (20000) and seq 1 (19500, smaller so it cannot attach to seq 0) are two independent
+        #    leaves; seq 2 (22000) could follow either, so it must remain unlinked.
         ambig_rows = [
             {"t_offset_s": 0.0, "prompt_tokens": 20000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
-            {"t_offset_s": 5.0, "prompt_tokens": 21000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
+            {"t_offset_s": 5.0, "prompt_tokens": 19500, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
             {"t_offset_s": 20.0, "prompt_tokens": 22000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
         ]
         turns_nt, stats_nt = er.build_trace_tree(ambig_rows)
