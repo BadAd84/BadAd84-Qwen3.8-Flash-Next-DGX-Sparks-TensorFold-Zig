@@ -36,7 +36,7 @@ hunk-level record and the instruction, so nothing is re-added.
 | PR | what it carries | state at 2026-12-06 |
 |---|---|---|
 | #5704 `flashnext-memset-free-round-profile` | the zero-slice memset dropped and a per-part pass timer added (our 0042 single-slice + 0043 round-prof, OTS-176) | open non-draft, created 2026-11-30, head `38dc931a0`; maintainer "READY to land on this head" 2026-12-06 — nothing further requested from us |
-| #3218 `flashnext-mtp-weights` | `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears (our 0014) | open, head `220236f5a9` (15 commits; moved from `6e53e2f4c`), upstream activity 2026-12-06; the missing item is our hash-run receipt with the switch on (`mxfp8` arm drafting, URL-mode A/B) — BadAd84 2026-12-06 |
+| #3218 `flashnext-mtp-weights` | `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears (our 0014) | open, head `220236f5a9` (15 commits; moved from `6e53e2f4c`), `updatedAt` 2026-12-06; the missing item is our hash-run receipt with the switch on (`mxfp8` arm drafting, URL-mode A/B) — BadAd84 2026-12-03 ("isn't in yet") |
 | #4449 `flashnext-block-fp8-projections-up2` | block-FP8 projections load on the FP8G lane | open **draft**, head `17fe6e3aa2` (moved from `2b647063c`), updated 2026-12-05; its parent #3523 landed (`6811c379d`), so the draft still re-cuts onto post-#3523 main |
 
 #3218 has moved under upstream's main since its head was refreshed, so GitHub reads it as conflicting; it needs no

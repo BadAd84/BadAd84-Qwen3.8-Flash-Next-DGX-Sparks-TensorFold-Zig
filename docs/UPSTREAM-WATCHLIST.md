@@ -20,8 +20,10 @@ place. What moved since that table was written:
 - **#5395 ("glm cuda: refuse a pass the index ring cannot hold") MERGED 2026-11-30** as
   `93a3172b5d1c75f47608d1698e18dbe951df7026`; #5394 merged 2026-11-27 (`a5c6bb3309`), #5734 merged 2026-12-01
   (`bb38108a4e`). Any row still calling these "open, awaiting review" is stale.
-- **0005's chunk-3072 half was absorbed upstream directly** (`052e72a9`, upstream's own
-  `docs/receipts/flashnext-prompt-chunk3072/`); the drain-removal half is still ours and unsubmitted.
+- **0005's chunk-3072 half landed through our own #3726** (merged 2026-11-19: code `e172bcc29a`, receipt
+  `76fb593b17` at `docs/receipts/flashnext-prompt-chunk3072/`, changelog `bc99bab7b4`); the drain-removal half is
+  still ours and unsubmitted. (Corrected 2026-12-07, Second-Opinion fact-check: the receipt's `052e72a9` is
+  #3726's pre-rebase head, not a landed upstream commit.)
 - **The lossy-mode rule was relaxed upstream**: `CONTRIBUTING.md` (2026-12-06 read) now admits a lower-precision /
   lossy mode behind an explicit default-off opt-in with a bit-exact default-off test plus measured quality and
   speed receipts — where it previously banned lossy caches outright. The fp8-KV family (0003/0015/0023) is
