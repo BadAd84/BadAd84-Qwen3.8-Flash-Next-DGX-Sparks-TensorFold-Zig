@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Unit tests for evict_replay.py (OTS-905): trace extraction, shape-faithful prompt synthesis,
-replay concurrency/ordering, /stats engagement guards, cold-ref exactness, and ABBA pass rules."""
+"""Unit tests for evict_replay.py (OTS-905): tree/branching trace extraction, shape-faithful
+prompt synthesis, prod-env preflight diff, replay concurrency/ordering, /stats engagement guards,
+cold-ref exactness, and ABBA pass/invalid/warning rules."""
 import contextlib
 import io
 import json
@@ -17,6 +18,8 @@ import evict_oversubscribe as eo  # noqa: E402
 import evict_replay as er  # noqa: E402
 
 GIB = 1 << 30
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", ".."))
+PROD_ENV_PATH = os.path.join(REPO_ROOT, "scripts", "qwen38", "zig", "target", "env", "prod.env")
 
 
 SAMPLE_RANK0_LINES = [
@@ -30,25 +33,45 @@ SAMPLE_RANK0_LINES = [
     "2026-12-04T18:00:41.000Z [tensorfold] done chatcmpl-dddd prompt=17100 cached=0 thinking=True effort=none tokens=150 sha=5555 finish=stop rounds=12 accepted=8/12",
 ]
 
+# Interleaved A/B branching off one 7,612-token root (mirrors the D1 defect pattern):
+# seq 0: root (7612)
+# seq 1: branch A turn 1 (11391, cached 7607) -> parent 0
+# seq 2: branch B turn 1 ( 9223, cached 7607) -> parent 0 (shrinks chronologically vs seq 1)
+# seq 3: branch A turn 2 (35616, cached 11386) -> parent 1
+# seq 4: branch B turn 2 (16650, cached  9218) -> parent 2 (shrinks chronologically vs seq 3)
+# seq 5: branch B turn 3 (26978, cached 16645) -> parent 4 (16645 < 0.5 * 35616, MUST still be a hit vs parent 4)
+INTERLEAVED_BRANCH_LINES = [
+    "2026-12-04T18:04:10.000Z [tensorfold] done chatcmpl-r0 prompt=7612 cached=0 thinking=True effort=none tokens=200 sha=a0 finish=stop rounds=10 accepted=5/10",
+    "2026-12-04T18:04:20.000Z [tensorfold] done chatcmpl-a1 prompt=11391 cached=7607 thinking=True effort=none tokens=200 sha=a1 finish=stop rounds=10 accepted=5/10",
+    "2026-12-04T18:04:25.000Z [tensorfold] done chatcmpl-b1 prompt=9223 cached=7607 thinking=True effort=none tokens=200 sha=b1 finish=stop rounds=10 accepted=5/10",
+    "2026-12-04T18:04:30.000Z [tensorfold] done chatcmpl-a2 prompt=35616 cached=11386 thinking=True effort=none tokens=200 sha=a2 finish=stop rounds=10 accepted=5/10",
+    "2026-12-04T18:04:35.000Z [tensorfold] done chatcmpl-b2 prompt=16650 cached=9218 thinking=True effort=none tokens=200 sha=b2 finish=stop rounds=10 accepted=5/10",
+    "2026-12-04T18:04:40.000Z [tensorfold] done chatcmpl-b3 prompt=26978 cached=16645 thinking=True effort=none tokens=200 sha=b3 finish=stop rounds=10 accepted=5/10",
+]
+
 
 def _make_trace():
     return {
         "schema_version": er.SCHEMA_VERSION,
         "meta": {"source": "unit-test", "contains_prompt_text": False, "contains_secrets": False},
         "turns": [
-            {"seq": 0, "t_offset_s": 0.0, "think_gap_s": 0.0, "conv_id": "C00", "turn_idx": 0,
+            {"seq": 0, "t_offset_s": 0.0, "think_gap_s": 0.0, "conv_id": "C00", "branch_id": "C00.b0",
+             "resume_parent_seq": None, "turn_idx": 0,
              "shared_prefix_group": "sys", "shared_prefix_tokens": 200, "prompt_tokens": 1000,
              "prev_prompt_tokens": None, "reply_tokens": 16, "thinking": False, "prod_cached_tokens": 0,
              "is_evicted_resume": False},
-            {"seq": 1, "t_offset_s": 0.01, "think_gap_s": 0.0, "conv_id": "C01", "turn_idx": 0,
+            {"seq": 1, "t_offset_s": 0.01, "think_gap_s": 0.0, "conv_id": "C01", "branch_id": "C01.b0",
+             "resume_parent_seq": None, "turn_idx": 0,
              "shared_prefix_group": "sys", "shared_prefix_tokens": 200, "prompt_tokens": 20000,
              "prev_prompt_tokens": None, "reply_tokens": 16, "thinking": False, "prod_cached_tokens": 0,
              "is_evicted_resume": False},
-            {"seq": 2, "t_offset_s": 0.02, "think_gap_s": 0.02, "conv_id": "C00", "turn_idx": 1,
+            {"seq": 2, "t_offset_s": 0.02, "think_gap_s": 0.02, "conv_id": "C00", "branch_id": "C00.b0",
+             "resume_parent_seq": 0, "turn_idx": 1,
              "shared_prefix_group": "sys", "shared_prefix_tokens": 200, "prompt_tokens": 1500,
              "prev_prompt_tokens": 1000, "reply_tokens": 16, "thinking": False, "prod_cached_tokens": 995,
              "is_evicted_resume": False},
-            {"seq": 3, "t_offset_s": 0.03, "think_gap_s": 0.02, "conv_id": "C01", "turn_idx": 1,
+            {"seq": 3, "t_offset_s": 0.03, "think_gap_s": 0.02, "conv_id": "C01", "branch_id": "C01.b0",
+             "resume_parent_seq": 1, "turn_idx": 1,
              "shared_prefix_group": "sys", "shared_prefix_tokens": 200, "prompt_tokens": 22000,
              "prev_prompt_tokens": 20000, "reply_tokens": 16, "thinking": False, "prod_cached_tokens": 0,
              "is_evicted_resume": True},
@@ -56,42 +79,93 @@ def _make_trace():
     }
 
 
-class TestExtraction(unittest.TestCase):
+class TestExtractionAndBranching(unittest.TestCase):
     def test_extract_links_prefix_and_evicted_resume_and_drops_probes(self):
         doc = er.extract_trace_from_rank0_lines(
             SAMPLE_RANK0_LINES, "2026-12-04T18:00:00", "2026-12-04T18:30:00", "test:rank0", skip_probes=True
         )
-        # Health probe (13 tokens, 1 reply) must be filtered out; 4 real turns remain.
         self.assertEqual(doc["meta"]["requests"], 4)
         self.assertEqual(doc["meta"]["prod_evictions_delta"], 10)
         self.assertEqual(doc["meta"]["prod_budget_mib"], [6723])
         self.assertFalse(doc["meta"]["contains_prompt_text"])
         self.assertFalse(doc["meta"]["contains_secrets"])
-        # Turn 0 (14448) -> Turn 1 (16297 hit 14443) -> Turn 3 (17100 evicted resume) form C00; 40000 is C01.
         turns = doc["turns"]
         self.assertEqual([t["conv_id"] for t in turns], ["C00", "C00", "C01", "C00"])
+        self.assertEqual([t["resume_parent_seq"] for t in turns], [None, 0, None, 1])
         self.assertEqual([t["turn_idx"] for t in turns], [0, 1, 0, 2])
         self.assertTrue(turns[3]["is_evicted_resume"])
         self.assertEqual(turns[3]["prev_prompt_tokens"], 16297)
-        # No chatcmpl IDs leaked anywhere in serialized JSON.
-        raw = json.dumps(doc)
-        self.assertNotIn("chatcmpl-", raw)
+        self.assertNotIn("chatcmpl-", json.dumps(doc))
+
+    def test_interleaved_ab_branches_keep_distinct_prefixes_and_parent_hit_metrics(self):
+        # D1 regression test: two interleaved branches off one 7,612-token root must NOT collapse
+        # into one linear stream or compute RESUMED_HIT_FRACTION against the other branch.
+        doc = er.extract_trace_from_rank0_lines(
+            INTERLEAVED_BRANCH_LINES, "2026-12-04T18:00:00", "2026-12-04T18:30:00", "test:branch", skip_probes=True
+        )
+        turns = doc["turns"]
+        self.assertEqual(doc["meta"]["conversations"], 1)
+        self.assertEqual(doc["meta"]["branches"], 2)
+        self.assertEqual(doc["meta"]["fork_nodes"], 1)
+        self.assertEqual([t["resume_parent_seq"] for t in turns], [None, 0, 0, 1, 2, 4])
+        self.assertEqual([t["branch_id"] for t in turns], ["C00.b0", "C00.b0", "C00.b1", "C00.b0", "C00.b1", "C00.b1"])
+        self.assertEqual([t["prev_prompt_tokens"] for t in turns], [None, 7612, 7612, 11391, 9223, 16650])
+
+        synth = er.PromptSynthesizer(seed=905, turns=turns)
+        p0 = synth.prompt_for_turn(turns[0])
+        pa1 = synth.prompt_for_turn(turns[1])
+        pb1 = synth.prompt_for_turn(turns[2])
+        pa2 = synth.prompt_for_turn(turns[3])
+        pb2 = synth.prompt_for_turn(turns[4])
+        pb3 = synth.prompt_for_turn(turns[5])
+
+        # Both branches share the exact root prompt, and diverge immediately on the first appended line.
+        self.assertTrue(pa1.startswith(p0 + "\n"))
+        self.assertTrue(pb1.startswith(p0 + "\n"))
+        root_len = len(p0.splitlines())
+        self.assertNotEqual(pa1.splitlines()[root_len], pb1.splitlines()[root_len])
+        # Branch B is NEVER a prefix of Branch A (evicting A cannot spuriously recover from B).
+        self.assertFalse(pa1.startswith(pb1))
+        self.assertFalse(pa2.startswith(pb2))
+        # Within each branch, every child strictly extends its own parent.
+        self.assertTrue(pa2.startswith(pa1 + "\n"))
+        self.assertTrue(pb2.startswith(pb1 + "\n"))
+        self.assertTrue(pb3.startswith(pb2 + "\n"))
+
+        # Hit metric check: seq 5 (cached=16645 against parent seq 4's 16650, even though seq 3 was 35616)
+        # MUST be counted as a resumed hit (16645 >= 0.5 * 16650).
+        rows = [
+            {
+                "seq": t["seq"],
+                "turn_idx": t["turn_idx"],
+                "resume_parent_seq": t["resume_parent_seq"],
+                "target_prompt_tokens": t["prompt_tokens"],
+                "prev_prompt_tokens": t["prev_prompt_tokens"],
+                "prompt_tokens": t["prompt_tokens"],
+                "cached_tokens": t["prod_cached_tokens"],
+                "ttft_s": 0.5,
+                "complete": True,
+                "error": None,
+                "is_evicted_resume": False,
+            }
+            for t in turns
+        ]
+        summary = er.summarize_rows(rows)
+        self.assertEqual(summary["resumed_turns"]["resumed_count"], 5)
+        self.assertEqual(summary["resumed_turns"]["resumed_hit_count"], 5)
+        self.assertEqual(summary["resumed_turns"]["resumed_hit_rate"], 1.0)
 
 
 class TestPromptSynthesizer(unittest.TestCase):
     def test_deterministic_and_strict_prefix_monotonic(self):
-        s1 = er.PromptSynthesizer(seed=905)
-        s2 = er.PromptSynthesizer(seed=905)
         tr = _make_trace()["turns"]
+        s1 = er.PromptSynthesizer(seed=905, turns=tr)
+        s2 = er.PromptSynthesizer(seed=905, turns=tr)
         p0 = s1.prompt_for_turn(tr[0])
         p2 = s1.prompt_for_turn(tr[2])
         p1 = s1.prompt_for_turn(tr[1])
-        # Same seed + turn produces byte-identical prompt regardless of prior calls.
         self.assertEqual(p2, s2.prompt_for_turn(tr[2]))
-        # Turn 1 of C00 strictly extends Turn 0 of C00.
         self.assertTrue(p2.startswith(p0 + "\n"))
-        # Shared prefix group produces exact shared lines at the start of C00 and C01,
-        # while their conversation-specific suffixes differ.
         shared_lines = p0.splitlines()[:9]
         self.assertEqual(p1.splitlines()[:9], shared_lines)
         self.assertNotEqual(p0.splitlines()[10], p1.splitlines()[10])
@@ -102,20 +176,56 @@ class TestPromptSynthesizer(unittest.TestCase):
         self.assertEqual(picked, [2, 3])
 
 
+class TestCheckEnvPreflight(unittest.TestCase):
+    def _build_valid_main_env(self, arm="decayed_resume"):
+        prod = er.parse_prod_env_section1(PROD_ENV_PATH)
+        env = dict(prod)
+        env.pop("TF_FLASHNEXT_MTP_FP8", None)
+        env["TENSORFOLD_CUDA_KERNELS"] = "native"
+        env["TF_FLASHNEXT_KV_PAGES"] = "4096"
+        env["TF_FLASHNEXT_MTP_WEIGHTS"] = "mxfp8"
+        env["TF_FLASHNEXT_HC_Q12"] = "0"
+        env["TF_CACHE_EVICT"] = arm
+        return env, prod
+
+    def test_full_prod_block_plus_documented_main_overrides_passes(self):
+        env, prod = self._build_valid_main_env("decayed_resume")
+        self.assertEqual(er.check_arm_env_against_prod(env, prod, "decayed_resume"), [])
+
+    def test_missing_prompt_cache_or_flashnext_knobs_fail_loudly(self):
+        env, prod = self._build_valid_main_env("main")
+        del env["TENSORFOLD_PROMPT_CACHE_WHOLE"]
+        del env["TENSORFOLD_PROMPT_CACHE_WHOLE_MIN"]
+        del env["TF_FLASHNEXT_MULTI_LRU"]
+        del env["TENSORFOLD_WARM_TURNS"]
+        problems = er.check_arm_env_against_prod(env, prod, "main")
+        joined = "\n".join(problems)
+        self.assertIn("TENSORFOLD_PROMPT_CACHE_WHOLE", joined)
+        self.assertIn("TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", joined)
+        self.assertIn("TF_FLASHNEXT_MULTI_LRU", joined)
+        self.assertIn("TENSORFOLD_WARM_TURNS", joined)
+
+    def test_wrong_arm_or_extra_knob_fails_loudly(self):
+        env, prod = self._build_valid_main_env("main")
+        env["TF_FLASHNEXT_BOGUS_KNOB"] = "1"
+        problems = er.check_arm_env_against_prod(env, prod, "decayed_resume")
+        joined = "\n".join(problems)
+        self.assertIn("TF_CACHE_EVICT", joined)
+        self.assertIn("TF_FLASHNEXT_BOGUS_KNOB", joined)
+
+
 class FakeReplayServe:
     def __init__(self, policy="main", budget_bytes=6 * GIB, evictions=20, credited=0,
-                 fail_seq=None, corrupt_seq=None):
+                 fail_seq=None):
         self.policy = policy
         self.budget_bytes = budget_bytes
         self.evictions = evictions
         self.credited = credited
         self.fail_seq = fail_seq
-        self.corrupt_seq = corrupt_seq
         self.calls = 0
         self.lock = threading.Lock()
         self.active = 0
         self.max_active = 0
-        self.conv_order = []
 
     def stats(self):
         with self.lock:
@@ -147,8 +257,6 @@ class FakeReplayServe:
                 raise RuntimeError("injected timeout")
             is_cold = (base == "http://cold:1")
             sha_key = f"{len(prompt)}:{prompt[:80]}:{prompt[-40:]}"
-            if self.corrupt_seq is not None and not is_cold and len(prompt.splitlines()) > 500:
-                sha_key += ":corrupt"
             cached = 0 if is_cold else (int(toks * 0.9) if toks > 1200 else 0)
             return {
                 "prompt_tokens": toks,
@@ -204,12 +312,23 @@ class TestReplayAndCompare(unittest.TestCase):
         self.assertFalse(res["complete_all"])
 
     def _arm_doc(self, policy, p50, p95, hit_rate, cached_ratio, cell_p50,
-                 ev_main=0, ev_dec=0, credited=0, sha="sha-ok", budget=6 * GIB):
+                 ev_main=0, ev_dec=0, credited=0, sha="sha-ok", serial_sha=None,
+                 budget=6500 * (1 << 20), cfg_overrides=None):
+        cfg = {
+            "concurrency": 8,
+            "seed": 905,
+            "reply_tokens": 16,
+            "time_scale": 0.0,
+            "thinking_mode": "off",
+            "exact_sample": [2],
+        }
+        if cfg_overrides:
+            cfg.update(cfg_overrides)
         return {
             "trace_sha256": "trace-abc",
             "complete_all": True,
             "pool_budget_bytes": budget,
-            "config": {"concurrency": 8},
+            "config": cfg,
             "stats_delta": {
                 "evictions_by_policy_delta": {"main": ev_main, "decayed_resume": ev_dec},
                 "credited_victims_boot_total": credited,
@@ -227,68 +346,118 @@ class TestReplayAndCompare(unittest.TestCase):
                 },
             },
             "rows": [{"seq": 2, "token_sha256": sha}],
-            "serial_exact_probes": {"2": {"token_sha256": sha}},
+            "serial_exact_probes": {"2": {"token_sha256": serial_sha if serial_sha is not None else sha}},
         }
 
     def test_evaluate_abba_pass_fail_and_invalid(self):
-        cold = {"complete_all": True, "items": [{"seq": 2, "token_sha256": "sha-ok"}]}
+        cold = {"complete_all": True, "trace_sha256": "trace-abc", "items": [{"seq": 2, "token_sha256": "sha-ok"}]}
         a1 = self._arm_doc("main", 1.00, 18.0, 0.70, 0.68, 1.00, ev_main=200, ev_dec=0, credited=0)
         a2 = self._arm_doc("main", 1.05, 18.5, 0.71, 0.69, 1.04, ev_main=205, ev_dec=0, credited=0)
         b1 = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85, ev_main=0, ev_dec=190, credited=12)
         b2 = self._arm_doc("decayed_resume", 0.88, 8.2, 0.81, 0.79, 0.88, ev_main=0, ev_dec=192, credited=11)
 
-        rc, rep = er.evaluate_abba([a1, a2], [b1, b2], cold_doc=cold)
+        rc, rep = er.evaluate_abba([a1, a2], [b1, b2], cold_doc=cold, min_pool_gib=6.0)
         self.assertEqual(rc, 0)
         self.assertEqual(rep["verdict"], "PASS")
+        self.assertEqual(rep["warnings"], [])
 
-        # Missing cold-ref without waiver must be INVALID (no silent exactness skip).
-        rc_nocold, rep_nocold = er.evaluate_abba([a1, a2], [b1, b2], cold_doc=None)
+        # Missing cold-ref without waiver must be INVALID.
+        rc_nocold, rep_nocold = er.evaluate_abba([a1, a2], [b1, b2], cold_doc=None, min_pool_gib=6.0)
         self.assertEqual(rc_nocold, 2)
         self.assertEqual(rep_nocold["verdict"], "INVALID")
 
         # Exactness mismatch must FAIL.
         b_bad_sha = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85,
                                   ev_main=0, ev_dec=190, credited=12, sha="sha-WRONG")
-        rc_ex, rep_ex = er.evaluate_abba([a1, a2], [b1, b_bad_sha], cold_doc=cold)
+        rc_ex, rep_ex = er.evaluate_abba([a1, a2], [b1, b_bad_sha], cold_doc=cold, min_pool_gib=6.0)
         self.assertEqual(rc_ex, 10)
         self.assertEqual(rep_ex["verdict"], "FAIL")
 
         # Cell regression beyond A-vs-A noise floor must FAIL.
         b_slow = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 1.25,
                                ev_main=0, ev_dec=190, credited=12)
-        rc_cell, rep_cell = er.evaluate_abba([a1, a2], [b_slow, b_slow], cold_doc=cold)
+        rc_cell, rep_cell = er.evaluate_abba([a1, a2], [b_slow, b_slow], cold_doc=cold, min_pool_gib=6.0)
         self.assertEqual(rc_cell, 10)
         self.assertEqual(rep_cell["verdict"], "FAIL")
 
         # Zero credited_victims on B must be INVALID (engagement failure).
         b_unengaged = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85,
                                     ev_main=0, ev_dec=190, credited=0)
-        rc_eng, rep_eng = er.evaluate_abba([a1, a2], [b1, b_unengaged], cold_doc=cold)
+        rc_eng, rep_eng = er.evaluate_abba([a1, a2], [b1, b_unengaged], cold_doc=cold, min_pool_gib=6.0)
         self.assertEqual(rc_eng, 2)
         self.assertEqual(rep_eng["verdict"], "INVALID")
 
-        # Pool budget mismatch across boots must be INVALID.
+        # Pool budget drift across boots must be INVALID.
         b_small_pool = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85,
                                      ev_main=0, ev_dec=190, credited=12, budget=4 * GIB)
-        rc_pool, rep_pool = er.evaluate_abba([a1, a2], [b1, b_small_pool], cold_doc=cold)
+        rc_pool, rep_pool = er.evaluate_abba([a1, a2], [b1, b_small_pool], cold_doc=cold, min_pool_gib=0.0)
         self.assertEqual(rc_pool, 2)
         self.assertEqual(rep_pool["verdict"], "INVALID")
 
-    def test_committed_real_traffic_trace_is_valid_and_zero_content(self):
+    def test_evaluate_abba_d3_zero_budget_min_pool_and_config_mismatch(self):
+        cold = {"complete_all": True, "trace_sha256": "trace-abc", "items": [{"seq": 2, "token_sha256": "sha-ok"}]}
+        a1 = self._arm_doc("main", 1.00, 18.0, 0.70, 0.68, 1.00, ev_main=200, credited=0)
+        a2 = self._arm_doc("main", 1.05, 18.5, 0.71, 0.69, 1.04, ev_main=205, credited=0)
+        b1 = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85, ev_dec=190, credited=12)
+
+        # Zero pool_budget_bytes must NEVER skip pool checks: must be INVALID.
+        b_zero = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85, ev_dec=190, credited=12, budget=0)
+        rc_z, rep_z = er.evaluate_abba([a1, a2], [b1, b_zero], cold_doc=cold)
+        self.assertEqual(rc_z, 2)
+        self.assertIn("zero pool_budget_bytes", " ".join(rep_z["invalid_reasons"]))
+
+        # All boots at 4 GiB (< --min-pool-gib 6.0) must be INVALID even when drift is 0%.
+        a1_4 = self._arm_doc("main", 1.00, 18.0, 0.70, 0.68, 1.00, ev_main=200, budget=4 * GIB)
+        a2_4 = self._arm_doc("main", 1.05, 18.5, 0.71, 0.69, 1.04, ev_main=205, budget=4 * GIB)
+        b1_4 = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85, ev_dec=190, credited=12, budget=4 * GIB)
+        b2_4 = self._arm_doc("decayed_resume", 0.88, 8.2, 0.81, 0.79, 0.88, ev_dec=192, credited=11, budget=4 * GIB)
+        rc_min, rep_min = er.evaluate_abba([a1_4, a2_4], [b1_4, b2_4], cold_doc=cold, min_pool_gib=6.0)
+        self.assertEqual(rc_min, 2)
+        self.assertIn("--min-pool-gib", " ".join(rep_min["invalid_reasons"]))
+
+        # Config mismatch (reply_tokens or seed or concurrency differing on one boot) must be INVALID.
+        b_cfg = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85,
+                              ev_dec=190, credited=12, cfg_overrides={"reply_tokens": 32})
+        rc_cfg, rep_cfg = er.evaluate_abba([a1, a2], [b1, b_cfg], cold_doc=cold, min_pool_gib=6.0)
+        self.assertEqual(rc_cfg, 2)
+        self.assertIn("config mismatch", " ".join(rep_cfg["invalid_reasons"]))
+
+    def test_evaluate_abba_records_direct_c8_mismatches_and_warns_when_b_exceeds_a(self):
+        # Advisory check: B has a direct C=8 mismatch rescued by serial fallback, while A has 0.
+        cold = {"complete_all": True, "trace_sha256": "trace-abc", "items": [{"seq": 2, "token_sha256": "sha-ok"}]}
+        a1 = self._arm_doc("main", 1.00, 18.0, 0.70, 0.68, 1.00, ev_main=200, credited=0)
+        a2 = self._arm_doc("main", 1.05, 18.5, 0.71, 0.69, 1.04, ev_main=205, credited=0)
+        b1 = self._arm_doc("decayed_resume", 0.85, 8.0, 0.82, 0.80, 0.85,
+                           ev_dec=190, credited=12, sha="sha-batch-flip", serial_sha="sha-ok")
+        b2 = self._arm_doc("decayed_resume", 0.88, 8.2, 0.81, 0.79, 0.88, ev_dec=192, credited=11)
+
+        rc, rep = er.evaluate_abba([a1, a2], [b1, b2], cold_doc=cold, min_pool_gib=6.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(rep["exact_summary"]["B1"]["direct_mismatch_count"], 1)
+        self.assertEqual(rep["exact_summary"]["A1"]["direct_mismatch_count"], 0)
+        self.assertTrue(any("direct C=8 exactness mismatches higher on B than A" in w for w in rep["warnings"]))
+
+    def test_committed_real_traffic_trace_is_valid_tree_and_zero_content(self):
         trace_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "..", "traces", "qwen38-real-20261204T1800Z.json",
         )
         doc, sha = er.load_trace(trace_path)
+        self.assertEqual(doc["schema_version"], 2)
         self.assertEqual(len(sha), 64)
         self.assertEqual(doc["meta"]["requests"], 130)
         self.assertFalse(doc["meta"]["contains_prompt_text"])
         self.assertFalse(doc["meta"]["contains_secrets"])
-        raw = json.dumps(doc)
-        self.assertNotIn("chatcmpl-", raw)
-        sample = er.select_exact_sample(doc["turns"], 8)
+        self.assertNotIn("chatcmpl-", json.dumps(doc))
+        # Every resumed turn must have resume_parent_seq and non-shrinking length vs its parent.
+        turns = doc["turns"]
+        resumed = [t for t in turns if t["resume_parent_seq"] is not None]
+        self.assertEqual(len(resumed), doc["meta"]["resumed_turns"])
+        for t in resumed:
+            self.assertGreaterEqual(t["prompt_tokens"], t["prev_prompt_tokens"])
+        sample = er.select_exact_sample(turns, 8)
         self.assertEqual(len(sample), 8)
-        strata_hit = {er.stratum_for(t["prompt_tokens"]) for t in doc["turns"] if t["seq"] in sample}
+        strata_hit = {er.stratum_for(t["prompt_tokens"]) for t in turns if t["seq"] in sample}
         self.assertEqual(strata_hit, {"lt16k", "16k_48k", "48k_80k", "ge80k"})
 
 

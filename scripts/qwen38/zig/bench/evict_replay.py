@@ -6,14 +6,19 @@ Drives a shape-faithful multi-conversation trace extracted from real qwen3.8-loc
 pool size, without copying any prompt contents or secrets off the serving host.
 
 Subcommands:
-  extract   Parse spark6 rank0-*.log metadata (timestamps, prompt/cached/completion token counts)
-            into a frozen, deterministic, shape-faithful JSON trace (zero prompt text, zero secrets).
-  run       Replay a trace JSON against a live serve at its configured pool size and record per-turn
-            TTFT, cached_tokens, /stats eviction counters by policy, credited_victims, and optional
-            cold-run exactness checks.
-  cold-ref  Run only the deterministic exactness sample of a trace against a cache-off cold boot
-            (--prompt-cache-gib 0) so single-GPU boxes (spark6) can verify exactness across ABBA boots.
-  compare   Evaluate ABBA arm outputs + cold-ref JSON against the pre-registered OTS-905 pass rule.
+  extract    Parse spark6 rank0-*.log metadata (timestamps, prompt/cached/completion token counts)
+             into a frozen, deterministic, shape-faithful JSON trace (zero prompt text, zero secrets).
+  rebuild    Rebuild tree links (resume_parent_seq, branch_id, prev_prompt_tokens) on an existing
+             zero-content trace JSON without touching spark6.
+  check-env  Preflight-diff a container env.txt against prod.env for every TENSORFOLD_PROMPT_CACHE_*,
+             TENSORFOLD_WARM_TURNS, TENSORFOLD_MEMORY_RESERVE_GIB, and TF_FLASHNEXT_* knob so arms
+             cannot silently drift from production's prompt-cache configuration.
+  run        Replay a trace JSON against a live serve at its configured pool size and record per-turn
+             TTFT, cached_tokens, /stats eviction counters by policy, credited_victims, and optional
+             cold-run exactness checks.
+  cold-ref   Run only the deterministic exactness sample of a trace against a cache-off cold boot
+             (--prompt-cache-gib 0) so single-GPU boxes (spark6) can verify exactness across ABBA boots.
+  compare    Evaluate ABBA arm outputs + cold-ref JSON against the pre-registered OTS-905 pass rule.
 
 Standard library only; reuses HTTP streaming and /stats helpers from evict_oversubscribe.py.
 """
@@ -30,6 +35,7 @@ import statistics
 import sys
 import threading
 import time
+import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -37,7 +43,7 @@ if SCRIPT_DIR not in sys.path:
 
 import evict_oversubscribe as eo  # noqa: E402
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Prompt-size strata for per-cell non-regression checks (derived from Dec 4-6 qwen3.8-local
 # prompt_tokens distribution: p10 ~12k, p50 ~41-46k, p90 ~80k, max ~146k).
@@ -81,13 +87,47 @@ MAX_EVICT_LINK_GAP_S = 600.0
 # - Token-per-line factor calibrated directly against Qwen3.8's tokenizer in evict_oversubscribe.py:77
 #   (int(tokens / 21.8) produces ~8,600..9,000 tokens for --tokens 9000).
 TOKENS_PER_SYNTH_LINE = 21.8
-# - Resumed-turn hit threshold: a turn with cached_tokens >= 50% of its previous turn's prompt_tokens
-#   recovered the conversation's kept state rather than only a 2-token template entry.
+# - Resumed-turn hit threshold: a turn with cached_tokens >= 50% of its parent turn's prompt_tokens
+#   recovered the parent's kept state rather than only a 2-token template entry.
 RESUMED_HIT_FRACTION = 0.50
 # - Cross-boot prompt-cache pool budget tolerance: live spark6 MemAvailable drift across boots inside
-#   one window stays within 5% (spark6 rank0-20261204..06.log), while a 4 GiB test pool vs 6.2 GiB
-#   production pool differs by >35%.
+#   one window stays within 5% (spark6 rank0-20261204..06.log), while a 4 GiB test pool vs 6.1-6.5 GiB
+#   production-matched pool differs by >34%.
 POOL_BUDGET_DRIFT_TOLERANCE = 0.05
+
+# Config keys that MUST match identically across all ABBA boots in compare() (OTS-905 D3).
+CONSISTENT_CONFIG_KEYS = (
+    "concurrency",
+    "seed",
+    "reply_tokens",
+    "time_scale",
+    "thinking_mode",
+    "exact_sample",
+)
+
+# Env prefixes audited by check-env against scripts/qwen38/zig/target/env/prod.env section 1 (OTS-905 D2).
+PROD_ENV_AUDIT_PREFIXES = (
+    "TENSORFOLD_PROMPT_CACHE_",
+    "TF_FLASHNEXT_",
+)
+PROD_ENV_AUDIT_EXACT = (
+    "TENSORFOLD_WARM_TURNS",
+    "TENSORFOLD_MEMORY_RESERVE_GIB",
+)
+
+# Documented main-composition differences vs origin/production's section 1 prod.env
+# (sources: docs/ENV-REGISTER.md, scripts/qwen38/zig/qwen6-start.sh:38-44, scripts/qwen38/zig/target/env/dev.env:80).
+MAIN_ENV_REQUIRED = {
+    "TENSORFOLD_CUDA_KERNELS": "native",
+    "TF_FLASHNEXT_KV_PAGES": "4096",
+    "TF_FLASHNEXT_MTP_WEIGHTS": "mxfp8",
+}
+# Production's TF_FLASHNEXT_MTP_FP8 overlay has no reader on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS=mxfp8);
+# TF_FLASHNEXT_HC_Q12 defaults to 0 on main (qwen6-start.sh:42-44) vs 1 in prod.env:108.
+MAIN_ENV_PROD_EXCEPTIONS = {
+    "TF_FLASHNEXT_MTP_FP8": None,  # absent on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS=mxfp8)
+    "TF_FLASHNEXT_HC_Q12": ("0", "1"),  # 0 is dev default (qwen6-start.sh:44), 1 is prod.env:108
+}
 
 
 def stratum_for(prompt_tokens: int) -> str:
@@ -115,6 +155,180 @@ def _parse_iso_ts(ts: str) -> float:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
 
 
+def build_trace_tree(raw_rows: list) -> tuple:
+    """Reconstruct a conversation forest (supporting branching) from chronological raw turn rows.
+
+    Each row must have: t_offset_s, prompt_tokens, prod_cached_tokens, reply_tokens, thinking.
+    Returns (turns_list, stats_dict) where every turn carries:
+      - seq: 0..N-1 chronological index
+      - conv_id: root conversation ID (C00, C01, ...)
+      - branch_id: unique branch identifier within conv_id (C00.b0, C00.b1, ...)
+      - resume_parent_seq: exact parent seq whose kept state this turn resumes (or None for roots)
+      - turn_idx: depth from root along the parent chain (0 for roots)
+      - prev_prompt_tokens: parent turn's prompt_tokens (or None for roots)
+      - think_gap_s: elapsed seconds since parent turn (0.0 for roots)
+      - is_evicted_resume: True when attached via evicted-resume linking
+    """
+    n = len(raw_rows)
+    if n == 0:
+        raise ValueError("cannot build trace tree from zero rows")
+
+    parent_of = [None] * n
+    children_of = [[] for _ in range(n)]
+    evicted_link = [False] * n
+    prewindow_hits = 0
+
+    # Step 1: exact prefix-resume parent matching across all prior turns.
+    # Score by (suffix_delta, recency_distance) so an exact 5-token template delta beats a looser match.
+    for seq, r in enumerate(raw_rows):
+        p = int(r["prompt_tokens"])
+        c = int(r["prod_cached_tokens"])
+        if c > MIN_CONV_HIT_TOKENS:
+            best = None
+            for p_seq in range(seq - 1, -1, -1):
+                pp = int(raw_rows[p_seq]["prompt_tokens"])
+                delta = pp - c
+                if 0 <= delta <= RESUME_SUFFIX_TOLERANCE_TOKENS and p >= c:
+                    score = (delta, seq - p_seq)
+                    if best is None or score < best[0]:
+                        best = (score, p_seq)
+                        if delta == 5 and (seq - p_seq) == 1:
+                            break
+            if best is not None:
+                p_seq = best[1]
+                parent_of[seq] = p_seq
+                children_of[p_seq].append(seq)
+            else:
+                prewindow_hits += 1
+
+    # Step 2: link post-eviction resumes (large cold miss continuing a leaf of an ended branch).
+    evicted_resume_links = 0
+    for seq, r in enumerate(raw_rows):
+        if parent_of[seq] is not None:
+            continue
+        p = int(r["prompt_tokens"])
+        c = int(r["prod_cached_tokens"])
+        if p >= MIN_EVICTED_RESUME_PROMPT and c <= MIN_CONV_HIT_TOKENS:
+            best = None
+            for leaf_seq in range(seq - 1, -1, -1):
+                if children_of[leaf_seq]:
+                    continue  # interior node already has a child; only attach to an ended branch tip
+                lp = int(raw_rows[leaf_seq]["prompt_tokens"])
+                if lp < MIN_PARENT_PROMPT_FOR_EVICT_LINK:
+                    continue
+                lout = int(raw_rows[leaf_seq]["reply_tokens"])
+                growth = p - lp
+                gap_s = float(r["t_offset_s"]) - float(raw_rows[leaf_seq]["t_offset_s"])
+                if 20 <= growth <= lout + MAX_TOOL_RESULT_GROWTH_TOKENS and 0.0 <= gap_s <= MAX_EVICT_LINK_GAP_S:
+                    score = (abs(growth - lout), gap_s)
+                    if best is None or score < best[0]:
+                        best = (score, leaf_seq)
+            if best is not None:
+                leaf_seq = best[1]
+                parent_of[seq] = leaf_seq
+                children_of[leaf_seq].append(seq)
+                evicted_link[seq] = True
+                evicted_resume_links += 1
+
+    # Step 3: assign deterministic conv_id (root order), branch_id (forks get new branches), and depth.
+    conv_id_of = [None] * n
+    branch_id_of = [None] * n
+    depth_of = [0] * n
+    branch_counter = {}
+    conv_count = 0
+
+    for seq in range(n):
+        p_seq = parent_of[seq]
+        if p_seq is None:
+            cid = f"C{conv_count:02d}"
+            conv_count += 1
+            conv_id_of[seq] = cid
+            branch_id_of[seq] = f"{cid}.b0"
+            branch_counter[cid] = 1
+            depth_of[seq] = 0
+        else:
+            cid = conv_id_of[p_seq]
+            conv_id_of[seq] = cid
+            depth_of[seq] = depth_of[p_seq] + 1
+            sibs = children_of[p_seq]
+            if sibs[0] == seq:
+                branch_id_of[seq] = branch_id_of[p_seq]
+            else:
+                bnum = branch_counter[cid]
+                branch_counter[cid] = bnum + 1
+                branch_id_of[seq] = f"{cid}.b{bnum}"
+
+    turns = []
+    for seq, r in enumerate(raw_rows):
+        p_seq = parent_of[seq]
+        t_off = round(float(r["t_offset_s"]), 3)
+        if p_seq is not None:
+            prev_p = int(raw_rows[p_seq]["prompt_tokens"])
+            think_gap_s = round(max(0.0, t_off - float(raw_rows[p_seq]["t_offset_s"])), 3)
+        else:
+            prev_p = None
+            think_gap_s = 0.0
+        turns.append({
+            "seq": seq,
+            "t_offset_s": t_off,
+            "think_gap_s": think_gap_s,
+            "conv_id": conv_id_of[seq],
+            "branch_id": branch_id_of[seq],
+            "resume_parent_seq": p_seq,
+            "turn_idx": depth_of[seq],
+            "shared_prefix_group": r.get("shared_prefix_group"),
+            "shared_prefix_tokens": int(r.get("shared_prefix_tokens") or 0),
+            "prompt_tokens": int(r["prompt_tokens"]),
+            "prev_prompt_tokens": prev_p,
+            "reply_tokens": int(r["reply_tokens"]),
+            "thinking": bool(r["thinking"]),
+            "prod_cached_tokens": int(r["prod_cached_tokens"]),
+            "is_evicted_resume": evicted_link[seq],
+        })
+
+    branch_count = len({t["branch_id"] for t in turns})
+    convs_with_children = len({conv_id_of[s] for s in range(n) if parent_of[s] is not None})
+    fork_nodes = sum(1 for ch in children_of if len(ch) > 1)
+    stats = {
+        "conversations": conv_count,
+        "branches": branch_count,
+        "fork_nodes": fork_nodes,
+        "multi_turn_conversations": convs_with_children,
+        "resumed_turns": sum(1 for t in turns if t["resume_parent_seq"] is not None),
+        "evicted_resume_links": evicted_resume_links,
+        "prewindow_or_shared_hits": prewindow_hits,
+    }
+    return turns, stats
+
+
+def _meta_from_turns(turns: list, tree_stats: dict, base_meta: dict) -> dict:
+    prompts = [t["prompt_tokens"] for t in turns]
+    replies = [t["reply_tokens"] for t in turns]
+    gaps = [t["think_gap_s"] for t in turns if t["resume_parent_seq"] is not None]
+    meta = dict(base_meta)
+    meta.update({
+        "requests": len(turns),
+        "conversations": tree_stats["conversations"],
+        "branches": tree_stats["branches"],
+        "fork_nodes": tree_stats["fork_nodes"],
+        "multi_turn_conversations": tree_stats["multi_turn_conversations"],
+        "resumed_turns": tree_stats["resumed_turns"],
+        "evicted_resume_links": tree_stats["evicted_resume_links"],
+        "prewindow_or_shared_hits": tree_stats["prewindow_or_shared_hits"],
+        "prompt_tokens_p50": int(round(percentile(prompts, 0.50) or 0)),
+        "prompt_tokens_p95": int(round(percentile(prompts, 0.95) or 0)),
+        "prompt_tokens_max": max(prompts),
+        "reply_tokens_sum": sum(replies),
+        "reply_tokens_p50": int(round(percentile(replies, 0.50) or 0)),
+        "reply_tokens_p95": int(round(percentile(replies, 0.95) or 0)),
+        "turn_gap_p50_s": round(percentile(gaps, 0.50) or 0.0, 2),
+        "turn_gap_p90_s": round(percentile(gaps, 0.90) or 0.0, 2),
+        "contains_prompt_text": False,
+        "contains_secrets": False,
+    })
+    return meta
+
+
 def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_label: str,
                                    skip_probes: bool = True) -> dict:
     """Extract a shape-faithful, zero-content trace dict from rank0-*.log lines.
@@ -123,7 +337,7 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
     prompt_tokens, cached_tokens, completion_tokens, thinking flag, and cache budget/eviction stats.
     No prompt text, chatcmpl IDs, or secrets are kept.
     """
-    rows = []
+    raw = []
     budgets = set()
     ev_first = None
     ev_last = None
@@ -147,7 +361,7 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
                 out_tok = int(out_s)
                 if skip_probes and out_tok <= 2 and (p_tok <= 100 or (p_tok == c_tok and th_s == "False")):
                     continue
-                rows.append({
+                raw.append({
                     "t": _parse_iso_ts(ts),
                     "prompt_tokens": p_tok,
                     "prod_cached_tokens": c_tok,
@@ -155,198 +369,152 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
                     "reply_tokens": out_tok,
                 })
 
-    if not rows:
+    if not raw:
         raise ValueError(f"no matching completed requests in [{start_iso}, {end_iso}]")
 
-    # Step 1: exact prefix-resume chain linking (cached > MIN_CONV_HIT_TOKENS matching prev_prompt - k).
-    chains = []
-    prewindow_hits = 0
-    for idx, r in enumerate(rows):
-        p = r["prompt_tokens"]
-        c = r["prod_cached_tokens"]
-        matched = None
-        if c > MIN_CONV_HIT_TOKENS:
-            for ch in reversed(chains):
-                if 0 <= ch["last_p"] - c <= RESUME_SUFFIX_TOLERANCE_TOKENS and p >= c:
-                    matched = ch
-                    break
-            if matched is None:
-                for ch in reversed(chains):
-                    for tr in reversed(ch["turns"]):
-                        if 0 <= tr["prompt_tokens"] - c <= RESUME_SUFFIX_TOLERANCE_TOKENS and p >= c:
-                            matched = ch
-                            break
-                    if matched is not None:
-                        break
-            if matched is None:
-                prewindow_hits += 1
-        if matched is None:
-            matched = {"id": len(chains), "turns": [], "last_p": p}
-            chains.append(matched)
-        tr = dict(r, _idx=idx, evicted_resume_link=False)
-        matched["turns"].append(tr)
-        matched["last_p"] = p
+    t0 = raw[0]["t"]
+    for r in raw:
+        r["t_offset_s"] = round(r["t"] - t0, 3)
 
-    # Step 2: link post-eviction resumes (large cold miss continuing a recently ended conversation).
-    active = {ch["id"]: ch for ch in chains}
-    used_prev = set()
-    evicted_resume_links = 0
-    for ch in list(chains):
-        first = ch["turns"][0]
-        if first["prompt_tokens"] >= MIN_EVICTED_RESUME_PROMPT and first["prod_cached_tokens"] <= MIN_CONV_HIT_TOKENS:
-            best = None
-            for pid, pch in active.items():
-                if pid >= ch["id"] or pid in used_prev:
-                    continue
-                last = pch["turns"][-1]
-                if last["prompt_tokens"] < MIN_PARENT_PROMPT_FOR_EVICT_LINK:
-                    continue
-                if last["_idx"] < first["_idx"]:
-                    growth = first["prompt_tokens"] - last["prompt_tokens"]
-                    gap_s = first["t"] - last["t"]
-                    max_growth = last["reply_tokens"] + MAX_TOOL_RESULT_GROWTH_TOKENS
-                    if 20 <= growth <= max_growth and 0.0 <= gap_s <= MAX_EVICT_LINK_GAP_S:
-                        score = (abs(growth - last["reply_tokens"]), gap_s)
-                        if best is None or score < best[0]:
-                            best = (score, pid)
-            if best is not None:
-                pid = best[1]
-                used_prev.add(pid)
-                target = active[pid]
-                for tr in ch["turns"]:
-                    if tr is first:
-                        tr["evicted_resume_link"] = True
-                    target["turns"].append(tr)
-                del active[ch["id"]]
-                evicted_resume_links += 1
-
-    # Assign stable conversation IDs ordered by first appearance.
-    final_chains = sorted(active.values(), key=lambda c: c["turns"][0]["_idx"])
-    conv_map = {}
-    for cid, ch in enumerate(final_chains):
-        conv_name = f"C{cid:02d}"
-        ch["turns"].sort(key=lambda tr: tr["_idx"])
-        for tidx, tr in enumerate(ch["turns"]):
-            conv_map[tr["_idx"]] = (conv_name, tidx, tr["evicted_resume_link"])
-
-    t0 = rows[0]["t"]
-    turns = []
-    conv_prev_t = {}
-    conv_prev_p = {}
-    for seq, r in enumerate(rows):
-        conv_id, turn_idx, ev_link = conv_map[seq]
-        t_off = round(r["t"] - t0, 3)
-        prev_t = conv_prev_t.get(conv_id)
-        think_gap_s = round(max(0.0, t_off - prev_t), 3) if prev_t is not None else 0.0
-        prev_p = conv_prev_p.get(conv_id)
-        turns.append({
-            "seq": seq,
-            "t_offset_s": t_off,
-            "think_gap_s": think_gap_s,
-            "conv_id": conv_id,
-            "turn_idx": turn_idx,
-            "shared_prefix_group": None,
-            "shared_prefix_tokens": 0,
-            "prompt_tokens": r["prompt_tokens"],
-            "prev_prompt_tokens": prev_p,
-            "reply_tokens": r["reply_tokens"],
-            "thinking": r["thinking"],
-            "prod_cached_tokens": r["prod_cached_tokens"],
-            "is_evicted_resume": ev_link,
-        })
-        conv_prev_t[conv_id] = t_off
-        conv_prev_p[conv_id] = r["prompt_tokens"]
-
-    prompts = [t["prompt_tokens"] for t in turns]
-    replies = [t["reply_tokens"] for t in turns]
-    gaps = [t["think_gap_s"] for t in turns if t["turn_idx"] >= 1]
-    multi_convs = sum(1 for ch in final_chains if len(ch["turns"]) >= 2)
-    meta = {
+    turns, tree_stats = build_trace_tree(raw)
+    base_meta = {
         "source": source_label,
         "window_start": start_iso,
         "window_end": end_iso,
-        "requests": len(turns),
-        "conversations": len(final_chains),
-        "multi_turn_conversations": multi_convs,
-        "resumed_turns": sum(1 for t in turns if t["turn_idx"] >= 1),
-        "evicted_resume_links": evicted_resume_links,
-        "prewindow_or_shared_hits": prewindow_hits,
         "prod_budget_mib": sorted(budgets),
         "prod_evictions_delta": (ev_last - ev_first) if (ev_first is not None and ev_last is not None) else None,
-        "prompt_tokens_p50": int(round(percentile(prompts, 0.50) or 0)),
-        "prompt_tokens_p95": int(round(percentile(prompts, 0.95) or 0)),
-        "prompt_tokens_max": max(prompts),
-        "reply_tokens_p50": int(round(percentile(replies, 0.50) or 0)),
-        "reply_tokens_p95": int(round(percentile(replies, 0.95) or 0)),
-        "turn_gap_p50_s": round(percentile(gaps, 0.50) or 0.0, 2),
-        "turn_gap_p90_s": round(percentile(gaps, 0.90) or 0.0, 2),
-        "contains_prompt_text": False,
-        "contains_secrets": False,
     }
-    return {"schema_version": SCHEMA_VERSION, "meta": meta, "turns": turns}
+    return {"schema_version": SCHEMA_VERSION, "meta": _meta_from_turns(turns, tree_stats, base_meta), "turns": turns}
+
+
+def rebuild_trace_doc(old_doc: dict) -> dict:
+    """Rebuild tree links on an existing zero-content trace JSON (host-only, no log re-read needed)."""
+    old_turns = sorted(old_doc["turns"], key=lambda t: int(t["seq"]))
+    raw = [
+        {
+            "t_offset_s": float(t["t_offset_s"]),
+            "prompt_tokens": int(t["prompt_tokens"]),
+            "prod_cached_tokens": int(t["prod_cached_tokens"]),
+            "reply_tokens": int(t["reply_tokens"]),
+            "thinking": bool(t["thinking"]),
+            "shared_prefix_group": t.get("shared_prefix_group"),
+            "shared_prefix_tokens": int(t.get("shared_prefix_tokens") or 0),
+        }
+        for t in old_turns
+    ]
+    turns, tree_stats = build_trace_tree(raw)
+    old_meta = old_doc.get("meta") or {}
+    base_meta = {
+        "source": old_meta.get("source"),
+        "window_start": old_meta.get("window_start"),
+        "window_end": old_meta.get("window_end"),
+        "prod_budget_mib": old_meta.get("prod_budget_mib"),
+        "prod_evictions_delta": old_meta.get("prod_evictions_delta"),
+    }
+    return {"schema_version": SCHEMA_VERSION, "meta": _meta_from_turns(turns, tree_stats, base_meta), "turns": turns}
 
 
 class PromptSynthesizer:
-    """Deterministic, prefix-preserving synthetic prompt builder for shape-faithful replays.
+    """Deterministic, tree-aware, prefix-preserving synthetic prompt builder for shape-faithful replays.
 
-    Every (seed, conv_id) maps to a deterministic line stream:
-    - If a turn specifies shared_prefix_group and shared_prefix_tokens > 0, the prompt begins with
-      the deterministic line stream for (seed, "shared", shared_prefix_group) of that token length.
-    - The conversation-specific body starts with a unique seeded header so distinct conversations
-      never collide accidentally, then extends line-by-line as prompt_tokens grows across turns.
-    - Turn k >= 1 strictly extends turn k-1's exact string whenever prompt_tokens[k] >= prompt_tokens[k-1],
-      so TensorFold's prompt cache sees the exact same shared-prefix structure as real multi-turn chats.
-    - Prompts depend ONLY on (seed, shared_prefix_group, shared_prefix_tokens, conv_id, prompt_tokens),
-      never on arrival order or other conversations, so cold-ref sends byte-identical prompts.
+    - Root turns (resume_parent_seq is None) start from an optional shared prefix group stream plus a
+      unique seeded root stream for their conv_id.
+    - Child turns (resume_parent_seq is not None) build directly on their exact parent turn's lines
+      plus a delta stream keyed by (branch_id, seq). Two branches forked from the same parent share
+      byte-identical text up to the parent and diverge immediately on the very first appended line,
+      so an evicted turn on Branch A can never spuriously hit a state from Branch B.
+    - Prompts depend ONLY on (seed, trace tree), never on arrival order or concurrency, so cold-ref
+      replays byte-identical prompts.
     """
 
-    def __init__(self, seed: int):
+    def __init__(self, seed: int, turns: list = None):
         self.seed = seed
         self._lock = threading.Lock()
         self._streams = {}  # key -> {"rnd": Random, "lines": [str, ...]}
+        self._turn_lines = {}  # seq -> [str, ...]
+        self._turns_by_seq = {int(t["seq"]): t for t in (turns or [])}
 
     def _lines_for(self, key: str, header: str, count: int) -> list:
-        with self._lock:
-            st = self._streams.get(key)
-            if st is None:
-                rnd = Random(f"{self.seed}:{key}")
-                first = f"{header} {rnd.getrandbits(32):08x} of the number set."
-                st = {"rnd": rnd, "lines": [first]}
-                self._streams[key] = st
-            lines = st["lines"]
-            rnd = st["rnd"]
-            while len(lines) < count:
-                idx = len(lines)
-                lines.append(f"{idx}. " + " ".join(rnd.choice(eo.WORDS) for _ in range(12)))
-            return list(lines[:count])
+        st = self._streams.get(key)
+        if st is None:
+            rnd = Random(f"{self.seed}:{key}")
+            first = f"{header} {rnd.getrandbits(32):08x} of the number set."
+            st = {"rnd": rnd, "lines": [first]}
+            self._streams[key] = st
+        lines = st["lines"]
+        rnd = st["rnd"]
+        while len(lines) < count:
+            idx = len(lines)
+            lines.append(f"{idx}. " + " ".join(rnd.choice(eo.WORDS) for _ in range(12)))
+        return list(lines[:count])
 
-    def prompt_for_turn(self, turn: dict) -> str:
-        target_tokens = int(turn["prompt_tokens"])
-        shared_tokens = int(turn.get("shared_prefix_tokens") or 0)
-        shared_group = turn.get("shared_prefix_group")
-        parts = []
-        if shared_group and shared_tokens > 0:
-            s_lines = max(1, int(round(shared_tokens / TOKENS_PER_SYNTH_LINE)))
-            parts.extend(self._lines_for(f"shared:{shared_group}", f"Shared {shared_group}", s_lines))
-            rem_tokens = max(0, target_tokens - shared_tokens)
+    def _target_line_count(self, tokens: int) -> int:
+        return max(1, int(round(tokens / TOKENS_PER_SYNTH_LINE)))
+
+    def _build_turn_lines(self, turn: dict, turns_by_seq: dict) -> list:
+        seq = int(turn["seq"])
+        cached = self._turn_lines.get(seq)
+        if cached is not None:
+            return cached
+
+        target_lines = self._target_line_count(int(turn["prompt_tokens"]))
+        parent_seq = turn.get("resume_parent_seq")
+        if parent_seq is not None and int(parent_seq) in turns_by_seq:
+            parent_turn = turns_by_seq[int(parent_seq)]
+            parent_lines = self._build_turn_lines(parent_turn, turns_by_seq)
+            branch_id = turn.get("branch_id") or f"{turn['conv_id']}.b0"
+            if target_lines <= len(parent_lines):
+                # Shrinking rewind/compaction on a branch: keep prefix up to target_lines - 1 and
+                # stamp a branch-unique tail line if forked so sibling branches never collapse.
+                parent_branch = parent_turn.get("branch_id") or f"{parent_turn['conv_id']}.b0"
+                if branch_id != parent_branch and target_lines >= 2:
+                    mark = self._lines_for(f"step:{branch_id}:{seq}", f"Branch {branch_id} s{seq}", 1)
+                    out = list(parent_lines[:target_lines - 1]) + mark
+                else:
+                    out = list(parent_lines[:target_lines])
+            else:
+                delta = target_lines - len(parent_lines)
+                suffix = self._lines_for(
+                    f"step:{branch_id}:{seq}",
+                    f"Branch {branch_id} s{seq}",
+                    delta,
+                )
+                out = list(parent_lines) + suffix
         else:
-            rem_tokens = target_tokens
-        if rem_tokens > 0 or not parts:
-            c_lines = max(1, int(round(rem_tokens / TOKENS_PER_SYNTH_LINE)))
-            conv_id = turn["conv_id"]
-            parts.extend(self._lines_for(f"conv:{conv_id}", f"Record {conv_id}", c_lines))
-        return "\n".join(parts)
+            # Root turn (or legacy trace without resume_parent_seq).
+            shared_tokens = int(turn.get("shared_prefix_tokens") or 0)
+            shared_group = turn.get("shared_prefix_group")
+            out = []
+            if shared_group and shared_tokens > 0:
+                s_lines = self._target_line_count(shared_tokens)
+                out.extend(self._lines_for(f"shared:{shared_group}", f"Shared {shared_group}", s_lines))
+                rem_lines = max(0, target_lines - s_lines)
+            else:
+                rem_lines = target_lines
+            if rem_lines > 0 or not out:
+                conv_id = turn["conv_id"]
+                out.extend(self._lines_for(f"conv:{conv_id}", f"Record {conv_id}", max(1, rem_lines)))
+
+        self._turn_lines[seq] = out
+        return out
+
+    def prompt_for_turn(self, turn: dict, turns_by_seq: dict = None) -> str:
+        lookup = turns_by_seq if turns_by_seq is not None else self._turns_by_seq
+        with self._lock:
+            lines = self._build_turn_lines(turn, lookup)
+        return "\n".join(lines)
 
 
 def select_exact_sample(turns: list, sample_size: int) -> list:
     """Deterministically select up to sample_size resumed turns stratified across prompt sizes.
 
-    Prefers resumed turns (turn_idx >= 1), prioritizing reconstructed evicted resumes first within
-    each stratum so the exactness check covers the exact turns where eviction policies disagree.
+    Prefers resumed turns (resume_parent_seq is not None, or turn_idx >= 1), prioritizing
+    reconstructed evicted resumes first within each stratum so the exactness check covers the
+    turns where eviction policies disagree.
     """
     if sample_size <= 0:
         return []
-    resumed = [t for t in turns if t["turn_idx"] >= 1]
+    resumed = [t for t in turns if (t.get("resume_parent_seq") is not None or t["turn_idx"] >= 1)]
     if not resumed:
         resumed = list(turns)
     by_stratum = {name: [] for name, _, _ in PROMPT_STRATA}
@@ -357,7 +525,6 @@ def select_exact_sample(turns: list, sample_size: int) -> list:
 
     picked = []
     seen = set()
-    # Round-robin across strata so every populated prompt-size bucket is represented.
     while len(picked) < sample_size:
         progressed = False
         for name, _, _ in PROMPT_STRATA:
@@ -374,6 +541,80 @@ def select_exact_sample(turns: list, sample_size: int) -> list:
     return sorted(picked)
 
 
+def parse_prod_env_section1(prod_env_path: str) -> dict:
+    """Read section 1 (live carried exports, before '# --- explicit defaults:') of prod.env."""
+    out = {}
+    with open(prod_env_path, encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if s.startswith("# --- explicit defaults"):
+                break
+            if s.startswith("export ") and "=" in s:
+                kv = s[len("export "):]
+                k, _, v = kv.partition("=")
+                out[k.strip()] = v.strip()
+    return out
+
+
+def parse_env_file(env_file_path: str) -> dict:
+    out = {}
+    with open(env_file_path, encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            if s.startswith("export "):
+                s = s[len("export "):]
+            k, _, v = s.partition("=")
+            out[k.strip()] = v.strip()
+    return out
+
+
+def check_arm_env_against_prod(container_env: dict, prod_section1: dict, arm: str) -> list:
+    """Verify a boot's container env carries production's prompt-cache and flashnext knobs (OTS-905 D2).
+
+    Returns a list of problem strings (empty when clean). Fails on any missing or drifted
+    TENSORFOLD_PROMPT_CACHE_*, TENSORFOLD_WARM_TURNS, TENSORFOLD_MEMORY_RESERVE_GIB, or
+    TF_FLASHNEXT_* setting other than TF_CACHE_EVICT and the documented main-only differences.
+    """
+    problems = []
+
+    if container_env.get("TF_CACHE_EVICT") != arm:
+        problems.append(
+            f"TF_CACHE_EVICT mismatch: expected '{arm}', container has '{container_env.get('TF_CACHE_EVICT')}'"
+        )
+
+    for k, want in sorted(MAIN_ENV_REQUIRED.items()):
+        got = container_env.get(k)
+        if got != want:
+            problems.append(f"main-required {k}: expected '{want}', container has '{got}'")
+
+    def _in_scope(name: str) -> bool:
+        return name in PROD_ENV_AUDIT_EXACT or name.startswith(PROD_ENV_AUDIT_PREFIXES)
+
+    prod_scoped = {k: v for k, v in prod_section1.items() if _in_scope(k)}
+    for k, prod_val in sorted(prod_scoped.items()):
+        if k in MAIN_ENV_PROD_EXCEPTIONS:
+            allowed = MAIN_ENV_PROD_EXCEPTIONS[k]
+            got = container_env.get(k)
+            if allowed is None:
+                if got is not None:
+                    problems.append(f"{k}: expected absent on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS), got '{got}'")
+            elif got not in allowed:
+                problems.append(f"{k}: expected one of {allowed}, container has '{got}'")
+            continue
+        got = container_env.get(k)
+        if got != prod_val:
+            problems.append(f"{k}: prod.env has '{prod_val}', container has '{got}'")
+
+    allowed_extra = set(MAIN_ENV_REQUIRED.keys()) | {"TF_CACHE_EVICT"}
+    for k in sorted(container_env.keys()):
+        if _in_scope(k) and k not in prod_scoped and k not in allowed_extra:
+            problems.append(f"{k}: unexpected extra knob '{container_env[k]}' not in prod.env or main-only list")
+
+    return problems
+
+
 def stream_turn(base: str, model: str, prompt: str, max_tokens: int, enable_thinking: bool = False) -> dict:
     """Send one greedy chat completion request and measure client TTFT + usage + token_sha256."""
     body = {
@@ -385,7 +626,6 @@ def stream_turn(base: str, model: str, prompt: str, max_tokens: int, enable_thin
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
         "messages": [{"role": "user", "content": prompt}],
     }
-    import urllib.request
     req = urllib.request.Request(
         base + "/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -438,16 +678,22 @@ def _policy_delta(after: dict, before: dict) -> dict:
 
 def summarize_rows(rows: list) -> dict:
     """Compute overall, resumed-turn, and per-stratum TTFT and cache hit metrics."""
+    def _is_resumed(r: dict) -> bool:
+        return r.get("resume_parent_seq") is not None or r.get("turn_idx", 0) >= 1
+
     def _metrics(subset: list) -> dict:
         ttfts = [r["ttft_s"] for r in subset if r.get("ttft_s") is not None]
         ptoks = sum(r["prompt_tokens"] for r in subset if r.get("prompt_tokens"))
         ctoks = sum(r["cached_tokens"] for r in subset if r.get("cached_tokens") is not None)
-        resumed_sub = [r for r in subset if r["turn_idx"] >= 1]
+        resumed_sub = [r for r in subset if _is_resumed(r)]
         resumed_hits = 0
         for r in resumed_sub:
-            prev_p = r.get("prev_prompt_tokens") or r.get("prompt_tokens") or 0
+            # Base RESUMED_HIT_FRACTION strictly on the exact resume parent's prompt tokens (D1).
+            parent_p = r.get("prev_prompt_tokens")
+            if parent_p is None:
+                parent_p = r.get("prompt_tokens") or 0
             c = r.get("cached_tokens") or 0
-            if prev_p > 0 and c >= prev_p * RESUMED_HIT_FRACTION:
+            if parent_p > 0 and c >= parent_p * RESUMED_HIT_FRACTION:
                 resumed_hits += 1
         return {
             "count": len(subset),
@@ -463,7 +709,7 @@ def summarize_rows(rows: list) -> dict:
             "resumed_hit_rate": (resumed_hits / len(resumed_sub)) if resumed_sub else None,
         }
 
-    resumed_all = [r for r in rows if r["turn_idx"] >= 1]
+    resumed_all = [r for r in rows if _is_resumed(r)]
     evicted_resumes = [r for r in rows if r.get("is_evicted_resume")]
     by_stratum = {}
     for name, _, _ in PROMPT_STRATA:
@@ -483,8 +729,8 @@ def load_trace(path: str) -> tuple:
         raw = f.read()
     sha = hashlib.sha256(raw).hexdigest()
     doc = json.loads(raw.decode("utf-8"))
-    if doc.get("schema_version") != SCHEMA_VERSION or not isinstance(doc.get("turns"), list):
-        raise SystemExit(f"invalid trace schema in {path}: expected schema_version={SCHEMA_VERSION} and turns list")
+    if doc.get("schema_version") not in (1, SCHEMA_VERSION) or not isinstance(doc.get("turns"), list):
+        raise SystemExit(f"invalid trace schema in {path}: expected schema_version in (1, {SCHEMA_VERSION}) and turns list")
     return doc, sha
 
 
@@ -504,24 +750,33 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
     pc_before = eo.prompt_cache_stats(base)
     budget_bytes = int(pc_before.get("budget_bytes") or 0)
     budget_gib = budget_bytes / (1 << 30)
+    if budget_bytes <= 0:
+        raise SystemExit(f"live prompt cache budget is {budget_bytes} B (refusing to run on a zero-budget pool)")
     if min_pool_gib > 0.0 and budget_gib < min_pool_gib:
         raise SystemExit(
             f"live prompt cache budget {budget_gib:.2f} GiB is below --min-pool-gib {min_pool_gib:.2f} "
             "(refusing to measure a mis-sized test pool)"
         )
 
-    synth = PromptSynthesizer(seed)
+    turns_by_seq = {int(t["seq"]): t for t in turns}
+    synth = PromptSynthesizer(seed, turns)
     sample_seqs = set(select_exact_sample(turns, exact_sample))
 
-    # Pre-build per-conversation ordering events so turn k+1 never starts before turn k completes.
-    turn_done = {t["seq"]: threading.Event() for t in turns}
-    prev_seq_for = {}
+    # Per-branch dependency events: each turn waits for its exact resume_parent_seq (D1),
+    # falling back to prior turn of same conv_id only for legacy v1 traces without resume_parent_seq.
+    turn_done = {int(t["seq"]): threading.Event() for t in turns}
+    dep_seq_for = {}
     last_seq_by_conv = {}
     for t in turns:
-        cid = t["conv_id"]
-        if cid in last_seq_by_conv:
-            prev_seq_for[t["seq"]] = last_seq_by_conv[cid]
-        last_seq_by_conv[cid] = t["seq"]
+        seq = int(t["seq"])
+        if "resume_parent_seq" in t:
+            if t["resume_parent_seq"] is not None:
+                dep_seq_for[seq] = int(t["resume_parent_seq"])
+        else:
+            cid = t["conv_id"]
+            if cid in last_seq_by_conv:
+                dep_seq_for[seq] = last_seq_by_conv[cid]
+            last_seq_by_conv[cid] = seq
 
     start_mono = time.perf_counter()
     results_by_seq = {}
@@ -529,16 +784,16 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
     print_lock = threading.Lock()
 
     def _run_one(turn: dict) -> dict:
-        seq = turn["seq"]
-        prev_seq = prev_seq_for.get(seq)
-        if prev_seq is not None:
-            turn_done[prev_seq].wait()
+        seq = int(turn["seq"])
+        dep_seq = dep_seq_for.get(seq)
+        if dep_seq is not None and dep_seq in turn_done:
+            turn_done[dep_seq].wait()
         if time_scale > 0.0:
             target_t = start_mono + float(turn["t_offset_s"]) * time_scale
             wait_s = target_t - time.perf_counter()
             if wait_s > 0:
                 time.sleep(wait_s)
-        prompt = synth.prompt_for_turn(turn)
+        prompt = synth.prompt_for_turn(turn, turns_by_seq)
         max_toks = reply_tokens if reply_tokens > 0 else max(1, int(turn["reply_tokens"]))
         enable_thinking = bool(turn["thinking"]) if thinking_mode == "trace" else False
         error = None
@@ -558,6 +813,8 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
         row = {
             "seq": seq,
             "conv_id": turn["conv_id"],
+            "branch_id": turn.get("branch_id"),
+            "resume_parent_seq": turn.get("resume_parent_seq"),
             "turn_idx": turn["turn_idx"],
             "is_evicted_resume": bool(turn.get("is_evicted_resume")),
             "target_prompt_tokens": int(turn["prompt_tokens"]),
@@ -574,8 +831,9 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
         with print_lock:
             ttft_str = f"{row['ttft_s']:.3f}s" if row["ttft_s"] is not None else "ERR"
             sha_str = str(row["token_sha256"])[:12] if row["token_sha256"] else "none"
+            b_lbl = row["branch_id"] or row["conv_id"]
             print(
-                f"seq={seq:03d} {row['conv_id']}#t{row['turn_idx']} "
+                f"seq={seq:03d} {b_lbl}#t{row['turn_idx']} "
                 f"prompt={row['prompt_tokens']} cached={row['cached_tokens']} "
                 f"ttft={ttft_str} sha={sha_str}"
                 + (f" ERR={error}" if error else ""),
@@ -589,17 +847,16 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
             f.result()
 
     wall_s = time.perf_counter() - start_mono
-    rows = [results_by_seq[t["seq"]] for t in turns]
+    rows = [results_by_seq[int(t["seq"])] for t in turns]
     pc_after = eo.prompt_cache_stats(base)
 
     # Optional post-replay serial exactness probe for sampled turns when concurrency > 1:
     # Separates cache corruption from FP8 concurrent-batch near-tie flips (docs/FP8-KV-QUALITY-EVAL.md).
     serial_probes = {}
     if serial_reverify and sample_seqs:
-        turns_by_seq = {t["seq"]: t for t in turns}
         for seq in sorted(sample_seqs):
             t = turns_by_seq[seq]
-            prompt = synth.prompt_for_turn(t)
+            prompt = synth.prompt_for_turn(t, turns_by_seq)
             max_toks = reply_tokens if reply_tokens > 0 else max(1, int(t["reply_tokens"]))
             enable_thinking = bool(t["thinking"]) if thinking_mode == "trace" else False
             try:
@@ -613,11 +870,10 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
     exact_vs_cold_all = None
     if cold_url:
         cold_base = cold_url.rstrip("/")
-        turns_by_seq = {t["seq"]: t for t in turns}
         cold_checks = []
         for seq in sorted(sample_seqs):
             t = turns_by_seq[seq]
-            prompt = synth.prompt_for_turn(t)
+            prompt = synth.prompt_for_turn(t, turns_by_seq)
             max_toks = reply_tokens if reply_tokens > 0 else max(1, int(t["reply_tokens"]))
             enable_thinking = bool(t["thinking"]) if thinking_mode == "trace" else False
             cr = stream_turn(cold_base, model, prompt, max_toks, enable_thinking=enable_thinking)
@@ -632,6 +888,7 @@ def run_replay(base: str, model: str, trace_doc: dict, trace_sha: str, *,
             cold_checks.append({
                 "seq": seq,
                 "conv_id": t["conv_id"],
+                "branch_id": t.get("branch_id"),
                 "turn_idx": t["turn_idx"],
                 "arm_sha": arm_row["token_sha256"],
                 "serial_sha": serial_row.get("token_sha256") if serial_row else None,
@@ -720,13 +977,13 @@ def run_cold_ref(base: str, model: str, trace_doc: dict, trace_sha: str, *,
     """Run the deterministic exactness sample on a cache-off cold boot (--prompt-cache-gib 0)."""
     base = base.rstrip("/")
     turns = trace_doc["turns"]
-    turns_by_seq = {t["seq"]: t for t in turns}
+    turns_by_seq = {int(t["seq"]): t for t in turns}
     sample_seqs = select_exact_sample(turns, exact_sample)
-    synth = PromptSynthesizer(seed)
+    synth = PromptSynthesizer(seed, turns)
     items = []
     for seq in sample_seqs:
         t = turns_by_seq[seq]
-        prompt = synth.prompt_for_turn(t)
+        prompt = synth.prompt_for_turn(t, turns_by_seq)
         max_toks = reply_tokens if reply_tokens > 0 else max(1, int(t["reply_tokens"]))
         enable_thinking = bool(t["thinking"]) if thinking_mode == "trace" else False
         r = stream_turn(base, model, prompt, max_toks, enable_thinking=enable_thinking)
@@ -738,6 +995,7 @@ def run_cold_ref(base: str, model: str, trace_doc: dict, trace_sha: str, *,
         item = {
             "seq": seq,
             "conv_id": t["conv_id"],
+            "branch_id": t.get("branch_id"),
             "turn_idx": t["turn_idx"],
             "max_tokens_sent": max_toks,
             "thinking_sent": enable_thinking,
@@ -745,7 +1003,7 @@ def run_cold_ref(base: str, model: str, trace_doc: dict, trace_sha: str, *,
         }
         items.append(item)
         print(
-            f"COLD seq={seq:03d} {t['conv_id']}#t{t['turn_idx']} "
+            f"COLD seq={seq:03d} {t.get('branch_id') or t['conv_id']}#t{t['turn_idx']} "
             f"prompt={r['prompt_tokens']} cached={r['cached_tokens']} "
             f"sha={str(r['token_sha256'])[:12]} complete={r['complete']}",
             flush=True,
@@ -781,16 +1039,18 @@ def _load_json(path: str) -> dict:
 
 
 def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
-                  allow_no_cold: bool = False) -> tuple:
+                  allow_no_cold: bool = False, min_pool_gib: float = 0.0) -> tuple:
     """Evaluate ABBA replay results against the pre-registered OTS-905 pass rule.
 
     Returns (exit_code, verdict_dict) where exit_code is:
       0  = PASS
       10 = FAIL (regression, exactness mismatch, or hit-rate loss)
-      2  = INVALID (incomplete runs, trace mismatch, pool mismatch, missing cold-ref, or engagement failure)
+      2  = INVALID (incomplete runs, trace/config/pool mismatch, zero/undersized pool,
+                    missing cold-ref, or engagement failure)
     """
     invalid_reasons = []
     fail_reasons = []
+    warnings = []
 
     if len(arm_a_docs) < 2 or len(arm_b_docs) < 2:
         invalid_reasons.append(f"ABBA requires >=2 boots per arm (got A={len(arm_a_docs)}, B={len(arm_b_docs)})")
@@ -800,9 +1060,30 @@ def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
     if len(trace_shas) != 1:
         invalid_reasons.append(f"arms ran different traces: {sorted(str(s) for s in trace_shas)}")
 
-    # Pool-size consistency guard across boots (prevents mixing a 4 GiB test boot with production pool boots).
-    budgets = [int(d.get("pool_budget_bytes") or 0) for _, _, d in all_docs]
-    if budgets and min(budgets) > 0:
+    # Config consistency guard across all ABBA boots (D3: never silently compare mismatched runs).
+    for key in CONSISTENT_CONFIG_KEYS:
+        vals = [((d.get("config") or {}).get(key)) for _, _, d in all_docs]
+        # Convert lists (e.g. exact_sample) to tuples for set comparison.
+        norm = {tuple(v) if isinstance(v, list) else v for v in vals}
+        if len(norm) != 1:
+            invalid_reasons.append(f"config mismatch across boots for '{key}': {vals}")
+
+    # Pool-size guard: never skip on zero/missing budget, enforce min_pool_gib, enforce <=5% drift (D3).
+    budgets = []
+    min_budget_bytes = int(min_pool_gib * (1 << 30)) if min_pool_gib > 0.0 else 0
+    for arm, idx, d in all_docs:
+        label = f"{arm}{idx + 1}"
+        b = d.get("pool_budget_bytes")
+        if b is None or int(b) <= 0:
+            invalid_reasons.append(f"{label}: missing or zero pool_budget_bytes ({b})")
+        else:
+            bi = int(b)
+            budgets.append(bi)
+            if min_budget_bytes > 0 and bi < min_budget_bytes:
+                invalid_reasons.append(
+                    f"{label}: pool_budget_bytes {bi / (1 << 30):.3f} GiB < --min-pool-gib {min_pool_gib:.2f}"
+                )
+    if len(budgets) == len(all_docs) and budgets:
         if (max(budgets) - min(budgets)) / max(budgets) > POOL_BUDGET_DRIFT_TOLERANCE:
             invalid_reasons.append(
                 f"pool_budget_bytes drifted >{int(POOL_BUDGET_DRIFT_TOLERANCE * 100)}% across boots: "
@@ -834,7 +1115,7 @@ def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
             if cr_tot <= 0:
                 invalid_reasons.append(f"{label}: credited_victims_boot_total=0 on B arm (credit never discriminated)")
 
-    # 2. Exactness check against cold-ref (required unless explicitly waived).
+    # 2. Exactness check against cold-ref (required unless explicitly waived) + direct C=8 mismatch tracking.
     exact_summary = None
     if cold_doc is None:
         if not allow_no_cold:
@@ -842,15 +1123,19 @@ def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
     else:
         if not cold_doc.get("complete_all"):
             invalid_reasons.append("cold-ref is incomplete")
+        if cold_doc.get("trace_sha256") and len(trace_shas) == 1 and cold_doc.get("trace_sha256") not in trace_shas:
+            invalid_reasons.append(f"cold-ref trace_sha256 {cold_doc.get('trace_sha256')} != arm trace")
         cold_by_seq = {int(i["seq"]): i["token_sha256"] for i in cold_doc.get("items") or []}
         if not cold_by_seq:
             invalid_reasons.append("cold-ref contains zero sampled items")
         exact_summary = {}
+        direct_counts = {"A": 0, "B": 0}
         for arm, idx, d in all_docs:
             label = f"{arm}{idx + 1}"
             rows_by_seq = {int(r["seq"]): r for r in d.get("rows") or []}
             serial_probes = d.get("serial_exact_probes") or {}
             conc = int((d.get("config") or {}).get("concurrency") or 1)
+            direct_mismatches = []
             mismatches = []
             for seq, cold_sha in sorted(cold_by_seq.items()):
                 r = rows_by_seq.get(seq)
@@ -858,12 +1143,27 @@ def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
                 direct_ok = (cold_sha is not None and arm_sha == cold_sha)
                 ser = serial_probes.get(str(seq))
                 ser_ok = (ser is not None and cold_sha is not None and ser.get("token_sha256") == cold_sha)
+                if not direct_ok:
+                    direct_mismatches.append({"seq": seq, "cold_sha": cold_sha, "arm_sha": arm_sha,
+                                              "serial_sha": ser.get("token_sha256") if ser else None,
+                                              "serial_matched": ser_ok})
                 if not (direct_ok or (conc > 1 and ser_ok)):
                     mismatches.append({"seq": seq, "cold_sha": cold_sha, "arm_sha": arm_sha,
                                        "serial_sha": ser.get("token_sha256") if ser else None})
-            exact_summary[label] = {"checked": len(cold_by_seq), "mismatches": mismatches}
+            direct_counts[arm] += len(direct_mismatches)
+            exact_summary[label] = {
+                "checked": len(cold_by_seq),
+                "direct_mismatch_count": len(direct_mismatches),
+                "direct_mismatches": direct_mismatches,
+                "mismatches": mismatches,
+            }
             if mismatches:
                 fail_reasons.append(f"{label}: {len(mismatches)}/{len(cold_by_seq)} exactness mismatches vs cold")
+        if direct_counts["B"] > direct_counts["A"]:
+            warnings.append(
+                f"direct C=8 exactness mismatches higher on B than A (B={direct_counts['B']}, "
+                f"A={direct_counts['A']}): inspect before relying on serial fallback"
+            )
 
     # 3. Performance & hit-rate checks (ABBA means + A-vs-A noise floor).
     def _extract(docs, key):
@@ -934,6 +1234,7 @@ def evaluate_abba(arm_a_docs: list, arm_b_docs: list, cold_doc: dict = None,
         "verdict": verdict,
         "invalid_reasons": invalid_reasons,
         "fail_reasons": fail_reasons,
+        "warnings": warnings,
         "comparisons": comparisons,
         "cell_checks": cell_checks,
         "exact_summary": exact_summary,
@@ -952,6 +1253,15 @@ def main(argv=None) -> int:
     pe.add_argument("--source-label", default="spark6:rank0", help="provenance label recorded in trace meta")
     pe.add_argument("--keep-probes", action="store_true", help="include tiny health/canary probe lines")
     pe.add_argument("--output", required=True, help="output trace JSON path")
+
+    prb = sub.add_parser("rebuild", help="rebuild tree links on an existing zero-content trace JSON (host-only)")
+    prb.add_argument("trace", help="input trace JSON path")
+    prb.add_argument("--output", required=True, help="output trace JSON path")
+
+    pce = sub.add_parser("check-env", help="preflight-diff container env.txt against prod.env cache/flashnext knobs")
+    pce.add_argument("--env-file", required=True, help="boot container env.txt from docker inspect")
+    pce.add_argument("--prod-env", required=True, help="path to scripts/qwen38/zig/target/env/prod.env")
+    pce.add_argument("--arm", choices=("main", "decayed_resume"), required=True, help="expected TF_CACHE_EVICT value")
 
     pr = sub.add_parser("run", help="replay a trace JSON against a live TensorFold serve")
     pr.add_argument("base", help="serve base URL, e.g. http://127.0.0.1:8080")
@@ -987,6 +1297,8 @@ def main(argv=None) -> int:
     pcomp.add_argument("--arm-a", nargs="+", required=True, help="result JSON files for arm A (main)")
     pcomp.add_argument("--arm-b", nargs="+", required=True, help="result JSON files for arm B (decayed_resume)")
     pcomp.add_argument("--cold", help="cold-ref JSON file")
+    pcomp.add_argument("--min-pool-gib", type=float, default=0.0,
+                       help="minimum prompt-cache pool budget in GiB required on every boot (cited in leg spec)")
     pcomp.add_argument("--allow-no-cold", action="store_true",
                        help="explicitly waive cold-ref exactness check (diagnostic only; never for a promotion verdict)")
     pcomp.add_argument("--output", help="optional verdict report JSON path")
@@ -1003,11 +1315,38 @@ def main(argv=None) -> int:
         m = doc["meta"]
         print(
             f"EXTRACTED {args.output}: reqs={m['requests']} convs={m['conversations']} "
-            f"(multi={m['multi_turn_conversations']}) resumed={m['resumed_turns']} "
+            f"branches={m['branches']} forks={m['fork_nodes']} resumed={m['resumed_turns']} "
             f"ev_links={m['evicted_resume_links']} p50={m['prompt_tokens_p50']} "
             f"p95={m['prompt_tokens_p95']} prod_evict_delta={m['prod_evictions_delta']}",
             flush=True,
         )
+        return 0
+
+    if args.cmd == "rebuild":
+        old_doc, _ = load_trace(args.trace)
+        new_doc = rebuild_trace_doc(old_doc)
+        with open(args.output, "w", encoding="utf-8") as f:
+            json.dump(new_doc, f, indent=2)
+            f.write("\n")
+        m = new_doc["meta"]
+        print(
+            f"REBUILT {args.output}: reqs={m['requests']} convs={m['conversations']} "
+            f"branches={m['branches']} forks={m['fork_nodes']} resumed={m['resumed_turns']} "
+            f"ev_links={m['evicted_resume_links']}",
+            flush=True,
+        )
+        return 0
+
+    if args.cmd == "check-env":
+        c_env = parse_env_file(args.env_file)
+        p_env = parse_prod_env_section1(args.prod_env)
+        problems = check_arm_env_against_prod(c_env, p_env, args.arm)
+        if problems:
+            print(f"check-env FAIL ({len(problems)} problem(s)):", flush=True)
+            for item in problems:
+                print(f"  - {item}", flush=True)
+            return 1
+        print(f"check-env PASS: arm={args.arm}, prod cache/flashnext knobs aligned", flush=True)
         return 0
 
     if args.cmd == "run":
@@ -1043,7 +1382,11 @@ def main(argv=None) -> int:
         a_docs = [_load_json(path) for path in args.arm_a]
         b_docs = [_load_json(path) for path in args.arm_b]
         cold_doc = _load_json(args.cold) if args.cold else None
-        rc, report = evaluate_abba(a_docs, b_docs, cold_doc=cold_doc, allow_no_cold=args.allow_no_cold)
+        rc, report = evaluate_abba(
+            a_docs, b_docs, cold_doc=cold_doc,
+            allow_no_cold=args.allow_no_cold,
+            min_pool_gib=args.min_pool_gib,
+        )
         print(json.dumps(report, indent=2), flush=True)
         if args.output:
             with open(args.output, "w", encoding="utf-8") as f:
