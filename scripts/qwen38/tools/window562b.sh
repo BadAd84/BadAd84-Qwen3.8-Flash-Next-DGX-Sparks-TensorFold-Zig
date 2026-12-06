@@ -76,7 +76,7 @@ run_arm() { # $1 arm ; $2 PARALLEL
   log "ARM $arm image $img kv $kv parallel $par launcher $launch"
   docker run --rm -v "$CACHE":/cache --entrypoint sh "$IMG_SVC" -c 'rm -rf /cache/kv /cache/kvtier' >> "$LOG" 2>&1 || true
   preboot_wait
-  ( IMAGE="$img" HOST=127.0.0.1 VISION=0 PARALLEL=$par KV_DTYPE="$kv" LOCK_HOLDER=0 ${CTX:+CONTEXT=$CTX} timeout 2400 bash "$launch" ) > "$d/boot.log" 2>&1
+  ( export IMAGE="$img" HOST=127.0.0.1 VISION=0 PARALLEL=$par KV_DTYPE="$kv" LOCK_HOLDER=0; [ -n "${CTX:-}" ] && export CONTEXT="$CTX"; timeout 2400 bash "$launch" ) > "$d/boot.log" 2>&1
   local rc=$?
   hc=000; for i in $(seq 1 60); do hc=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL/health"); [ "$hc" = 200 ] && break; sleep 3; done
   grep -aE 'streams at once|fp8 KV|bf16 KV|kv-cache|kv-dtype|Loaded in|error|refus' "$d/boot.log" | cut -c1-300 > "$d/plan.txt" 2>/dev/null || true
