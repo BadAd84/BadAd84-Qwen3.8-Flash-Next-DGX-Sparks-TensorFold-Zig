@@ -76,12 +76,13 @@ run_arm() { # $1 arm ; $2 PARALLEL
   log "ARM $arm image $img kv $kv parallel $par launcher $launch"
   docker run --rm -v "$CACHE":/cache --entrypoint sh "$IMG_SVC" -c 'rm -rf /cache/kv /cache/kvtier' >> "$LOG" 2>&1 || true
   preboot_wait
-  ( IMAGE="$img" HOST=127.0.0.1 VISION=0 PARALLEL=$par KV_DTYPE="$kv" LOCK_HOLDER=0 timeout 2400 bash "$launch" ) > "$d/boot.log" 2>&1
+  ( IMAGE="$img" HOST=127.0.0.1 VISION=0 PARALLEL=$par KV_DTYPE="$kv" LOCK_HOLDER=0 ${CTX:+CONTEXT=$CTX} timeout 2400 bash "$launch" ) > "$d/boot.log" 2>&1
   local rc=$?
   hc=000; for i in $(seq 1 60); do hc=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL/health"); [ "$hc" = 200 ] && break; sleep 3; done
   grep -aE 'streams at once|fp8 KV|bf16 KV|kv-cache|kv-dtype|Loaded in|error|refus' "$d/boot.log" | cut -c1-300 > "$d/plan.txt" 2>/dev/null || true
   if [ "$rc" != 0 ] || [ "$hc" != 200 ]; then log "ARM $arm BOOT FAILED rc $rc health $hc [$(tail -3 "$d/boot.log" | tr '\n' ' ' | cut -c1-300)]"; stop_serve; echo boot-failed > "$d/FAILED"; return 1; fi
   if [ "$(docker inspect -f '{{.Config.Image}}' "$CN")" != "$img" ]; then log "ARM $arm CONTAMINATED"; stop_serve; echo contaminated > "$d/FAILED"; return 1; fi
+  if [ -n "${CTX:-}" ] && ! grep -aq "${CTX}-token window" "$d/plan.txt"; then log "ARM $arm PLAN LINE does not show ${CTX}-token window"; stop_serve; echo ctx-mismatch > "$d/FAILED"; return 1; fi
   if ! grep -aq "$kv KV" "$d/plan.txt"; then log "ARM $arm PLAN LINE does not show $kv KV cache"; stop_serve; echo kv-mismatch > "$d/FAILED"; return 1; fi
   docker inspect "$CN" --format '{{.Config.Image}} {{.Image}}' > "$d/image.txt"
   docker inspect "$CN" --format '{{json .Config.Cmd}} {{json .Config.Env}}' > "$d/cmd-env.json" 2>/dev/null || true
@@ -102,7 +103,7 @@ run_arm() { # $1 arm ; $2 PARALLEL
   return 0
 }
 log "PREFLIGHT manifest sha256 $(sha256sum "$MAN" | cut -d' ' -f1)"
-ARMS=${1:-"M8 P8 Mb"}   # arg 1 re-runs named arms only (a second window after a failed boot)
+ARMS=${1:-"M8 P8 Mb"}; CTX=${2:-}   # arg 2: --context override (MD 08:0xZ: Mb alone at 196608 so --parallel 4 fits)   # arg 1 re-runs named arms only (a second window after a failed boot)
 for arm in $ARMS; do
   if [ $(( $(date +%s) - LOCK_EPOCH )) -ge "$HARD_END_S" ]; then log "HARD END before $arm; skipped"; continue; fi
   par=6; [ "$arm" = Mb ] && par=4   # ctl bf16 KV needs 47.36 GiB at --parallel 6 and does not fit (window 1, OTS-543): 4, named in the receipt
