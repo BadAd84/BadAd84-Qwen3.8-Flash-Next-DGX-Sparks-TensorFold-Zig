@@ -16,11 +16,83 @@ index 38f750cba..7ca55af3e 100644
      @import("cuda_contract_deepseek.zig").images(b, runner_exe, contract_images, kernels, &images, prebuilt, nvcc, version, sms, opts.cuobjdump);
      @import("dsv41_serve.zig").install(b, target, optimize, cuda, nvcc != null or prebuilt != null);
      @import("hy4_cuda.zig").install(b, target, optimize, cuda, mods.core);
+diff --git a/zig/src/core/contract/exl3_prompt_pending.zig b/zig/src/core/contract/exl3_prompt_pending.zig
+index 5ed88410f..caa8ea446 100644
+--- a/zig/src/core/contract/exl3_prompt_pending.zig
++++ b/zig/src/core/contract/exl3_prompt_pending.zig
+@@ -20,9 +20,14 @@ pub fn owns(name: []const u8) bool {
+     return false;
+ }
+ 
+-test "EXL3 prompt: unmeasured compiler usage stays pending" {
+-    for (records) |r| for ([_]?limits.Nvcc{ null, .{ .major = 13, .minor = 0 }, .{ .major = 13, .minor = 1 }, .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |version| {
+-        try std.testing.expectEqualDeep(registry.none, registry.usageFor(r, version));
+-    };
++test "EXL3 prompt: every release but 13.3 stays pending, and 13.3 carries a measured receipt" {
++    for (records) |r| {
++        for ([_]?limits.Nvcc{ null, .{ .major = 13, .minor = 0 }, .{ .major = 13, .minor = 1 }, .{ .major = 13, .minor = 2 }, .{ .major = 14, .minor = 0 } }) |version| {
++            try std.testing.expectEqualDeep(registry.none, registry.usageFor(r, version));
++        }
++        // the shared-id prompt kernels were measured under nvcc 13.3.73 from the exl3_experts image
++        const measured = registry.usageFor(r, .{ .major = 13, .minor = 3 });
++        for (measured) |u| try std.testing.expect(u.regs > 0);
++    }
+     try std.testing.expectEqual(@as(usize, 50), try registry.checkCuda(std.testing.allocator, &records, true));
+ }
+diff --git a/zig/src/core/contract/glm_cuda_records.zig b/zig/src/core/contract/glm_cuda_records.zig
+index 4c725cd07..f6dee83bf 100644
+--- a/zig/src/core/contract/glm_cuda_records.zig
++++ b/zig/src/core/contract/glm_cuda_records.zig
+@@ -86,13 +86,13 @@ pub const cuda_132 = [_]registry.Override{
+ /// nvcc 13.3's usage where it differs from 13.0's.
+ pub const cuda_133 = [_]registry.Override{
+     .{ .name = "glm_glue tf_glm_lat_write", .usage = .{ .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 34, .static = 0, .bound = 0 }, .{ .regs = 34, .static = 0, .bound = 0 } } },
+-    .{ .name = "glm_glue tf_glm_scores", .usage = .{ .{ .regs = 122, .static = 32768, .bound = 128 }, .{ .regs = 129, .static = 32768, .bound = 128 }, .{ .regs = 129, .static = 32768, .bound = 128 }, .{ .regs = 157, .static = 32768, .bound = 128 }, .{ .regs = 157, .static = 32768, .bound = 128 } } },
+-    .{ .name = "glm_index tf_glm_index_scores", .usage = .{ .{ .regs = 128, .static = 32768, .bound = 256 }, .{ .regs = 128, .static = 32768, .bound = 256 }, .{ .regs = 128, .static = 32768, .bound = 256 }, .{ .regs = 126, .static = 32768, .bound = 256 }, .{ .regs = 126, .static = 32768, .bound = 256 } } },
++    .{ .name = "glm_glue tf_glm_scores", .usage = .{ .{ .regs = 122, .static = 32768, .bound = 128 }, .{ .regs = 131, .static = 32768, .bound = 128 }, .{ .regs = 131, .static = 32768, .bound = 128 }, .{ .regs = 156, .static = 32768, .bound = 128 }, .{ .regs = 156, .static = 32768, .bound = 128 } } },
++    .{ .name = "glm_index tf_glm_index_scores", .usage = .{ .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 127, .static = 32768, .bound = 256 }, .{ .regs = 127, .static = 32768, .bound = 256 } } },
+     .{ .name = "glm_index tf_glm_index_pools", .usage = .{ .{ .regs = 62, .static = 33864, .bound = 256 }, .{ .regs = 64, .static = 33864, .bound = 256 }, .{ .regs = 64, .static = 33864, .bound = 256 }, .{ .regs = 54, .static = 33864, .bound = 256 }, .{ .regs = 54, .static = 33864, .bound = 256 } } },
+     .{ .name = "glm_glue tf_glm_select_rows_wide", .usage = .{ .{ .regs = 32, .static = 1296, .bound = 1024 }, .{ .regs = 61, .static = 1296, .bound = 1024 }, .{ .regs = 61, .static = 1296, .bound = 1024 }, .{ .regs = 62, .static = 1296, .bound = 1024 }, .{ .regs = 62, .static = 1296, .bound = 1024 } } },
+-    .{ .name = "glm_glue tf_glm_dsel_scan", .usage = .{ .{ .regs = 60, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 } } },
++    .{ .name = "glm_glue tf_glm_dsel_scan", .usage = .{ .{ .regs = 60, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 62, .static = 1040, .bound = 256 }, .{ .regs = 62, .static = 1040, .bound = 256 } } },
+     .{ .name = "glm_glue tf_glm_chunks_16", .usage = .{ .{ .regs = 64, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 } } },
+     .{ .name = "glm_glue tf_glm_chunks_32", .usage = .{ .{ .regs = 150, .static = 0, .bound = 256 }, .{ .regs = 150, .static = 0, .bound = 256 }, .{ .regs = 150, .static = 0, .bound = 256 }, .{ .regs = 126, .static = 0, .bound = 256 }, .{ .regs = 126, .static = 0, .bound = 256 } } },
+-    .{ .name = "glm_ops tf_glm_dsa_tokens", .usage = .{ .{ .regs = 25, .static = 0, .bound = 0 }, .{ .regs = 25, .static = 0, .bound = 0 }, .{ .regs = 25, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 } } },
++    .{ .name = "glm_ops tf_glm_dsa_tokens", .usage = .{ .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 } } },
+     .{ .name = "df_sumn", .usage = .{ .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 } } },
+ };
+diff --git a/zig/src/core/contract/inkling2_ops_records.zig b/zig/src/core/contract/inkling2_ops_records.zig
+index 7dd35ea2f..8ff846008 100644
+--- a/zig/src/core/contract/inkling2_ops_records.zig
++++ b/zig/src/core/contract/inkling2_ops_records.zig
+@@ -22,7 +22,7 @@ pub const cuda = [_]registry.CudaRecord{
+ pub const cuda_132 = [_]registry.Override{};
+ /// nvcc 13.3's, where it differs.
+ pub const cuda_133 = [_]registry.Override{
+-    .{ .name = "inkling2 ops tf_ink2_mix", .usage = .{ .{ .regs = 76, .static = 45712, .bound = 512 }, .{ .regs = 76, .static = 45712, .bound = 512 }, .{ .regs = 76, .static = 45712, .bound = 512 }, .{ .regs = 74, .static = 45712, .bound = 512 }, .{ .regs = 74, .static = 45712, .bound = 512 } } },
++    .{ .name = "inkling2 ops tf_ink2_mix", .usage = .{ .{ .regs = 64, .static = 45712, .bound = 512 }, .{ .regs = 62, .static = 45712, .bound = 512 }, .{ .regs = 62, .static = 45712, .bound = 512 }, .{ .regs = 72, .static = 45712, .bound = 512 }, .{ .regs = 72, .static = 45712, .bound = 512 } } },
+     .{ .name = "inkling2 ops tf_ink2_rowdot", .usage = .{ .{ .regs = 32, .static = 0, .bound = 256 }, .{ .regs = 40, .static = 0, .bound = 256 }, .{ .regs = 40, .static = 0, .bound = 256 }, .{ .regs = 34, .static = 0, .bound = 256 }, .{ .regs = 34, .static = 0, .bound = 256 } } },
+     .{ .name = "inkling2 ops tf_ink2_rowdot_tiles", .usage = .{ .{ .regs = 98, .static = 24576, .bound = 256 }, .{ .regs = 98, .static = 24576, .bound = 256 }, .{ .regs = 98, .static = 24576, .bound = 256 }, .{ .regs = 114, .static = 24576, .bound = 256 }, .{ .regs = 114, .static = 24576, .bound = 256 } } },
+     .{ .name = "inkling2 ops tf_ink2_prompt_tail", .usage = .{ .{ .regs = 26, .static = 0, .bound = 32 }, .{ .regs = 30, .static = 0, .bound = 32 }, .{ .regs = 26, .static = 0, .bound = 32 }, .{ .regs = 23, .static = 0, .bound = 32 }, .{ .regs = 23, .static = 0, .bound = 32 } } },
 diff --git a/zig/src/core/contract/measurements/pending_133.zig b/zig/src/core/contract/measurements/pending_133.zig
-index 91d122315..9d33244f5 100644
+index 91d122315..cd744c289 100644
 --- a/zig/src/core/contract/measurements/pending_133.zig
 +++ b/zig/src/core/contract/measurements/pending_133.zig
-@@ -99,4 +99,29 @@ pub const records = [_]Override{
+@@ -20,13 +20,6 @@ pub const records = [_]Override{
+     .{ .name = "inkling2 dspark tf_ink2_dsp_rnn", .usage = .{ .{ .regs = 32, .static = 5120, .bound = 256 }, .{ .regs = 39, .static = 5120, .bound = 256 }, .{ .regs = 39, .static = 5120, .bound = 256 }, .{ .regs = 39, .static = 5120, .bound = 256 }, .{ .regs = 39, .static = 5120, .bound = 256 } } },
+     .{ .name = "inkling2 dspark tf_ink2_dsp_vocab", .usage = .{ .{ .regs = 21, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 15, .static = 0, .bound = 256 }, .{ .regs = 15, .static = 0, .bound = 256 } } },
+     .{ .name = "inkling2 dspark tf_ink2_dsp_pick_merge", .usage = .{ .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 } } },
+-    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_0", .usage = .{ .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 127, .static = 32832, .bound = 0 }, .{ .regs = 127, .static = 32832, .bound = 0 } } },
+-    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_1", .usage = .{ .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 } } },
+-    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_2", .usage = .{ .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 }, .{ .regs = 128, .static = 32832, .bound = 0 } } },
+-    .{ .name = "GLM BF16 tf_ctl_glm_old_hc_finish", .usage = .{ .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 } } },
+-    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_1536", .usage = .{ .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 38, .static = 16, .bound = 128 }, .{ .regs = 38, .static = 16, .bound = 128 } } },
+-    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_4096", .usage = .{ .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 } } },
+-    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_512", .usage = .{ .{ .regs = 18, .static = 16, .bound = 128 }, .{ .regs = 19, .static = 16, .bound = 128 }, .{ .regs = 19, .static = 16, .bound = 128 }, .{ .regs = 22, .static = 16, .bound = 128 }, .{ .regs = 22, .static = 16, .bound = 128 } } },
+     .{ .name = "GLM BF16 tf_glm_hc_finish", .usage = .{ .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 }, .{ .regs = 64, .static = 48, .bound = 256 } } },
+     .{ .name = "GLM BF16 tf_glm_rmsnorm_1536", .usage = .{ .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 38, .static = 16, .bound = 128 }, .{ .regs = 38, .static = 16, .bound = 128 } } },
+     .{ .name = "GLM BF16 tf_glm_rmsnorm_4096", .usage = .{ .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 }, .{ .regs = 40, .static = 32, .bound = 256 } } },
+@@ -99,4 +92,295 @@ pub const records = [_]Override{
      .{ .name = "inkling2 dspark tf_ink2_dsp_pick_many", .usage = .{ .{ .regs = 23, .static = 256, .bound = 1024 }, .{ .regs = 24, .static = 256, .bound = 1024 }, .{ .regs = 24, .static = 256, .bound = 1024 }, .{ .regs = 25, .static = 256, .bound = 1024 }, .{ .regs = 25, .static = 256, .bound = 1024 } } },
      .{ .name = "inkling2 dspark tf_ink2_dsp_vocab_rows", .usage = .{ .{ .regs = 32, .static = 0, .bound = 256 }, .{ .regs = 34, .static = 0, .bound = 256 }, .{ .regs = 34, .static = 0, .bound = 256 }, .{ .regs = 33, .static = 0, .bound = 256 }, .{ .regs = 33, .static = 0, .bound = 256 } } },
      .{ .name = "inkling2 dspark tf_ink2_dsp_pick_rows", .usage = .{ .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 } } },
@@ -49,6 +121,272 @@ index 91d122315..9d33244f5 100644
 +    .{ .name = "nvfp4_experts_tile tf_nvfp4_tile_swiglu", .usage = .{ .{ .regs = 255, .static = 0, .bound = 128 }, .{ .regs = 255, .static = 0, .bound = 128 }, .{ .regs = 255, .static = 0, .bound = 128 }, .{ .regs = 255, .static = 0, .bound = 128 }, .{ .regs = 255, .static = 0, .bound = 128 } } },
 +    .{ .name = "nvfp4_experts_tile tf_nvfp4_tile_down_f32", .usage = .{ .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 128, .static = 0, .bound = 128 }, .{ .regs = 128, .static = 0, .bound = 128 }, .{ .regs = 128, .static = 0, .bound = 128 } } },
 +    .{ .name = "flashnext_batch fn_copy_cols", .usage = .{ .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 } } },
++
++    .{ .name = "glm_glue tf_glm_router_tile", .usage = .{ .{ .regs = 34, .static = 0, .bound = 128 }, .{ .regs = 36, .static = 0, .bound = 128 }, .{ .regs = 36, .static = 0, .bound = 128 }, .{ .regs = 38, .static = 0, .bound = 128 }, .{ .regs = 38, .static = 0, .bound = 128 } } },
++
++    .{ .name = "glm_glue tf_glm_topk", .usage = .{ .{ .regs = 64, .static = 0, .bound = 32 }, .{ .regs = 66, .static = 0, .bound = 32 }, .{ .regs = 66, .static = 0, .bound = 32 }, .{ .regs = 68, .static = 0, .bound = 32 }, .{ .regs = 68, .static = 0, .bound = 32 } } },
++
++    .{ .name = "glm_glue tf_glm_combine_tail", .usage = .{ .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 44, .static = 0, .bound = 0 }, .{ .regs = 44, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_fwht_x", .usage = .{ .{ .regs = 14, .static = 0, .bound = 0 }, .{ .regs = 14, .static = 0, .bound = 0 }, .{ .regs = 14, .static = 0, .bound = 0 }, .{ .regs = 14, .static = 0, .bound = 0 }, .{ .regs = 14, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_fwht_y", .usage = .{ .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 35, .static = 0, .bound = 0 }, .{ .regs = 35, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_moe_gu_swiglu", .usage = .{ .{ .regs = 32, .static = 1024, .bound = 0 }, .{ .regs = 40, .static = 1024, .bound = 0 }, .{ .regs = 40, .static = 1024, .bound = 0 }, .{ .regs = 43, .static = 1024, .bound = 0 }, .{ .regs = 43, .static = 1024, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_moe_down", .usage = .{ .{ .regs = 40, .static = 512, .bound = 0 }, .{ .regs = 43, .static = 512, .bound = 0 }, .{ .regs = 43, .static = 512, .bound = 0 }, .{ .regs = 43, .static = 512, .bound = 0 }, .{ .regs = 43, .static = 512, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_glu_contract", .usage = .{ .{ .regs = 8, .static = 0, .bound = 0 }, .{ .regs = 8, .static = 0, .bound = 0 }, .{ .regs = 8, .static = 0, .bound = 0 }, .{ .regs = 8, .static = 0, .bound = 0 }, .{ .regs = 8, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_sk8_3b", .usage = .{ .{ .regs = 60, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 40, .static = 7424, .bound = 0 }, .{ .regs = 40, .static = 7424, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_fused_3b", .usage = .{ .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 54, .static = 10496, .bound = 0 }, .{ .regs = 54, .static = 10496, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_prefill64_3b", .usage = .{ .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 122, .static = 32768, .bound = 0 }, .{ .regs = 122, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_sk8_4b", .usage = .{ .{ .regs = 55, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_fused_4b", .usage = .{ .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 47, .static = 10496, .bound = 0 }, .{ .regs = 43, .static = 10496, .bound = 0 }, .{ .regs = 43, .static = 10496, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_prefill64_4b", .usage = .{ .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 96, .static = 32768, .bound = 0 }, .{ .regs = 96, .static = 32768, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_sk8_5b", .usage = .{ .{ .regs = 62, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 }, .{ .regs = 48, .static = 7424, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_fused_5b", .usage = .{ .{ .regs = 48, .static = 10496, .bound = 0 }, .{ .regs = 48, .static = 10496, .bound = 0 }, .{ .regs = 48, .static = 10496, .bound = 0 }, .{ .regs = 48, .static = 10496, .bound = 0 }, .{ .regs = 48, .static = 10496, .bound = 0 } } },
++
++    .{ .name = "tfq3 tf_tfq3_wmma_prefill64_5b", .usage = .{ .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 }, .{ .regs = 128, .static = 32768, .bound = 0 } } },
++
++    .{ .name = "inkling2_modelopt tf_ink2moe_plan", .usage = .{ .{ .regs = 46, .static = 0, .bound = 32 }, .{ .regs = 45, .static = 0, .bound = 32 }, .{ .regs = 45, .static = 0, .bound = 32 }, .{ .regs = 41, .static = 0, .bound = 32 }, .{ .regs = 41, .static = 0, .bound = 32 } } },
++
++    .{ .name = "inkling2_modelopt tf_ink2moe_up", .usage = .{ .{ .regs = 96, .static = 5120, .bound = 128 }, .{ .regs = 96, .static = 5120, .bound = 128 }, .{ .regs = 96, .static = 5120, .bound = 128 }, .{ .regs = 96, .static = 5120, .bound = 128 }, .{ .regs = 96, .static = 5120, .bound = 128 } } },
++
++    .{ .name = "inkling2_modelopt tf_ink2moe_prompt_up", .usage = .{ .{ .regs = 242, .static = 20480, .bound = 128 }, .{ .regs = 242, .static = 20480, .bound = 128 }, .{ .regs = 242, .static = 20480, .bound = 128 }, .{ .regs = 204, .static = 20480, .bound = 128 }, .{ .regs = 204, .static = 20480, .bound = 128 } } },
++
++    .{ .name = "inkling2_modelopt tf_ink2moe_act", .usage = .{ .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 } } },
++
++    .{ .name = "inkling2_modelopt tf_ink2moe_combine", .usage = .{ .{ .regs = 19, .static = 0, .bound = 256 }, .{ .regs = 20, .static = 0, .bound = 256 }, .{ .regs = 20, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_ar", .usage = .{ .{ .regs = 32, .static = 656, .bound = 512 }, .{ .regs = 40, .static = 656, .bound = 512 }, .{ .regs = 40, .static = 656, .bound = 512 }, .{ .regs = 40, .static = 656, .bound = 512 }, .{ .regs = 40, .static = 656, .bound = 512 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_messages", .usage = .{ .{ .regs = 26, .static = 272, .bound = 256 }, .{ .regs = 28, .static = 272, .bound = 256 }, .{ .regs = 28, .static = 272, .bound = 256 }, .{ .regs = 34, .static = 272, .bound = 256 }, .{ .regs = 34, .static = 272, .bound = 256 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_gate", .usage = .{ .{ .regs = 32, .static = 392, .bound = 256 }, .{ .regs = 40, .static = 392, .bound = 256 }, .{ .regs = 40, .static = 392, .bound = 256 }, .{ .regs = 36, .static = 392, .bound = 256 }, .{ .regs = 36, .static = 392, .bound = 256 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_gate_down", .usage = .{ .{ .regs = 22, .static = 264, .bound = 256 }, .{ .regs = 24, .static = 264, .bound = 256 }, .{ .regs = 24, .static = 264, .bound = 256 }, .{ .regs = 32, .static = 264, .bound = 256 }, .{ .regs = 32, .static = 264, .bound = 256 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_gate_up", .usage = .{ .{ .regs = 38, .static = 256, .bound = 64 }, .{ .regs = 70, .static = 256, .bound = 64 }, .{ .regs = 46, .static = 256, .bound = 64 }, .{ .regs = 46, .static = 256, .bound = 64 }, .{ .regs = 46, .static = 256, .bound = 64 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_project_qkv", .usage = .{ .{ .regs = 30, .static = 2048, .bound = 256 }, .{ .regs = 35, .static = 2048, .bound = 256 }, .{ .regs = 35, .static = 2048, .bound = 256 }, .{ .regs = 44, .static = 2048, .bound = 256 }, .{ .regs = 44, .static = 2048, .bound = 256 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_qkv_rows1", .usage = .{ .{ .regs = 128, .static = 4736, .bound = 32 }, .{ .regs = 128, .static = 4736, .bound = 32 }, .{ .regs = 128, .static = 4736, .bound = 32 }, .{ .regs = 94, .static = 4736, .bound = 32 }, .{ .regs = 94, .static = 4736, .bound = 32 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_qkv_rows4", .usage = .{ .{ .regs = 128, .static = 5120, .bound = 32 }, .{ .regs = 128, .static = 5120, .bound = 32 }, .{ .regs = 128, .static = 5120, .bound = 32 }, .{ .regs = 94, .static = 5120, .bound = 32 }, .{ .regs = 94, .static = 5120, .bound = 32 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_qkv_rows16", .usage = .{ .{ .regs = 90, .static = 6656, .bound = 32 }, .{ .regs = 88, .static = 6656, .bound = 32 }, .{ .regs = 88, .static = 6656, .bound = 32 }, .{ .regs = 102, .static = 6656, .bound = 32 }, .{ .regs = 102, .static = 6656, .bound = 32 } } },
++
++    .{ .name = "inkling2_loop_math tf_ink2_loop_round_bf16", .usage = .{ .{ .regs = 10, .static = 0, .bound = 256 }, .{ .regs = 10, .static = 0, .bound = 256 }, .{ .regs = 10, .static = 0, .bound = 256 }, .{ .regs = 10, .static = 0, .bound = 256 }, .{ .regs = 10, .static = 0, .bound = 256 } } },
++
++    .{ .name = "tf_moe_router_tiles", .usage = .{ .{ .regs = 182, .static = 0, .bound = 256 }, .{ .regs = 182, .static = 0, .bound = 256 }, .{ .regs = 182, .static = 0, .bound = 256 }, .{ .regs = 165, .static = 0, .bound = 256 }, .{ .regs = 165, .static = 0, .bound = 256 } } },
++
++    .{ .name = "tf_q36m_norm_rope", .usage = .{ .{ .regs = 34, .static = 0, .bound = 32 }, .{ .regs = 35, .static = 0, .bound = 32 }, .{ .regs = 35, .static = 0, .bound = 32 }, .{ .regs = 44, .static = 0, .bound = 32 }, .{ .regs = 44, .static = 0, .bound = 32 } } },
++
++    .{ .name = "tf_q36m_attn", .usage = .{ .{ .regs = 164, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 162, .static = 0, .bound = 32 }, .{ .regs = 162, .static = 0, .bound = 32 } } },
++
++    .{ .name = "tf_q36m_attn_rows", .usage = .{ .{ .regs = 158, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 159, .static = 0, .bound = 32 }, .{ .regs = 159, .static = 0, .bound = 32 } } },
++
++    .{ .name = "tf_q36m_attn_tree", .usage = .{ .{ .regs = 163, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 168, .static = 0, .bound = 32 }, .{ .regs = 162, .static = 0, .bound = 32 }, .{ .regs = 162, .static = 0, .bound = 32 } } },
++
++    .{ .name = "tf_q35_attn_partial_whole", .usage = .{ .{ .regs = 167, .static = 11648, .bound = 128 }, .{ .regs = 167, .static = 11648, .bound = 128 }, .{ .regs = 167, .static = 11648, .bound = 128 }, .{ .regs = 168, .static = 11648, .bound = 128 }, .{ .regs = 168, .static = 11648, .bound = 128 } } },
++
++    .{ .name = "tf_q35_attn_rows_whole", .usage = .{ .{ .regs = 254, .static = 6912, .bound = 256 }, .{ .regs = 254, .static = 6912, .bound = 256 }, .{ .regs = 254, .static = 6912, .bound = 256 }, .{ .regs = 246, .static = 6912, .bound = 256 }, .{ .regs = 246, .static = 6912, .bound = 256 } } },
++
++    .{ .name = "tf_q35_attn_partial8_whole", .usage = .{ .{ .regs = 199, .static = 44672, .bound = 128 }, .{ .regs = 199, .static = 44672, .bound = 128 }, .{ .regs = 207, .static = 44672, .bound = 128 }, .{ .regs = 197, .static = 44672, .bound = 128 }, .{ .regs = 197, .static = 44672, .bound = 128 } } },
++
++    .{ .name = "tf_q35_attn_rows8_whole", .usage = .{ .{ .regs = 255, .static = 39936, .bound = 256 }, .{ .regs = 255, .static = 39936, .bound = 256 }, .{ .regs = 255, .static = 39936, .bound = 256 }, .{ .regs = 245, .static = 39936, .bound = 256 }, .{ .regs = 245, .static = 39936, .bound = 256 } } },
++
++    .{ .name = "tf_q35_attn_rows_join", .usage = .{ .{ .regs = 255, .static = 7168, .bound = 256 }, .{ .regs = 255, .static = 7168, .bound = 256 }, .{ .regs = 255, .static = 7168, .bound = 256 }, .{ .regs = 254, .static = 7168, .bound = 256 }, .{ .regs = 254, .static = 7168, .bound = 256 } } },
++
++    .{ .name = "tf_q35_attn_rows8_join", .usage = .{ .{ .regs = 254, .static = 40192, .bound = 256 }, .{ .regs = 254, .static = 40192, .bound = 256 }, .{ .regs = 255, .static = 40192, .bound = 256 }, .{ .regs = 249, .static = 40192, .bound = 256 }, .{ .regs = 249, .static = 40192, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention19hpattn_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifi", .usage = .{ .{ .regs = 253, .static = 0, .bound = 256 }, .{ .regs = 253, .static = 0, .bound = 256 }, .{ .regs = 253, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention20hpattn8_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifi", .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention13hpattn_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi", .usage = .{ .{ .regs = 251, .static = 0, .bound = 256 }, .{ .regs = 251, .static = 0, .bound = 256 }, .{ .regs = 251, .static = 0, .bound = 256 }, .{ .regs = 240, .static = 0, .bound = 256 }, .{ .regs = 240, .static = 0, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention18hpattn_p256_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi", .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 251, .static = 0, .bound = 256 }, .{ .regs = 251, .static = 0, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention22hpattn_p256_ids_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi", .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++
++    .{ .name = "_ZN20tf_prefill_attention14hpattn8_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi", .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
++
++    .{ .name = "flashnext_mtp fn_row_topk", .usage = .{ .{ .regs = 32, .static = 9228, .bound = 1024 }, .{ .regs = 59, .static = 9228, .bound = 1024 }, .{ .regs = 59, .static = 9228, .bound = 1024 }, .{ .regs = 31, .static = 9228, .bound = 1024 }, .{ .regs = 31, .static = 9228, .bound = 1024 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_gu", .usage = .{ .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_down", .usage = .{ .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 127, .static = 43264, .bound = 256 }, .{ .regs = 127, .static = 43264, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_gu_k6", .usage = .{ .{ .regs = 127, .static = 40192, .bound = 256 }, .{ .regs = 126, .static = 40192, .bound = 256 }, .{ .regs = 126, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_down_k6", .usage = .{ .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_gu_m4", .usage = .{ .{ .regs = 126, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 127, .static = 37120, .bound = 256 }, .{ .regs = 127, .static = 37120, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_down_m4", .usage = .{ .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 }, .{ .regs = 128, .static = 37120, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_gu_m6", .usage = .{ .{ .regs = 127, .static = 40192, .bound = 256 }, .{ .regs = 126, .static = 40192, .bound = 256 }, .{ .regs = 126, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_down_m6", .usage = .{ .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 125, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 }, .{ .regs = 128, .static = 40192, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_gu_m8", .usage = .{ .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 } } },
++
++    .{ .name = "exl3_experts tf_exl3_prompt_down_m8", .usage = .{ .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 126, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 }, .{ .regs = 128, .static = 43264, .bound = 256 } } },
++
++    .{ .name = "qwen35 tf_q35_rope", .usage = .{ .{ .regs = 32, .static = 1024, .bound = 256 }, .{ .regs = 34, .static = 1024, .bound = 256 }, .{ .regs = 34, .static = 1024, .bound = 256 }, .{ .regs = 40, .static = 1024, .bound = 256 }, .{ .regs = 40, .static = 1024, .bound = 256 } } },
++
++    .{ .name = "qwen35_kv8 tf_q35_rope8", .usage = .{ .{ .regs = 32, .static = 1056, .bound = 256 }, .{ .regs = 36, .static = 1056, .bound = 256 }, .{ .regs = 36, .static = 1056, .bound = 256 }, .{ .regs = 38, .static = 1056, .bound = 256 }, .{ .regs = 38, .static = 1056, .bound = 256 } } },
++
++    .{ .name = "qwen4_projection tf_qwen4_projection", .usage = .{ .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "qwen4_projection tf_qwen4_projection_bad_nan", .usage = .{ .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "qwen4_projection tf_qwen4_projection_bad_repeat", .usage = .{ .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "qwen4_projection tf_qwen4_projection_bad_tail", .usage = .{ .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "qwen4_projection tf_qwen4_projection_bad_sums", .usage = .{ .{ .regs = 39, .static = 0, .bound = 128 }, .{ .regs = 39, .static = 0, .bound = 128 }, .{ .regs = 39, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "qwen4_gdn qwen4_gdn_chain", .usage = .{ .{ .regs = 51, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_activation", .usage = .{ .{ .regs = 15, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_activation_bad_nan", .usage = .{ .{ .regs = 15, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_activation_bad_repeat", .usage = .{ .{ .regs = 15, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_activation_bad_tail", .usage = .{ .{ .regs = 15, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 17, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_pointwise", .usage = .{ .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_pointwise_bad_nan", .usage = .{ .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_pointwise_bad_repeat", .usage = .{ .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_hc_pointwise_bad_tail", .usage = .{ .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 }, .{ .regs = 26, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_dense_act", .usage = .{ .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_dense_act_bad_nan", .usage = .{ .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_dense_act_bad_repeat", .usage = .{ .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_hc qwen4_dense_act_bad_tail", .usage = .{ .{ .regs = 17, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 16, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 }, .{ .regs = 18, .static = 0, .bound = 256 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_gate", .usage = .{ .{ .regs = 32, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_gate_bad_nan", .usage = .{ .{ .regs = 32, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_gate_bad_repeat", .usage = .{ .{ .regs = 31, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 }, .{ .regs = 35, .static = 128, .bound = 512 }, .{ .regs = 35, .static = 128, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_gate_bad_tail", .usage = .{ .{ .regs = 32, .static = 128, .bound = 512 }, .{ .regs = 34, .static = 128, .bound = 512 }, .{ .regs = 34, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_gate_bad_sums", .usage = .{ .{ .regs = 32, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 37, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 }, .{ .regs = 38, .static = 128, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_conv", .usage = .{ .{ .regs = 23, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_conv_bad_nan", .usage = .{ .{ .regs = 23, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_conv_bad_repeat", .usage = .{ .{ .regs = 23, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_conv_bad_tail", .usage = .{ .{ .regs = 4, .static = 0, .bound = 512 }, .{ .regs = 4, .static = 0, .bound = 512 }, .{ .regs = 4, .static = 0, .bound = 512 }, .{ .regs = 4, .static = 0, .bound = 512 }, .{ .regs = 4, .static = 0, .bound = 512 } } },
++
++    .{ .name = "qwen4_ple qwen4_ple_conv_bad_sums", .usage = .{ .{ .regs = 23, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 35, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 }, .{ .regs = 36, .static = 0, .bound = 512 } } },
++
++    .{ .name = "qwen4_gdn qwen4_gdn_chain_bad_nan", .usage = .{ .{ .regs = 51, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 } } },
++
++    .{ .name = "qwen4_gdn qwen4_gdn_chain_bad_repeat", .usage = .{ .{ .regs = 52, .static = 2060, .bound = 1024 }, .{ .regs = 58, .static = 2060, .bound = 1024 }, .{ .regs = 58, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 } } },
++
++    .{ .name = "qwen4_gdn qwen4_gdn_chain_bad_tail", .usage = .{ .{ .regs = 48, .static = 2060, .bound = 1024 }, .{ .regs = 52, .static = 2060, .bound = 1024 }, .{ .regs = 52, .static = 2060, .bound = 1024 }, .{ .regs = 62, .static = 2060, .bound = 1024 }, .{ .regs = 62, .static = 2060, .bound = 1024 } } },
++
++    .{ .name = "qwen4_gdn qwen4_gdn_chain_bad_sums", .usage = .{ .{ .regs = 51, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 55, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 }, .{ .regs = 64, .static = 2060, .bound = 1024 } } },
++
++    .{ .name = "drama3 d3_router_compact", .usage = .{ .{ .regs = 19, .static = 592, .bound = 0 }, .{ .regs = 19, .static = 592, .bound = 0 }, .{ .regs = 19, .static = 592, .bound = 0 }, .{ .regs = 26, .static = 592, .bound = 0 }, .{ .regs = 26, .static = 592, .bound = 0 } } },
++
++    .{ .name = "drama3 d3_cfg_mix", .usage = .{ .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_q35_norm_shift", .usage = .{ .{ .regs = 54, .static = 16416, .bound = 256 }, .{ .regs = 55, .static = 16416, .bound = 256 }, .{ .regs = 55, .static = 16416, .bound = 256 }, .{ .regs = 48, .static = 16416, .bound = 256 }, .{ .regs = 48, .static = 16416, .bound = 256 } } },
++
++    .{ .name = "tf_q35_head_norm_shift", .usage = .{ .{ .regs = 24, .static = 16, .bound = 64 }, .{ .regs = 24, .static = 16, .bound = 64 }, .{ .regs = 24, .static = 16, .bound = 64 }, .{ .regs = 24, .static = 16, .bound = 64 }, .{ .regs = 24, .static = 16, .bound = 64 } } },
++
++    .{ .name = "tf_js_layer_norm", .usage = .{ .{ .regs = 29, .static = 32, .bound = 256 }, .{ .regs = 30, .static = 32, .bound = 256 }, .{ .regs = 30, .static = 32, .bound = 256 }, .{ .regs = 34, .static = 32, .bound = 256 }, .{ .regs = 34, .static = 32, .bound = 256 } } },
++
++    .{ .name = "tf_js_gelu", .usage = .{ .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_softmax_rows", .usage = .{ .{ .regs = 32, .static = 68, .bound = 256 }, .{ .regs = 39, .static = 68, .bound = 256 }, .{ .regs = 39, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 } } },
++
++    .{ .name = "tf_js_widen", .usage = .{ .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 }, .{ .regs = 10, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_round", .usage = .{ .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 11, .static = 0, .bound = 0 }, .{ .regs = 11, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_span_sums", .usage = .{ .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 36, .static = 0, .bound = 0 }, .{ .regs = 36, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_lex_sums", .usage = .{ .{ .regs = 30, .static = 0, .bound = 0 }, .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 32, .static = 0, .bound = 0 }, .{ .regs = 34, .static = 0, .bound = 0 }, .{ .regs = 34, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_span_means", .usage = .{ .{ .regs = 18, .static = 0, .bound = 0 }, .{ .regs = 18, .static = 0, .bound = 0 }, .{ .regs = 18, .static = 0, .bound = 0 }, .{ .regs = 18, .static = 0, .bound = 0 }, .{ .regs = 18, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_option_summary", .usage = .{ .{ .regs = 40, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 }, .{ .regs = 40, .static = 68, .bound = 256 } } },
++
++    .{ .name = "tf_js_logits", .usage = .{ .{ .regs = 38, .static = 32, .bound = 256 }, .{ .regs = 38, .static = 32, .bound = 256 }, .{ .regs = 38, .static = 32, .bound = 256 }, .{ .regs = 38, .static = 32, .bound = 256 }, .{ .regs = 38, .static = 32, .bound = 256 } } },
++
++    .{ .name = "tf_js_combine", .usage = .{ .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 }, .{ .regs = 12, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_add", .usage = .{ .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 }, .{ .regs = 13, .static = 0, .bound = 0 } } },
++
++    .{ .name = "tf_js_broadcast", .usage = .{ .{ .regs = 16, .static = 0, .bound = 0 }, .{ .regs = 16, .static = 0, .bound = 0 }, .{ .regs = 16, .static = 0, .bound = 0 }, .{ .regs = 16, .static = 0, .bound = 0 }, .{ .regs = 16, .static = 0, .bound = 0 } } },
++
++    .{ .name = "sample tf_draw", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++
++    .{ .name = "glm_glue tf_glm_top1_sums", .usage = .{ .{ .regs = 32, .static = 8192, .bound = 1024 }, .{ .regs = 31, .static = 8192, .bound = 1024 }, .{ .regs = 31, .static = 8192, .bound = 1024 }, .{ .regs = 41, .static = 8192, .bound = 1024 }, .{ .regs = 41, .static = 8192, .bound = 1024 } } },
++
++    .{ .name = "mla tf_mla_absorb_q_192", .usage = .{ .{ .regs = 72, .static = 512, .bound = 128 }, .{ .regs = 72, .static = 512, .bound = 128 }, .{ .regs = 72, .static = 512, .bound = 128 }, .{ .regs = 72, .static = 512, .bound = 128 }, .{ .regs = 72, .static = 512, .bound = 128 } } },
++
++    .{ .name = "mla tf_mla_expand_v_256", .usage = .{ .{ .regs = 96, .static = 128, .bound = 128 }, .{ .regs = 96, .static = 128, .bound = 128 }, .{ .regs = 96, .static = 128, .bound = 128 }, .{ .regs = 96, .static = 128, .bound = 128 }, .{ .regs = 96, .static = 128, .bound = 128 } } },
++
++    .{ .name = "mla tf_mla_merge_sink", .usage = .{ .{ .regs = 31, .static = 0, .bound = 128 }, .{ .regs = 39, .static = 0, .bound = 128 }, .{ .regs = 39, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++
++    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_0", .usage = .{ .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 127, .static = 32896, .bound = 0 }, .{ .regs = 127, .static = 32896, .bound = 0 } } },
++
++    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_1", .usage = .{ .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 } } },
++
++    .{ .name = "exl3_grouped tf_ctl_exl3_grouped_old_2", .usage = .{ .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 }, .{ .regs = 128, .static = 32896, .bound = 0 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_front_h8", .usage = .{ .{ .regs = 26, .static = 1024, .bound = 256 }, .{ .regs = 26, .static = 1024, .bound = 256 }, .{ .regs = 26, .static = 1024, .bound = 256 }, .{ .regs = 30, .static = 1024, .bound = 256 }, .{ .regs = 30, .static = 1024, .bound = 256 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_norm_h8", .usage = .{ .{ .regs = 24, .static = 528, .bound = 128 }, .{ .regs = 26, .static = 528, .bound = 128 }, .{ .regs = 26, .static = 528, .bound = 128 }, .{ .regs = 26, .static = 528, .bound = 128 }, .{ .regs = 26, .static = 528, .bound = 128 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_rows_h8", .usage = .{ .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_rows_to_h8", .usage = .{ .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 }, .{ .regs = 64, .static = 0, .bound = 128 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_chain_tpr_h8", .usage = .{ .{ .regs = 129, .static = 0, .bound = 256 }, .{ .regs = 129, .static = 0, .bound = 256 }, .{ .regs = 129, .static = 0, .bound = 256 }, .{ .regs = 152, .static = 0, .bound = 256 }, .{ .regs = 152, .static = 0, .bound = 256 } } },
++
++    .{ .name = "flashnext_batch fn_gdn_fused_h8", .usage = .{ .{ .regs = 168, .static = 0, .bound = 384 }, .{ .regs = 166, .static = 0, .bound = 384 }, .{ .regs = 166, .static = 0, .bound = 384 }, .{ .regs = 168, .static = 0, .bound = 384 }, .{ .regs = 168, .static = 0, .bound = 384 } } },
++
++    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_512", .usage = .{ .{ .regs = 18, .static = 128, .bound = 128 }, .{ .regs = 19, .static = 128, .bound = 128 }, .{ .regs = 19, .static = 128, .bound = 128 }, .{ .regs = 22, .static = 128, .bound = 128 }, .{ .regs = 22, .static = 128, .bound = 128 } } },
++
++    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_1536", .usage = .{ .{ .regs = 40, .static = 128, .bound = 128 }, .{ .regs = 40, .static = 128, .bound = 128 }, .{ .regs = 40, .static = 128, .bound = 128 }, .{ .regs = 38, .static = 128, .bound = 128 }, .{ .regs = 38, .static = 128, .bound = 128 } } },
++
++    .{ .name = "GLM BF16 tf_ctl_glm_old_rmsnorm_4096", .usage = .{ .{ .regs = 40, .static = 128, .bound = 256 }, .{ .regs = 40, .static = 128, .bound = 256 }, .{ .regs = 40, .static = 128, .bound = 256 }, .{ .regs = 40, .static = 128, .bound = 256 }, .{ .regs = 40, .static = 128, .bound = 256 } } },
++
++    .{ .name = "GLM BF16 tf_glm_rmsnorm_6144", .usage = .{ .{ .regs = 58, .static = 32, .bound = 256 }, .{ .regs = 58, .static = 32, .bound = 256 }, .{ .regs = 58, .static = 32, .bound = 256 }, .{ .regs = 47, .static = 32, .bound = 256 }, .{ .regs = 47, .static = 32, .bound = 256 } } },
++
++    .{ .name = "GLM BF16 tf_glm_rmsnorm_2048", .usage = .{ .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 }, .{ .regs = 40, .static = 16, .bound = 128 } } },
++
++    .{ .name = "GLM BF16 tf_ctl_glm_old_hc_finish", .usage = .{ .{ .regs = 64, .static = 128, .bound = 256 }, .{ .regs = 64, .static = 128, .bound = 256 }, .{ .regs = 64, .static = 128, .bound = 256 }, .{ .regs = 64, .static = 128, .bound = 256 }, .{ .regs = 64, .static = 128, .bound = 256 } } },
++
++    .{ .name = "l2pf _ZN6tfl2pf15segments_kernelILb1EEEvPKlij", .usage = .{ .{ .regs = 30, .static = 0, .bound = 256 }, .{ .regs = 28, .static = 0, .bound = 256 }, .{ .regs = 28, .static = 0, .bound = 256 }, .{ .regs = 28, .static = 0, .bound = 256 }, .{ .regs = 28, .static = 0, .bound = 256 } } },
++
++    .{ .name = "l2pace _ZN12dsv41_l2pace12paced_kernelEPKlijmm", .usage = .{ .{ .regs = 24, .static = 0, .bound = 32 }, .{ .regs = 23, .static = 0, .bound = 32 }, .{ .regs = 23, .static = 0, .bound = 32 }, .{ .regs = 20, .static = 0, .bound = 32 }, .{ .regs = 20, .static = 0, .bound = 32 } } },
  };
 diff --git a/zig/src/core/contract/moetile_records.zig b/zig/src/core/contract/moetile_records.zig
 index be36d3765..f43adaa27 100644
@@ -79,6 +417,48 @@ index be36d3765..f43adaa27 100644
 +        try std.testing.expectEqualDeep(receipt133(record.launch.name).?, registry.usageFor(record, .{ .major = 13, .minor = 3 }));
      }
  }
+diff --git a/zig/src/core/contract/nvcc_133_records.zig b/zig/src/core/contract/nvcc_133_records.zig
+index 065967d1a..e579e5ac5 100644
+--- a/zig/src/core/contract/nvcc_133_records.zig
++++ b/zig/src/core/contract/nvcc_133_records.zig
+@@ -267,7 +267,7 @@ pub const cuda_133 = [_]registry.Override{
+     .{ .name = "window_pages tf_wrows_prompt_512_pg", .usage = .{ .{ .regs = 250, .static = 144, .bound = 256 }, .{ .regs = 251, .static = 144, .bound = 256 }, .{ .regs = 251, .static = 144, .bound = 256 }, .{ .regs = 252, .static = 144, .bound = 256 }, .{ .regs = 252, .static = 144, .bound = 256 } } },
+     .{ .name = "window_rows tf_wrows_part_256", .usage = .{ .{ .regs = 96, .static = 46208, .bound = 256 }, .{ .regs = 98, .static = 46208, .bound = 256 }, .{ .regs = 98, .static = 46208, .bound = 256 }, .{ .regs = 108, .static = 46208, .bound = 256 }, .{ .regs = 108, .static = 46208, .bound = 256 } } },
+     .{ .name = "window_rows tf_wrows_part_512", .usage = .{ .{ .regs = 160, .static = 17536, .bound = 256 }, .{ .regs = 163, .static = 17536, .bound = 256 }, .{ .regs = 163, .static = 17536, .bound = 256 }, .{ .regs = 122, .static = 17536, .bound = 256 }, .{ .regs = 122, .static = 17536, .bound = 256 } } },
+-    .{ .name = "sample tf_draw", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 } } },
+-    .{ .name = "sample tf_draw_pitched", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 } } },
+-    .{ .name = "cuda sample tf_draw_ids_rows", .usage = .{ .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 20528, .bound = 1024 }, .{ .regs = 64, .static = 20528, .bound = 1024 } } },
++    .{ .name = "sample tf_draw", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++    .{ .name = "sample tf_draw_pitched", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++    .{ .name = "cuda sample tf_draw_ids_rows", .usage = .{ .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 } } },
+ };
+diff --git a/zig/src/core/contract/proposal_sampling_records.zig b/zig/src/core/contract/proposal_sampling_records.zig
+index 0ec3c7f9a..aa4eedb14 100644
+--- a/zig/src/core/contract/proposal_sampling_records.zig
++++ b/zig/src/core/contract/proposal_sampling_records.zig
+@@ -36,17 +36,17 @@ test "pitched resource receipt: unions retain the base and select the 13.3 recei
+         .{ .regs = 64, .static = 9752, .bound = 1024 },
+         .{ .regs = 64, .static = 9752, .bound = 1024 },
+         .{ .regs = 64, .static = 9752, .bound = 1024 },
+-        .{ .regs = 64, .static = 10776, .bound = 1024 },
+-        .{ .regs = 64, .static = 10776, .bound = 1024 },
++        .{ .regs = 64, .static = 9752, .bound = 1024 },
++        .{ .regs = 64, .static = 9752, .bound = 1024 },
+     };
+     try std.testing.expectEqualDeep(nvcc_133, registry.usageFor(records[0], .{ .major = 13, .minor = 3 }));
+ }
+ 
+ test "nvcc 13.3 sampler receipts match the five-SM candidate" {
+     const cases = [_]struct { name: []const u8, want: [limits.sms.len]limits.Usage }{
+-        .{ .name = "sample tf_draw", .want = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 } } },
+-        .{ .name = "sample tf_draw_pitched", .want = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 }, .{ .regs = 64, .static = 10776, .bound = 1024 } } },
+-        .{ .name = "cuda sample tf_draw_ids_rows", .want = .{ .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 20528, .bound = 1024 }, .{ .regs = 64, .static = 20528, .bound = 1024 } } },
++        .{ .name = "sample tf_draw", .want = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++        .{ .name = "sample tf_draw_pitched", .want = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++        .{ .name = "cuda sample tf_draw_ids_rows", .want = .{ .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 } } },
+     };
+     const nvcc_133: limits.Nvcc = .{ .major = 13, .minor = 3 };
+     for (cases) |case| {
 diff --git a/zig/src/core/contract/qmmf_ld_records.zig b/zig/src/core/contract/qmmf_ld_records.zig
 index c274cb10a..2ec640ec7 100644
 --- a/zig/src/core/contract/qmmf_ld_records.zig
@@ -166,11 +546,67 @@ index 94326a1d7..b235e472f 100644
      }
      try std.testing.expectEqual(@as(u32, 74496), records[6].launch.dynamic);
      try std.testing.expectEqual(@as(u32, 49664), records[8].launch.dynamic);
+diff --git a/zig/src/core/contract/qwen4_cuda_receipts_test.zig b/zig/src/core/contract/qwen4_cuda_receipts_test.zig
+index 9d661377d..6fab1c960 100644
+--- a/zig/src/core/contract/qwen4_cuda_receipts_test.zig
++++ b/zig/src/core/contract/qwen4_cuda_receipts_test.zig
+@@ -24,8 +24,12 @@ test "Qwen4 CUDA receipts: fresh 13.0 resources fit five SMs without qualifying
+         try t.expectEqual(@as(usize, 0), try limits.cuda(record.launch, measured[4], limits.sms[4], &text, a));
+         try t.expectEqual(@as(u32, 0), record.launch.dynamic);
+         try t.expectEqual(record.launch.threads, measured[4].bound);
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 }, .{ .major = 14, .minor = 0 } }) |version|
+-            try t.expectEqualDeep(registry.none, registry.usageFor(record, version));
++        // 13.2 stays pending; 13.3 now carries a measured receipt (measurements/pending_133.zig), and 14.0 has none.
++        try t.expectEqualDeep(registry.none, registry.usageFor(record, .{ .major = 13, .minor = 2 }));
++        const receipt133 = registry.usageFor(record, .{ .major = 13, .minor = 3 });
++        try t.expect(receipt133[4].regs > 0);
++        try t.expectEqual(@as(usize, 0), try registry.checkCuda(a, &.{.{ .launch = record.launch, .usage = receipt133 }}, true));
++        try t.expectEqualDeep(registry.none, registry.usageFor(record, .{ .major = 14, .minor = 0 }));
+         var absent = record;
+         absent.usage = registry.none;
+         try t.expectEqual(@as(usize, 5), try registry.checkCuda(a, &.{absent}, true));
+diff --git a/zig/src/core/contract/qwen_whole_records.zig b/zig/src/core/contract/qwen_whole_records.zig
+index 6ef0f1b50..180cf156e 100644
+--- a/zig/src/core/contract/qwen_whole_records.zig
++++ b/zig/src/core/contract/qwen_whole_records.zig
+@@ -116,9 +116,13 @@ test "attention receipts fit their target SMs and retain compiler-specific quali
+         try std.testing.expectEqual(reg.none, reg.usageFor(r, .{ .major = 13, .minor = 2 }));
+         for ([_]@import("limits.zig").Nvcc{.{ .major = 13, .minor = 3 }}) |compiler| {
+             const usage = reg.usageFor(r, compiler);
++            // 13.3 receipts are measured for these launches (see measurements/pending_133.zig); every applicable
++            // target must carry registers and fit its limits. A row with no receipt stays pending.
+             if (r.launch.min_sm == 120) {
+                 try std.testing.expect(usage[3].regs > 0 and usage[4].regs > 0);
+                 try std.testing.expectEqual(@as(usize, 0), try reg.checkCuda(std.testing.allocator, &.{.{ .launch = r.launch, .usage = usage }}, true));
++            } else if (usage[0].regs != 0 or usage[4].regs != 0) {
++                try std.testing.expectEqual(@as(usize, 0), try reg.checkCuda(std.testing.allocator, &.{.{ .launch = r.launch, .usage = usage }}, true));
+             } else try std.testing.expectEqual(reg.none, usage);
+         }
+         try std.testing.expectEqual(reg.none, reg.usageFor(r, .{ .major = 14, .minor = 0 }));
+diff --git a/zig/src/core/contract/registry.zig b/zig/src/core/contract/registry.zig
+index 0aec815fe..ce6d71656 100644
+--- a/zig/src/core/contract/registry.zig
++++ b/zig/src/core/contract/registry.zig
+@@ -229,7 +229,13 @@ pub fn setFor(release: ?limits.Nvcc) limits.Nvcc {
+ }
+ /// A record's usage on every SM for images built by `release` (null: an image that names no compiler, cuda's).
+ pub fn usageFor(r: CudaRecord, release: ?limits.Nvcc) [limits.sms.len]U {
+-    if (@import("exl3_prompt_pending.zig").owns(r.launch.name)) return none;
++    // The shared-id prompt kernels were unmeasured, so every release stayed pending. 13.3 receipts now exist
++    // (measured from the exl3_experts image); other releases keep the pending verdict the file documents.
++    if (@import("exl3_prompt_pending.zig").owns(r.launch.name)) {
++        if (release) |v| if (v.major == 13 and v.minor == 3)
++            if (@import("pending_132.zig").lookup(r.launch.name, v)) |u| return u;
++        return none;
++    }
+     if (release) |v| if (v.major == 13 and v.minor == 0) if (@import("measurements/main_130.zig").lookup(r.launch.name)) |u| return u;
+     var u = r.usage;
+     const rel = release orelse return u;
 diff --git a/zig/src/core/contract/registry_cuda_sets.zig b/zig/src/core/contract/registry_cuda_sets.zig
-index bfd273326..5f96de5ed 100644
+index bfd273326..c45214adb 100644
 --- a/zig/src/core/contract/registry_cuda_sets.zig
 +++ b/zig/src/core/contract/registry_cuda_sets.zig
-@@ -108,5 +108,14 @@ pub const cuda_sets = [_]CudaSet{
+@@ -108,5 +108,62 @@ pub const cuda_sets = [_]CudaSet{
      } ++ joins.nvcc_132_after) },
      .{ .release = .{ .major = 13, .minor = 3 }, .usage = &([_]Override{
          .{ .name = "flashnext_batch fn_qsa_select", .usage = .{ .{ .regs = 32, .static = 1168, .bound = 1024 }, .{ .regs = 52, .static = 1168, .bound = 1024 }, .{ .regs = 52, .static = 1168, .bound = 1024 }, .{ .regs = 63, .static = 1168, .bound = 1024 }, .{ .regs = 63, .static = 1168, .bound = 1024 } } },
@@ -183,6 +619,54 @@ index bfd273326..5f96de5ed 100644
 +        .{ .name = "flashnext_mtp fn_row_best_sum", .usage = .{ .{ .regs = 27, .static = 0, .bound = 32 }, .{ .regs = 27, .static = 0, .bound = 32 }, .{ .regs = 27, .static = 0, .bound = 32 }, .{ .regs = 34, .static = 0, .bound = 32 }, .{ .regs = 34, .static = 0, .bound = 32 } } },
 +        .{ .name = "qwen_vision tf_qv_attention72", .usage = .{ .{ .regs = 164, .static = 18432, .bound = 64 }, .{ .regs = 164, .static = 18432, .bound = 64 }, .{ .regs = 164, .static = 18432, .bound = 64 }, .{ .regs = 166, .static = 18432, .bound = 64 }, .{ .regs = 166, .static = 18432, .bound = 64 } } },
 +        .{ .name = "qwen_vision tf_qv_attention64", .usage = .{ .{ .regs = 151, .static = 16384, .bound = 64 }, .{ .regs = 151, .static = 16384, .bound = 64 }, .{ .regs = 151, .static = 16384, .bound = 64 }, .{ .regs = 168, .static = 16384, .bound = 64 }, .{ .regs = 168, .static = 16384, .bound = 64 } } },
++
++        .{ .name = "glm_glue tf_glm_scores", .usage = .{ .{ .regs = 122, .static = 32768, .bound = 128 }, .{ .regs = 131, .static = 32768, .bound = 128 }, .{ .regs = 131, .static = 32768, .bound = 128 }, .{ .regs = 156, .static = 32768, .bound = 128 }, .{ .regs = 156, .static = 32768, .bound = 128 } } },
++        .{ .name = "glm_index tf_glm_index_scores", .usage = .{ .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 125, .static = 32768, .bound = 256 }, .{ .regs = 127, .static = 32768, .bound = 256 }, .{ .regs = 127, .static = 32768, .bound = 256 } } },
++        .{ .name = "glm_glue tf_glm_dsel_scan", .usage = .{ .{ .regs = 60, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 48, .static = 1040, .bound = 256 }, .{ .regs = 62, .static = 1040, .bound = 256 }, .{ .regs = 62, .static = 1040, .bound = 256 } } },
++        .{ .name = "glm_ops tf_glm_dsa_tokens", .usage = .{ .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 29, .static = 0, .bound = 0 } } },
++        .{ .name = "glm_vision glm_vis_qk", .usage = .{ .{ .regs = 27, .static = 0, .bound = 0 }, .{ .regs = 27, .static = 0, .bound = 0 }, .{ .regs = 27, .static = 0, .bound = 0 }, .{ .regs = 26, .static = 0, .bound = 0 }, .{ .regs = 26, .static = 0, .bound = 0 } } },
++        .{ .name = "glm_vision tf_ctl_glm_vis_qk_unrounded", .usage = .{ .{ .regs = 29, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 }, .{ .regs = 26, .static = 0, .bound = 0 }, .{ .regs = 26, .static = 0, .bound = 0 } } },
++        .{ .name = "sparse attention tf_sparse_attention (up to 16 query heads a key head)", .usage = .{ .{ .regs = 168, .static = 0, .bound = 128 }, .{ .regs = 168, .static = 0, .bound = 128 }, .{ .regs = 168, .static = 0, .bound = 128 }, .{ .regs = 167, .static = 0, .bound = 128 }, .{ .regs = 167, .static = 0, .bound = 128 } } },
++        .{ .name = "topk rows tf_topk_rows", .usage = .{ .{ .regs = 56, .static = 1064, .bound = 128 }, .{ .regs = 54, .static = 1064, .bound = 128 }, .{ .regs = 54, .static = 1064, .bound = 128 }, .{ .regs = 48, .static = 1064, .bound = 128 }, .{ .regs = 48, .static = 1064, .bound = 128 } } },
++        .{ .name = "embed_rows tf_embed_rows_tiles4", .usage = .{ .{ .regs = 20, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 } } },
++        .{ .name = "experts_mxfp4 tf_mxfp4_experts_prompt_down_f32", .usage = .{ .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 202, .static = 0, .bound = 128 }, .{ .regs = 202, .static = 0, .bound = 128 } } },
++        .{ .name = "experts_mxfp4 tf_mxfp4_experts_prompt_down_bf16", .usage = .{ .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 202, .static = 0, .bound = 128 }, .{ .regs = 202, .static = 0, .bound = 128 } } },
++        .{ .name = "inkling2 ops tf_ink2_mix", .usage = .{ .{ .regs = 64, .static = 45712, .bound = 512 }, .{ .regs = 62, .static = 45712, .bound = 512 }, .{ .regs = 62, .static = 45712, .bound = 512 }, .{ .regs = 72, .static = 45712, .bound = 512 }, .{ .regs = 72, .static = 45712, .bound = 512 } } },
++        .{ .name = "idol decoder tf_idol_dec_attention", .usage = .{ .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_entry", .usage = .{ .{ .regs = 144, .static = 16, .bound = 256 }, .{ .regs = 144, .static = 16, .bound = 256 }, .{ .regs = 144, .static = 16, .bound = 256 }, .{ .regs = 160, .static = 16, .bound = 256 }, .{ .regs = 160, .static = 16, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_post_only", .usage = .{ .{ .regs = 80, .static = 144, .bound = 256 }, .{ .regs = 80, .static = 144, .bound = 256 }, .{ .regs = 80, .static = 144, .bound = 256 }, .{ .regs = 77, .static = 144, .bound = 256 }, .{ .regs = 77, .static = 144, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_entry_coop", .usage = .{ .{ .regs = 139, .static = 45952, .bound = 256 }, .{ .regs = 141, .static = 45952, .bound = 256 }, .{ .regs = 141, .static = 45952, .bound = 256 }, .{ .regs = 154, .static = 45952, .bound = 256 }, .{ .regs = 154, .static = 45952, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_epilogue_head_coop", .usage = .{ .{ .regs = 106, .static = 42240, .bound = 256 }, .{ .regs = 107, .static = 42240, .bound = 256 }, .{ .regs = 107, .static = 42240, .bound = 256 }, .{ .regs = 118, .static = 42240, .bound = 256 }, .{ .regs = 118, .static = 42240, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_head_only_coop", .usage = .{ .{ .regs = 102, .static = 41856, .bound = 256 }, .{ .regs = 104, .static = 41856, .bound = 256 }, .{ .regs = 104, .static = 41856, .bound = 256 }, .{ .regs = 118, .static = 41856, .bound = 256 }, .{ .regs = 118, .static = 41856, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_pre_tiled_rb4", .usage = .{ .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 62, .static = 0, .bound = 256 }, .{ .regs = 62, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_ihc_fused hy4_ihc_head_tiled", .usage = .{ .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 48, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_rows hy4_rows_wide", .usage = .{ .{ .regs = 125, .static = 0, .bound = 256 }, .{ .regs = 125, .static = 0, .bound = 256 }, .{ .regs = 125, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 }, .{ .regs = 128, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_rows hy4_rows_narrow", .usage = .{ .{ .regs = 54, .static = 0, .bound = 256 }, .{ .regs = 56, .static = 0, .bound = 256 }, .{ .regs = 56, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 }, .{ .regs = 64, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_rows hy4_rows_kv_write", .usage = .{ .{ .regs = 25, .static = 16, .bound = 256 }, .{ .regs = 24, .static = 16, .bound = 256 }, .{ .regs = 24, .static = 16, .bound = 256 }, .{ .regs = 22, .static = 16, .bound = 256 }, .{ .regs = 22, .static = 16, .bound = 256 } } },
++        .{ .name = "hy4_rows hy4_rows_f32_to_bf16", .usage = .{ .{ .regs = 25, .static = 0, .bound = 256 }, .{ .regs = 25, .static = 0, .bound = 256 }, .{ .regs = 25, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 }, .{ .regs = 22, .static = 0, .bound = 256 } } },
++        .{ .name = "hy4_rows hy4_rows_kv_write_paged", .usage = .{ .{ .regs = 26, .static = 16, .bound = 512 }, .{ .regs = 27, .static = 16, .bound = 512 }, .{ .regs = 27, .static = 16, .bound = 512 }, .{ .regs = 23, .static = 16, .bound = 512 }, .{ .regs = 23, .static = 16, .bound = 512 } } },
++        .{ .name = "hy4_rows hy4_rows_vit_qkv", .usage = .{ .{ .regs = 30, .static = 0, .bound = 128 }, .{ .regs = 29, .static = 0, .bound = 128 }, .{ .regs = 29, .static = 0, .bound = 128 }, .{ .regs = 28, .static = 0, .bound = 128 }, .{ .regs = 28, .static = 0, .bound = 128 } } },
++        .{ .name = "cuda sample tf_draw_ids_rows", .usage = .{ .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 }, .{ .regs = 64, .static = 19504, .bound = 1024 } } },
++        .{ .name = "nemotron_ops tf_nemo_gather_last", .usage = .{ .{ .regs = 21, .static = 0, .bound = 0 }, .{ .regs = 21, .static = 0, .bound = 0 }, .{ .regs = 21, .static = 0, .bound = 0 }, .{ .regs = 24, .static = 0, .bound = 0 }, .{ .regs = 24, .static = 0, .bound = 0 } } },
++        .{ .name = "moss image decoder tf_md_gemm", .usage = .{ .{ .regs = 62, .static = 8512, .bound = 256 }, .{ .regs = 58, .static = 8512, .bound = 256 }, .{ .regs = 58, .static = 8512, .bound = 256 }, .{ .regs = 64, .static = 8512, .bound = 256 }, .{ .regs = 64, .static = 8512, .bound = 256 } } },
++        .{ .name = "moss image decoder tf_md_conv3x3", .usage = .{ .{ .regs = 57, .static = 29952, .bound = 256 }, .{ .regs = 70, .static = 29952, .bound = 256 }, .{ .regs = 70, .static = 29952, .bound = 256 }, .{ .regs = 56, .static = 29952, .bound = 256 }, .{ .regs = 56, .static = 29952, .bound = 256 } } },
++        .{ .name = "moss image decoder tf_md_group_part 32 channels", .usage = .{ .{ .regs = 25, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 } } },
++        .{ .name = "moss image decoder tf_md_group_part 96 channels", .usage = .{ .{ .regs = 25, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 } } },
++        .{ .name = "moss image decoder tf_md_group_part 192 channels", .usage = .{ .{ .regs = 25, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 } } },
++        .{ .name = "moss image decoder tf_md_group_part 384 channels", .usage = .{ .{ .regs = 25, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 28, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 }, .{ .regs = 38, .static = 1536, .bound = 0 } } },
++        .{ .name = "moss image decoder tf_md_group_finish", .usage = .{ .{ .regs = 31, .static = 0, .bound = 0 }, .{ .regs = 38, .static = 0, .bound = 0 }, .{ .regs = 38, .static = 0, .bound = 0 }, .{ .regs = 37, .static = 0, .bound = 0 }, .{ .regs = 37, .static = 0, .bound = 0 } } },
++        .{ .name = "h3_image h3d_layer_norm", .usage = .{ .{ .regs = 32, .static = 64, .bound = 256 }, .{ .regs = 32, .static = 64, .bound = 256 }, .{ .regs = 32, .static = 64, .bound = 256 }, .{ .regs = 25, .static = 64, .bound = 256 }, .{ .regs = 25, .static = 64, .bound = 256 } } },
++        .{ .name = "h3_image h3d_linear", .usage = .{ .{ .regs = 98, .static = 16512, .bound = 256 }, .{ .regs = 98, .static = 16512, .bound = 256 }, .{ .regs = 98, .static = 16512, .bound = 256 }, .{ .regs = 128, .static = 16512, .bound = 256 }, .{ .regs = 128, .static = 16512, .bound = 256 } } },
++        .{ .name = "h3_image h3d_heads", .usage = .{ .{ .regs = 23, .static = 0, .bound = 32 }, .{ .regs = 24, .static = 0, .bound = 32 }, .{ .regs = 22, .static = 0, .bound = 32 }, .{ .regs = 25, .static = 0, .bound = 32 }, .{ .regs = 25, .static = 0, .bound = 32 } } },
++        .{ .name = "sample tf_draw_pitched", .usage = .{ .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 }, .{ .regs = 64, .static = 9752, .bound = 1024 } } },
++        .{ .name = "flashnext_attn fn_attn_prep_kv8", .usage = .{ .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 32, .static = 128, .bound = 256 } } },
++        .{ .name = "flashnext_attn fn_attn_prep_media_kv8", .usage = .{ .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 32, .static = 128, .bound = 256 } } },
++        .{ .name = "flashnext_attn fn_attn_chunks_kv8", .usage = .{ .{ .regs = 93, .static = 640, .bound = 128 }, .{ .regs = 93, .static = 640, .bound = 128 }, .{ .regs = 80, .static = 640, .bound = 128 }, .{ .regs = 80, .static = 640, .bound = 128 }, .{ .regs = 80, .static = 640, .bound = 128 } } },
++        .{ .name = "flashnext_attn fn_attn_fused_kv8", .usage = .{ .{ .regs = 128, .static = 640, .bound = 128 }, .{ .regs = 128, .static = 640, .bound = 128 }, .{ .regs = 138, .static = 640, .bound = 128 }, .{ .regs = 128, .static = 640, .bound = 128 }, .{ .regs = 128, .static = 640, .bound = 128 } } },
++        .{ .name = "flashnext_attn fn_attn_prep_kv8_paged", .usage = .{ .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 34, .static = 128, .bound = 256 }, .{ .regs = 34, .static = 128, .bound = 256 } } },
++        .{ .name = "flashnext_attn fn_attn_prep_media_kv8_paged", .usage = .{ .{ .regs = 32, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 36, .static = 128, .bound = 256 }, .{ .regs = 34, .static = 128, .bound = 256 }, .{ .regs = 34, .static = 128, .bound = 256 } } },
++        .{ .name = "flashnext_attn fn_attn_chunks_kv8_paged", .usage = .{ .{ .regs = 91, .static = 1024, .bound = 128 }, .{ .regs = 91, .static = 1024, .bound = 128 }, .{ .regs = 80, .static = 1024, .bound = 128 }, .{ .regs = 96, .static = 1024, .bound = 128 }, .{ .regs = 96, .static = 1024, .bound = 128 } } },
++        .{ .name = "flashnext_attn fn_attn_fused_kv8_paged", .usage = .{ .{ .regs = 126, .static = 1024, .bound = 128 }, .{ .regs = 126, .static = 1024, .bound = 128 }, .{ .regs = 128, .static = 1024, .bound = 128 }, .{ .regs = 128, .static = 1024, .bound = 128 }, .{ .regs = 128, .static = 1024, .bound = 128 } } },
      } ++ joins.nvcc_133_after) },
  };
 diff --git a/zig/tests/cuda/contract_limits.zig b/zig/tests/cuda/contract_limits.zig

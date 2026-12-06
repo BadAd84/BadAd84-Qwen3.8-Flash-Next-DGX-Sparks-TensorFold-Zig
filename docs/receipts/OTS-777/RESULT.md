@@ -116,6 +116,74 @@ Three mutants, each killed:
 The third is the "a planted stale record must still fail" clause: staleness detection is untouched, so a
 wrong record still reddens the cell.
 
+
+## The GB10 cell found 180 more (OTS-868), now folded into 0060
+
+The first run on `7f647fe3` did what the tool was built to do: it walked all 1,966 records and reported
+**180 more stale sm_121 rows** across 68 families, rc 1. That is the debt the `h3` abort had been hiding.
+All 180 are now measured and folded into the same `0060`.
+
+Method, the same as for the 34: each of the **39 images** the 180 rows come from was rebuilt from tree
+`7f647fe3` with nvcc **13.3.73** at that image's own flags (`zig/build/cuda_kernels.zig`), one `-gencode`
+per recorded target and the plain/`a` profile the unit takes; usage read with the repository's own
+`cubin.zig`, so `static` carries the sm_120+ 1 KiB reserved-shared subtraction. The twelve
+`qwen4_gdn`/`qwen4_ple` `*_bad_*` control kernels were compiled from the sources the build generates
+(`hybrid_sources` → `gdn_control_source`, `hybrid_ple_source` → `ple_control_source`), not from the
+checked-in `.cu`, because those kernels only exist in the generated text.
+
+**Pass bar, met twice over:**
+
+| check | result |
+|---|---|
+| registry's sm_121 column vs the OTS-868 run's `RECORD` line | **180/180** |
+| `usageFor(13.3)` vs the measured rows | **180/180** |
+
+Placement: 133 rows in `measurements/pending_133.zig`, 47 in the 13.3 override set — each where
+`usageFor(13.3)` actually reads it. A `later_pending` or all-zero record takes the pending file; the rest
+only ever reach the set. Putting a receipt in the wrong one leaves the row stale with no error.
+
+### Why seven of them were already "13.3 receipts" and still stale
+
+This is the Senior's question, answered. All seven were `tf_ctl_*` controls in the `contract_controls`
+image, and **none had ever been measured**:
+
+- four were byte-identical copies of the 13.0 record (`exl3_grouped …old_0`, `…old_2`,
+  `GLM BF16 …rmsnorm_512`);
+- the other three carried the 13.0 register split with a static value that also never changed.
+
+Every one of the seven differed from the measurement **only in `static`**, and always *below* it: the
+record had kept the pre-subtraction shared bytes while the tool reports the cubin less the reserved KiB
+(e.g. `rmsnorm_4096`: recorded 32, measured 128; `hc_finish`: recorded 48, measured 128). The same fault
+sat on three `sample` rows in `nvcc_133_records.zig` (sm_120/121 static 1024 too high), and those are
+replaced too.
+
+### One guard had to narrow
+
+`registry.usageFor` returned `none` for every `exl3_prompt_pending.zig` launch on **every** release, so no
+receipt could ever reach the ten shared-id prompt kernels. 0060 lets 13.3 read its measured receipt and
+keeps every other release pending; that file's test now asserts exactly that, instead of asserting 13.3
+stays pending.
+
+### Gates with the 180 (adams-wsl, nvcc 13.3.73)
+
+| gate | result |
+|---|---|
+| `zig build test-kernel-contract --summary all` | rc 0 — **46/46 steps, 349/349 tests** |
+| `zig build -Dnvcc=… compile-cuda-tests --summary all` | rc 0 — **210/210 steps** |
+| `zig build -Dnvcc=… fatbins --summary all` | rc 0 — **340/340 steps**, 168 fatbins incl. the four contract images |
+| `check-patch-reverts.py` | 44 patches, 239 findings, **239 allowed, 0 open, 0 stale** |
+| `check-patch-packages.sh` | CLEAN (20 package dirs) |
+| `check-receipt-index.py` | 1010 rows, 0 problems |
+| `zig fmt --check` | clean on all touched files |
+
+Three tests that pinned "13.3 pending" for rows now measured (`qwen_whole_records`, `qwen4_cuda_receipts_test`,
+`proposal_sampling_records`) were updated in the same patch, and the twelve revert findings they create are
+allowed with a reason each.
+
+- **Tree:** pristine `b25ea98de` + the 43-patch base `7de05060` + `0060` gives **`51ba7c69`**. The original
+  0060 alone gave `7f647fe3`; that is the head the cell measured.
+- **`0060` sha256:** `88776e56e3b030236b03de7dcf27de6e8424f6e5634cdfb2a32161d64271d7cc`.
+
 ## Not done here
 
 The GPU receipt for this cell belongs to the leg that re-runs it on a GB10 (`CELLS=exact` on
