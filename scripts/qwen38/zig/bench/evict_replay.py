@@ -82,8 +82,20 @@ MIN_PARENT_PROMPT_FOR_EVICT_LINK = 4000
 #   (observed agent turn deltas in 2026-12-04T18:00Z..18:30Z: 100..9,500 tokens).
 MAX_TOOL_RESULT_GROWTH_TOKENS = 10000
 # - Maximum wall gap between a conversation's prior turn end and its evicted-resume turn end
-#   (observed turn_gap_s p90 = 203 s, max = 555 s in 2026-12-04T18:00Z..18:30Z).
+#   in no-timing fallback mode (only unique 1-candidate matches are linked without timing;
+#   ambiguous >1-candidate cold misses stay roots).
 MAX_EVICT_LINK_GAP_S = 600.0
+# - CT105 SpendLogs to spark6 rank0 numeric join tolerance on endTime vs rank0 done timestamp:
+#   observed ct_end - rank0_done across all 130 rows in 2026-12-04T18:00Z..18:30Z is 0.001..0.705 s
+#   (p50 0.035 s, p95 0.467 s); 2.0 s (~3x max) joins 130/130 unambiguously.
+CT105_JOIN_END_TOLERANCE_S = 2.0
+# - Timing-based evicted-resume window (child startTime - parent endTime):
+#   observed across all 83 verified cache-hit links in 2026-12-04T18:00Z..18:30Z:
+#   min 0.016 s, p50 0.067 s, p90 1.310 s, p95 5.283 s; 6.0 s covers p95 while excluding >10 s
+#   coincidental completions from unrelated sessions.
+MAX_TIMING_EVICT_GAP_S = 6.0
+# - Clock-skew tolerance for checking parent_end <= child_start on exact cache-hit links (0.5 s).
+CACHE_HIT_START_AFTER_END_TOLERANCE_S = 0.5
 # - Token-per-line factor calibrated directly against Qwen3.8's tokenizer in evict_oversubscribe.py:77
 #   (int(tokens / 21.8) produces ~8,600..9,000 tokens for --tokens 9000).
 TOKENS_PER_SYNTH_LINE = 21.8
@@ -155,80 +167,201 @@ def _parse_iso_ts(ts: str) -> float:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
 
 
+def parse_ct105_timing_tsv(lines) -> list:
+    """Parse numeric-only CT105 SpendLogs TSV rows (start_iso, first_tok_iso, end_iso, prompt, cached, out).
+
+    Zero prompt text, zero secrets, zero request IDs.
+    """
+    rows = []
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split("\t")
+        if len(parts) < 6:
+            raise ValueError(f"expected 6 tab-separated numeric timing columns, got {len(parts)}")
+        start_iso, first_iso, end_iso, p_s, c_s, out_s = parts[:6]
+        rows.append({
+            "start_t": _parse_iso_ts(start_iso),
+            "first_t": _parse_iso_ts(first_iso),
+            "end_t": _parse_iso_ts(end_iso),
+            "prompt_tokens": int(p_s),
+            "cached_tokens": int(c_s),
+            "reply_tokens": int(out_s),
+        })
+    return rows
+
+
+def join_ct105_timing(rank0_rows: list, ct105_rows: list,
+                      end_tolerance_s: float = CT105_JOIN_END_TOLERANCE_S) -> dict:
+    """Join CT105 startTime/completionStartTime/endTime onto rank0 rows using numeric fields only.
+
+    Matches on exact (prompt_tokens, reply_tokens) and closest abs(ct_end - rank0_done) <= end_tolerance_s,
+    consuming each CT105 row at most once (global closest-first). Returns join stats dict.
+    """
+    candidates = []
+    for i, r in enumerate(rank0_rows):
+        for j, c in enumerate(ct105_rows):
+            if c["prompt_tokens"] == r["prompt_tokens"] and c["reply_tokens"] == r["reply_tokens"]:
+                diff = abs(c["end_t"] - r["t"])
+                if diff <= end_tolerance_s:
+                    candidates.append((diff, i, j))
+    candidates.sort()
+    used_r = set()
+    used_c = set()
+    diffs = []
+    for diff, i, j in candidates:
+        if i in used_r or j in used_c:
+            continue
+        used_r.add(i)
+        used_c.add(j)
+        c = ct105_rows[j]
+        rank0_rows[i]["start_t"] = c["start_t"]
+        rank0_rows[i]["first_t"] = c["first_t"]
+        rank0_rows[i]["end_t"] = c["end_t"]
+        diffs.append(abs(c["end_t"] - rank0_rows[i]["t"]))
+    return {
+        "ct105_timing_joined": len(used_r),
+        "ct105_timing_total": len(rank0_rows),
+        "ct105_join_tolerance_s": end_tolerance_s,
+        "ct105_end_diff_max_s": round(max(diffs), 3) if diffs else None,
+    }
+
+
 def build_trace_tree(raw_rows: list) -> tuple:
     """Reconstruct a conversation forest (supporting branching) from chronological raw turn rows.
 
     Each row must have: t_offset_s, prompt_tokens, prod_cached_tokens, reply_tokens, thinking.
-    Returns (turns_list, stats_dict) where every turn carries:
-      - seq: 0..N-1 chronological index
-      - conv_id: root conversation ID (C00, C01, ...)
-      - branch_id: unique branch identifier within conv_id (C00.b0, C00.b1, ...)
-      - resume_parent_seq: exact parent seq whose kept state this turn resumes (or None for roots)
-      - turn_idx: depth from root along the parent chain (0 for roots)
-      - prev_prompt_tokens: parent turn's prompt_tokens (or None for roots)
-      - think_gap_s: elapsed seconds since parent turn (0.0 for roots)
-      - is_evicted_resume: True when attached via evicted-resume linking
+    When start_offset_s and end_offset_s are present (from CT105 numeric timing join), rows are ordered
+    by start_offset_s and evicted resumes are disambiguated globally best-first by shortest
+    (child.start_offset_s - parent.end_offset_s) within [0.0, MAX_TIMING_EVICT_GAP_S].
+    Without timing evidence, only unambiguous 1-candidate evicted resumes are linked; cold misses
+    with >1 candidate stay roots (link_method='root_ambiguous_no_timing') rather than guessing.
     """
     n = len(raw_rows)
     if n == 0:
         raise ValueError("cannot build trace tree from zero rows")
 
+    has_timing = all(r.get("start_offset_s") is not None and r.get("end_offset_s") is not None for r in raw_rows)
+    if has_timing:
+        rows = sorted(raw_rows, key=lambda r: (float(r["start_offset_s"]), float(r["end_offset_s"])))
+    else:
+        rows = list(raw_rows)
+
     parent_of = [None] * n
     children_of = [[] for _ in range(n)]
     evicted_link = [False] * n
+    link_method = ["root"] * n
+    link_candidates = [0] * n
+    link_gap_s = [None] * n
     prewindow_hits = 0
 
     # Step 1: exact prefix-resume parent matching across all prior turns.
-    # Score by (suffix_delta, recency_distance) so an exact 5-token template delta beats a looser match.
-    for seq, r in enumerate(raw_rows):
+    # Score by (suffix_delta, recency/timing_gap) so an exact 5-token template delta beats a looser match.
+    for seq, r in enumerate(rows):
         p = int(r["prompt_tokens"])
         c = int(r["prod_cached_tokens"])
         if c > MIN_CONV_HIT_TOKENS:
-            best = None
+            cands = []
             for p_seq in range(seq - 1, -1, -1):
-                pp = int(raw_rows[p_seq]["prompt_tokens"])
+                pp = int(rows[p_seq]["prompt_tokens"])
                 delta = pp - c
                 if 0 <= delta <= RESUME_SUFFIX_TOLERANCE_TOKENS and p >= c:
-                    score = (delta, seq - p_seq)
-                    if best is None or score < best[0]:
-                        best = (score, p_seq)
-                        if delta == 5 and (seq - p_seq) == 1:
-                            break
-            if best is not None:
-                p_seq = best[1]
+                    if has_timing:
+                        gap = float(r["start_offset_s"]) - float(rows[p_seq]["end_offset_s"])
+                        if gap < -CACHE_HIT_START_AFTER_END_TOLERANCE_S:
+                            continue
+                        score = (delta, abs(gap), seq - p_seq)
+                    else:
+                        gap = float(r["t_offset_s"]) - float(rows[p_seq]["t_offset_s"])
+                        score = (delta, seq - p_seq)
+                    cands.append((score, p_seq, gap))
+            if cands:
+                cands.sort()
+                _, p_seq, gap = cands[0]
                 parent_of[seq] = p_seq
                 children_of[p_seq].append(seq)
+                link_method[seq] = "cache_hit"
+                link_candidates[seq] = len(cands)
+                link_gap_s[seq] = round(max(0.0, gap), 3)
             else:
                 prewindow_hits += 1
 
-    # Step 2: link post-eviction resumes (large cold miss continuing a leaf of an ended branch).
+    # Step 2: evicted-resume linking.
     evicted_resume_links = 0
-    for seq, r in enumerate(raw_rows):
-        if parent_of[seq] is not None:
-            continue
-        p = int(r["prompt_tokens"])
-        c = int(r["prod_cached_tokens"])
-        if p >= MIN_EVICTED_RESUME_PROMPT and c <= MIN_CONV_HIT_TOKENS:
-            best = None
-            for leaf_seq in range(seq - 1, -1, -1):
+    ambiguous_unlinked_roots = 0
+    if has_timing:
+        # Global best-first by shortest (child.start_offset_s - leaf.end_offset_s) in [0.0, MAX_TIMING_EVICT_GAP_S].
+        # Eliminates order dependence: a 0.026 s match always beats a slower link to the same leaf.
+        while True:
+            best_pair = None
+            for seq, r in enumerate(rows):
+                if parent_of[seq] is not None:
+                    continue
+                p = int(r["prompt_tokens"])
+                c = int(r["prod_cached_tokens"])
+                if p < MIN_EVICTED_RESUME_PROMPT or c > MIN_CONV_HIT_TOKENS:
+                    continue
+                cands = []
+                for leaf_seq in range(seq):
+                    if children_of[leaf_seq]:
+                        continue
+                    lp = int(rows[leaf_seq]["prompt_tokens"])
+                    if lp < MIN_PARENT_PROMPT_FOR_EVICT_LINK or lp >= p:
+                        continue
+                    gap = float(r["start_offset_s"]) - float(rows[leaf_seq]["end_offset_s"])
+                    if 0.0 <= gap <= MAX_TIMING_EVICT_GAP_S:
+                        cands.append((gap, leaf_seq))
+                if cands:
+                    cands.sort()
+                    g0, leaf0 = cands[0]
+                    if best_pair is None or (g0, seq) < (best_pair[0], best_pair[2]):
+                        best_pair = (g0, leaf0, seq, len(cands))
+            if best_pair is None:
+                break
+            g0, leaf0, seq0, n_cands = best_pair
+            parent_of[seq0] = leaf0
+            children_of[leaf0].append(seq0)
+            evicted_link[seq0] = True
+            link_method[seq0] = "timing_evict_resume"
+            link_candidates[seq0] = n_cands
+            link_gap_s[seq0] = round(g0, 3)
+            evicted_resume_links += 1
+    else:
+        # Without start-time evidence, ONLY link cold misses that have exactly 1 eligible leaf candidate;
+        # leave >1-candidate cold misses as roots rather than guessing (D6 rule 3).
+        for seq, r in enumerate(rows):
+            if parent_of[seq] is not None:
+                continue
+            p = int(r["prompt_tokens"])
+            c = int(r["prod_cached_tokens"])
+            if p < MIN_EVICTED_RESUME_PROMPT or c > MIN_CONV_HIT_TOKENS:
+                continue
+            cands = []
+            for leaf_seq in range(seq):
                 if children_of[leaf_seq]:
-                    continue  # interior node already has a child; only attach to an ended branch tip
-                lp = int(raw_rows[leaf_seq]["prompt_tokens"])
+                    continue
+                lp = int(rows[leaf_seq]["prompt_tokens"])
                 if lp < MIN_PARENT_PROMPT_FOR_EVICT_LINK:
                     continue
-                lout = int(raw_rows[leaf_seq]["reply_tokens"])
+                lout = int(rows[leaf_seq]["reply_tokens"])
                 growth = p - lp
-                gap_s = float(r["t_offset_s"]) - float(raw_rows[leaf_seq]["t_offset_s"])
+                gap_s = float(r["t_offset_s"]) - float(rows[leaf_seq]["t_offset_s"])
                 if 20 <= growth <= lout + MAX_TOOL_RESULT_GROWTH_TOKENS and 0.0 <= gap_s <= MAX_EVICT_LINK_GAP_S:
-                    score = (abs(growth - lout), gap_s)
-                    if best is None or score < best[0]:
-                        best = (score, leaf_seq)
-            if best is not None:
-                leaf_seq = best[1]
+                    cands.append((gap_s, leaf_seq))
+            if len(cands) == 1:
+                gap_s, leaf_seq = cands[0]
                 parent_of[seq] = leaf_seq
                 children_of[leaf_seq].append(seq)
                 evicted_link[seq] = True
+                link_method[seq] = "fallback_unique_evict_resume"
+                link_candidates[seq] = 1
+                link_gap_s[seq] = round(gap_s, 3)
                 evicted_resume_links += 1
+            elif len(cands) > 1:
+                link_method[seq] = "root_ambiguous_no_timing"
+                link_candidates[seq] = len(cands)
+                ambiguous_unlinked_roots += 1
 
     # Step 3: assign deterministic conv_id (root order), branch_id (forks get new branches), and depth.
     conv_id_of = [None] * n
@@ -259,16 +392,19 @@ def build_trace_tree(raw_rows: list) -> tuple:
                 branch_id_of[seq] = f"{cid}.b{bnum}"
 
     turns = []
-    for seq, r in enumerate(raw_rows):
+    for seq, r in enumerate(rows):
         p_seq = parent_of[seq]
-        t_off = round(float(r["t_offset_s"]), 3)
+        t_off = round(float(r["start_offset_s"] if has_timing else r["t_offset_s"]), 3)
         if p_seq is not None:
-            prev_p = int(raw_rows[p_seq]["prompt_tokens"])
-            think_gap_s = round(max(0.0, t_off - float(raw_rows[p_seq]["t_offset_s"])), 3)
+            prev_p = int(rows[p_seq]["prompt_tokens"])
+            if has_timing:
+                think_gap_s = round(max(0.0, float(r["start_offset_s"]) - float(rows[p_seq]["end_offset_s"])), 3)
+            else:
+                think_gap_s = round(max(0.0, t_off - float(rows[p_seq]["t_offset_s"])), 3)
         else:
             prev_p = None
             think_gap_s = 0.0
-        turns.append({
+        turn_obj = {
             "seq": seq,
             "t_offset_s": t_off,
             "think_gap_s": think_gap_s,
@@ -276,6 +412,9 @@ def build_trace_tree(raw_rows: list) -> tuple:
             "branch_id": branch_id_of[seq],
             "resume_parent_seq": p_seq,
             "turn_idx": depth_of[seq],
+            "link_method": link_method[seq],
+            "link_candidates": link_candidates[seq],
+            "link_gap_s": link_gap_s[seq],
             "shared_prefix_group": r.get("shared_prefix_group"),
             "shared_prefix_tokens": int(r.get("shared_prefix_tokens") or 0),
             "prompt_tokens": int(r["prompt_tokens"]),
@@ -284,8 +423,33 @@ def build_trace_tree(raw_rows: list) -> tuple:
             "thinking": bool(r["thinking"]),
             "prod_cached_tokens": int(r["prod_cached_tokens"]),
             "is_evicted_resume": evicted_link[seq],
-        })
+        }
+        if has_timing:
+            turn_obj["start_offset_s"] = round(float(r["start_offset_s"]), 3)
+            if r.get("first_token_offset_s") is not None:
+                turn_obj["first_token_offset_s"] = round(float(r["first_token_offset_s"]), 3)
+            turn_obj["end_offset_s"] = round(float(r["end_offset_s"]), 3)
+        turns.append(turn_obj)
 
+    method_counts = {}
+    for m in link_method:
+        method_counts[m] = method_counts.get(m, 0) + 1
+    evicted_detail = [
+        {
+            "seq": t["seq"],
+            "parent_seq": t["resume_parent_seq"],
+            "method": t["link_method"],
+            "candidates": t["link_candidates"],
+            "gap_s": t["link_gap_s"],
+        }
+        for t in turns if t["is_evicted_resume"]
+    ]
+    unlinked_big_cold = sum(
+        1 for t in turns
+        if t["resume_parent_seq"] is None
+        and t["prompt_tokens"] >= MIN_EVICTED_RESUME_PROMPT
+        and t["prod_cached_tokens"] <= MIN_CONV_HIT_TOKENS
+    )
     branch_count = len({t["branch_id"] for t in turns})
     convs_with_children = len({conv_id_of[s] for s in range(n) if parent_of[s] is not None})
     fork_nodes = sum(1 for ch in children_of if len(ch) > 1)
@@ -296,6 +460,10 @@ def build_trace_tree(raw_rows: list) -> tuple:
         "multi_turn_conversations": convs_with_children,
         "resumed_turns": sum(1 for t in turns if t["resume_parent_seq"] is not None),
         "evicted_resume_links": evicted_resume_links,
+        "ambiguous_unlinked_roots": ambiguous_unlinked_roots,
+        "unlinked_big_cold_roots": unlinked_big_cold,
+        "link_methods": method_counts,
+        "evicted_resume_links_detail": evicted_detail,
         "prewindow_or_shared_hits": prewindow_hits,
     }
     return turns, stats
@@ -314,6 +482,10 @@ def _meta_from_turns(turns: list, tree_stats: dict, base_meta: dict) -> dict:
         "multi_turn_conversations": tree_stats["multi_turn_conversations"],
         "resumed_turns": tree_stats["resumed_turns"],
         "evicted_resume_links": tree_stats["evicted_resume_links"],
+        "ambiguous_unlinked_roots": tree_stats["ambiguous_unlinked_roots"],
+        "unlinked_big_cold_roots": tree_stats["unlinked_big_cold_roots"],
+        "link_methods": tree_stats["link_methods"],
+        "evicted_resume_links_detail": tree_stats["evicted_resume_links_detail"],
         "prewindow_or_shared_hits": tree_stats["prewindow_or_shared_hits"],
         "prompt_tokens_p50": int(round(percentile(prompts, 0.50) or 0)),
         "prompt_tokens_p95": int(round(percentile(prompts, 0.95) or 0)),
@@ -330,8 +502,8 @@ def _meta_from_turns(turns: list, tree_stats: dict, base_meta: dict) -> dict:
 
 
 def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_label: str,
-                                   skip_probes: bool = True) -> dict:
-    """Extract a shape-faithful, zero-content trace dict from rank0-*.log lines.
+                                   skip_probes: bool = True, ct105_rows: list = None) -> dict:
+    """Extract a shape-faithful, zero-content trace dict from rank0-*.log lines (+ optional CT105 timing).
 
     Only numeric/structural metadata is parsed: timestamps (converted to relative offsets),
     prompt_tokens, cached_tokens, completion_tokens, thinking flag, and cache budget/eviction stats.
@@ -372,9 +544,24 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
     if not raw:
         raise ValueError(f"no matching completed requests in [{start_iso}, {end_iso}]")
 
-    t0 = raw[0]["t"]
-    for r in raw:
-        r["t_offset_s"] = round(r["t"] - t0, 3)
+    join_stats = {}
+    if ct105_rows is not None:
+        join_stats = join_ct105_timing(raw, ct105_rows)
+        if join_stats["ct105_timing_joined"] == len(raw):
+            t0 = min(r["start_t"] for r in raw)
+            for r in raw:
+                r["start_offset_s"] = round(r["start_t"] - t0, 3)
+                r["first_token_offset_s"] = round(r["first_t"] - t0, 3)
+                r["end_offset_s"] = round(r["end_t"] - t0, 3)
+                r["t_offset_s"] = r["start_offset_s"]
+        else:
+            t0 = raw[0]["t"]
+            for r in raw:
+                r["t_offset_s"] = round(r["t"] - t0, 3)
+    else:
+        t0 = raw[0]["t"]
+        for r in raw:
+            r["t_offset_s"] = round(r["t"] - t0, 3)
 
     turns, tree_stats = build_trace_tree(raw)
     base_meta = {
@@ -383,6 +570,7 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
         "window_end": end_iso,
         "prod_budget_mib": sorted(budgets),
         "prod_evictions_delta": (ev_last - ev_first) if (ev_first is not None and ev_last is not None) else None,
+        **join_stats,
     }
     return {"schema_version": SCHEMA_VERSION, "meta": _meta_from_turns(turns, tree_stats, base_meta), "turns": turns}
 
@@ -390,8 +578,9 @@ def extract_trace_from_rank0_lines(lines, start_iso: str, end_iso: str, source_l
 def rebuild_trace_doc(old_doc: dict) -> dict:
     """Rebuild tree links on an existing zero-content trace JSON (host-only, no log re-read needed)."""
     old_turns = sorted(old_doc["turns"], key=lambda t: int(t["seq"]))
-    raw = [
-        {
+    raw = []
+    for t in old_turns:
+        row = {
             "t_offset_s": float(t["t_offset_s"]),
             "prompt_tokens": int(t["prompt_tokens"]),
             "prod_cached_tokens": int(t["prod_cached_tokens"]),
@@ -400,16 +589,19 @@ def rebuild_trace_doc(old_doc: dict) -> dict:
             "shared_prefix_group": t.get("shared_prefix_group"),
             "shared_prefix_tokens": int(t.get("shared_prefix_tokens") or 0),
         }
-        for t in old_turns
-    ]
+        if t.get("start_offset_s") is not None and t.get("end_offset_s") is not None:
+            row["start_offset_s"] = float(t["start_offset_s"])
+            row["end_offset_s"] = float(t["end_offset_s"])
+            if t.get("first_token_offset_s") is not None:
+                row["first_token_offset_s"] = float(t["first_token_offset_s"])
+        raw.append(row)
     turns, tree_stats = build_trace_tree(raw)
     old_meta = old_doc.get("meta") or {}
     base_meta = {
-        "source": old_meta.get("source"),
-        "window_start": old_meta.get("window_start"),
-        "window_end": old_meta.get("window_end"),
-        "prod_budget_mib": old_meta.get("prod_budget_mib"),
-        "prod_evictions_delta": old_meta.get("prod_evictions_delta"),
+        k: old_meta.get(k) for k in (
+            "source", "window_start", "window_end", "prod_budget_mib", "prod_evictions_delta",
+            "ct105_timing_joined", "ct105_timing_total", "ct105_join_tolerance_s", "ct105_end_diff_max_s",
+        ) if k in old_meta
     }
     return {"schema_version": SCHEMA_VERSION, "meta": _meta_from_turns(turns, tree_stats, base_meta), "turns": turns}
 
@@ -1251,6 +1443,7 @@ def main(argv=None) -> int:
     pe.add_argument("--start", required=True, help="window start ISO timestamp (e.g. 2026-12-04T18:00:00)")
     pe.add_argument("--end", required=True, help="window end ISO timestamp (e.g. 2026-12-04T18:30:00)")
     pe.add_argument("--source-label", default="spark6:rank0", help="provenance label recorded in trace meta")
+    pe.add_argument("--ct105-timing", help="optional numeric-only CT105 SpendLogs TSV for start-time disambiguation")
     pe.add_argument("--keep-probes", action="store_true", help="include tiny health/canary probe lines")
     pe.add_argument("--output", required=True, help="output trace JSON path")
 
@@ -1305,9 +1498,14 @@ def main(argv=None) -> int:
 
     args = p.parse_args(argv)
     if args.cmd == "extract":
+        ct105_rows = None
+        if args.ct105_timing:
+            with open(args.ct105_timing, encoding="utf-8") as cf:
+                ct105_rows = parse_ct105_timing_tsv(cf)
         with open(args.log, encoding="utf-8", errors="replace") as f:
             doc = extract_trace_from_rank0_lines(
-                f, args.start, args.end, args.source_label, skip_probes=not args.keep_probes
+                f, args.start, args.end, args.source_label,
+                skip_probes=not args.keep_probes, ct105_rows=ct105_rows,
             )
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)

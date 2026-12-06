@@ -2,7 +2,7 @@
 
 Status: SPEC, pre-registered (host-only prep; do not run without a booked spark6 window on OTS-391).
 Harness: `scripts/qwen38/zig/bench/evict_replay.py` (stdlib-only, unit-tested in `scripts/qwen38/zig/bench/tests/test_evict_replay.py`).
-Frozen trace: `scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json` (`sha256: 7406386f04c9e0fe178c615a6e2c49b947edb1cf1bc94a9a4676db55e0003104`).
+Frozen trace: `scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json` (`sha256: c3cbb03deaa93fa86421d9a0b4eefb76cb016dbb5c0d9e58dcdbc0ff080e5a02`).
 
 ## Why this leg exists
 
@@ -42,15 +42,19 @@ Cross-referencing CT105 `SpendLogs` against spark6 `rank0-20261204.log` in the p
 
 Meanwhile, warm resumed turns in the same window paid **0.36-1.96 s TTFT**.
 
-### Frozen shape-faithful trace (schema v2, tree-preserving)
+### Frozen shape-faithful trace (schema v2, CT105 timing-joined + tree-preserving)
 
-Because raw prompts are neither stored in LiteLLM nor allowed off their host, `evict_replay.py extract` / `rebuild` built `scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json` strictly from numeric/structural metadata of `2026-12-04T18:00:00Z..18:30:00Z`:
+Because raw prompts are neither stored in LiteLLM nor allowed off their host, `evict_replay.py extract --ct105-timing` built `scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json` strictly from numeric/structural metadata of `2026-12-04T18:00:00Z..18:30:00Z` (spark6 `rank0-20261204.log` numeric done/cache lines joined 1-to-1 with CT105 `LiteLLM_SpendLogs` `startTime`/`completionStartTime`/`endTime` on exact `(prompt_tokens, completion_tokens)` and `|ct_end - rank0_done| <= 2.0 s`; observed max diff `0.705 s`, **130/130 joined**):
 
-- Requests: **130** (tiny 13-token health probes filtered out; **118** resumed turns across 4 prompt-size cells: `lt16k` = 16, `16k_48k` = 60, `48k_80k` = 36, `ge80k` = 6).
-- Tree structure: **12** root conversations, **13** branches (**1** fork node), **11** multi-turn conversations, **35** reconstructed evicted-resume links, **0** shrinking parent->child turns. Every resumed turn records its exact `resume_parent_seq`, `branch_id`, and `prev_prompt_tokens` (= parent's `prompt_tokens`).
+- Requests: **130** (tiny 13-token health probes filtered out, ordered by real CT105 arrival `start_offset_s`; **116** resumed turns across 4 prompt-size cells: `lt16k` = 14, `16k_48k` = 59, `48k_80k` = 36, `ge80k` = 7).
+- Tree & link provenance (recorded per turn and summarized in `meta.link_methods` and `meta.evicted_resume_links_detail`):
+  - **83** `cache_hit` links (exact `parent.prompt - prod_cached` in `[0, 64]` with `parent.end <= child.start + 0.5 s`; observed `child.start - parent.end` min `0.016 s`, p50 `0.067 s`, p90 `1.310 s`, p95 `5.283 s`).
+  - **33** `timing_evict_resume` links via global best-first shortest `child.start - leaf.end` within `[0.0, 6.0] s` (6.0 s derived from verified cache-hit p95 `5.283 s`): **32 of 33** have exactly **1 candidate** (`link_candidates = 1`), including all three CT105-verified examples (`seq 2: 41,321 -> seq 17: 43,936` gap `0.164 s`; `seq 3: 84,664 -> seq 18: 85,626` gap `0.319 s`; `seq 0: 53,869 -> seq 22: 54,094` gap `0.046 s`); **1 of 33** (`seq 124: 89,780 -> seq 129: 90,145`, gap `0.040 s`) had 2 candidates and selected the closest end-to-start match (`0.040 s` vs `0.337 s`).
+  - **14** root conversations (**15** branches, **1** fork node, **12** multi-turn conversations, **0** shrinking parent->child turns).
+  - **0** `ambiguous_unlinked_roots` (when CT105 timing is absent, `build_trace_tree` leaves any `>1`-candidate cold miss as a root rather than guessing); **7** `unlinked_big_cold_roots` (`prompt >= 12,000`, `cached = 0`) had no unlinked leaf ending within `[0.0, 6.0] s` before start and are kept as roots rather than spliced.
 - Prompt sizes: p50 **41,116**, p95 **85,193**, max **90,145** tokens (total 5,115,881 prompt tokens; 2,060,786 uncached prefill tokens under production `main`).
 - Reply sizes: sum **143,803**, p50 **407**, p95 **4,285**, max **8,516** tokens.
-- Turn gaps (parent->child): p50 **49.98 s**, p90 **219.28 s**.
+- Turn gaps (real parent-end to child-start): p50 **0.06 s**, p90 **1.33 s**.
 - Production reference pressure: **267 evictions** in 30 min at **6,723 MiB** budget.
 - Prompt synthesis: `PromptSynthesizer(seed=905, turns)` builds every child turn directly from its exact `resume_parent_seq`'s lines plus a delta keyed by `(branch_id, seq)`. Sibling branches share byte-identical text up to their common ancestor and diverge immediately on the first appended line, so evicting one branch can never spuriously recover from a sibling branch's state, and `RESUMED_HIT_FRACTION` is computed strictly against the parent turn's tokens.
 
@@ -153,7 +157,7 @@ On `main` with `TF_FLASHNEXT_KV_PAGES=4096`, `kv_pool.split` allocates `slots = 
        --reply-tokens 16 --thinking off --seed 905 --exact-sample 8 \
        --output "$OUT/99-COLD/cold.json"
      ```
-   - The 8 deterministic stratified sampled turns (`select_exact_sample(..., 8)`) are seqs `27, 89, 96, 108, 113, 117, 125, 128` (2 per stratum across `lt16k`, `16k_48k`, `48k_80k`, `ge80k`, all reconstructed evicted-resume turns, totaling `395,855` cold prompt tokens).
+   - The 8 deterministic stratified sampled turns (`select_exact_sample(..., 8)`) are seqs `40, 43, 94, 102, 113, 120, 121, 129` (2 per stratum across `lt16k`, `16k_48k`, `48k_80k`, `ge80k`: 6 timing-verified evicted-resume turns in `16k_48k`/`48k_80k`/`ge80k` plus 2 `cache_hit` resumed turns in `lt16k`, totaling `396,735` cold prompt tokens).
 5. **Verdict scoring (off-GPU):**
    ```bash
    python3 scripts/qwen38/zig/bench/evict_replay.py compare \
@@ -205,11 +209,11 @@ Derived from the frozen trace's token volumes (`5,115,881` total prompt tokens; 
 | step | work per boot | est. wall | hard timebox |
 |---|---|---:|---:|
 | Open + preflight | acquire `gpu.lock`, stop `sparkDash`, firewall `:8888`, verify image digest, check `CACHE_GIB=13` plan line | 2 min | 5 min |
-| `01-A` (`main`) | ~4 min fresh boot + ~10.5 min prefill (`~2.06M tok / 3.3k tok/s`) + ~0.5 min decode (`130 x 16 = 2,080 tok`) + ~2 min serial exactness sample (8 turns, `395,855 tok`) | ~17 min | 25 min |
+| `01-A` (`main`) | ~4 min fresh boot + ~10.5 min prefill (`~2.06M tok / 3.3k tok/s`) + ~0.5 min decode (`130 x 16 = 2,080 tok`) + ~2 min serial exactness sample (8 turns, `396,735 tok`) | ~17 min | 25 min |
 | `02-B` (`decayed_resume`) | same trace (equal or faster if hit rate rises) | ~17 min | 25 min |
 | `03-B` (`decayed_resume`) | same | ~17 min | 25 min |
 | `04-A` (`main`) | same | ~17 min | 25 min |
-| `99-COLD` (`--prompt-cache-gib 0`) | ~4 min boot + ~2 min cold prefill (`395,855 tok` across 8 sampled turns) | ~6.5 min | 12 min |
+| `99-COLD` (`--prompt-cache-gib 0`) | ~4 min boot + ~2 min cold prefill (`396,735 tok` across 8 sampled turns) | ~6.5 min | 12 min |
 | Close / restore | stop container, lift firewall, restart `sparkDash`, restore production + verify (`check-prod-env.py`, `check-gpu-lock-holder`) | ~8 min | 15 min |
 | **Total (primary)** | **4 ABBA boots + 1 cold boot + open/restore** | **~85 min (~1 h 25 min)** | **120 min (2 h)** |
 

@@ -455,10 +455,74 @@ class TestReplayAndCompare(unittest.TestCase):
         self.assertEqual(len(resumed), doc["meta"]["resumed_turns"])
         for t in resumed:
             self.assertGreaterEqual(t["prompt_tokens"], t["prev_prompt_tokens"])
+            self.assertIn(t["link_method"], ("cache_hit", "timing_evict_resume"))
+        # Meta records link_methods and per-link evicted_resume_links_detail with method and candidate count.
+        detail = doc["meta"]["evicted_resume_links_detail"]
+        self.assertEqual(len(detail), doc["meta"]["evicted_resume_links"])
+        self.assertEqual(doc["meta"]["ct105_timing_joined"], 130)
+        self.assertEqual(doc["meta"]["ambiguous_unlinked_roots"], 0)
+        for item in detail:
+            self.assertEqual(item["method"], "timing_evict_resume")
+            self.assertGreaterEqual(item["candidates"], 1)
         sample = er.select_exact_sample(turns, 8)
-        self.assertEqual(len(sample), 8)
+        self.assertEqual(sample, [40, 43, 94, 102, 113, 120, 121, 129])
         strata_hit = {er.stratum_for(t["prompt_tokens"]) for t in turns if t["seq"] in sample}
         self.assertEqual(strata_hit, {"lt16k", "16k_48k", "48k_80k", "ge80k"})
+
+    def test_ct105_timing_pins_three_verified_pairs_and_no_timing_refuses_ambiguous_guess(self):
+        # 1. Pin the three CT105-verified evicted-resume pairs on the committed trace (D6):
+        #    41,321 -> 43,936 (0.164 s), 84,664 -> 85,626 (0.319 s), 53,869 -> 54,094 (0.046 s).
+        trace_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..", "traces", "qwen38-real-20261204T1800Z.json",
+        )
+        doc, _ = er.load_trace(trace_path)
+        for candidate_doc in (doc, er.rebuild_trace_doc(doc)):
+            turns = candidate_doc["turns"]
+            by_seq = {t["seq"]: t for t in turns}
+            for parent_p, child_p in ((41321, 43936), (84664, 85626), (53869, 54094)):
+                matches = [t for t in turns if t["prompt_tokens"] == child_p]
+                self.assertEqual(len(matches), 1)
+                ch = matches[0]
+                self.assertIsNotNone(ch["resume_parent_seq"])
+                par = by_seq[ch["resume_parent_seq"]]
+                self.assertEqual(par["prompt_tokens"], parent_p)
+                self.assertEqual(ch["link_method"], "timing_evict_resume")
+                self.assertEqual(ch["link_candidates"], 1)
+                self.assertLess(ch["link_gap_s"], 1.0)
+
+        # 2. Without CT105 timing, a cold miss with >1 eligible leaf candidate MUST stay a root
+        #    (root_ambiguous_no_timing), never guess by growth.
+        ambig_rows = [
+            {"t_offset_s": 0.0, "prompt_tokens": 20000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
+            {"t_offset_s": 5.0, "prompt_tokens": 21000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
+            {"t_offset_s": 20.0, "prompt_tokens": 22000, "prod_cached_tokens": 0, "reply_tokens": 500, "thinking": True},
+        ]
+        turns_nt, stats_nt = er.build_trace_tree(ambig_rows)
+        self.assertIsNone(turns_nt[2]["resume_parent_seq"])
+        self.assertEqual(turns_nt[2]["link_method"], "root_ambiguous_no_timing")
+        self.assertEqual(turns_nt[2]["link_candidates"], 2)
+        self.assertEqual(stats_nt["ambiguous_unlinked_roots"], 1)
+        self.assertEqual(stats_nt["evicted_resume_links"], 0)
+
+        # 3. With CT105 timing, global best-first matches 53,869 -> 54,094 by 0.046 s start-after-end gap
+        #    even when a competing leaf (43,936) is closer in growth-vs-reply or finishes later.
+        timed_rows = [
+            {"t_offset_s": 0.0, "start_offset_s": 0.0, "end_offset_s": 310.097,
+             "prompt_tokens": 53869, "prod_cached_tokens": 53088, "reply_tokens": 7616, "thinking": True},
+            {"t_offset_s": 185.0, "start_offset_s": 185.375, "end_offset_s": 514.640,
+             "prompt_tokens": 43936, "prod_cached_tokens": 0, "reply_tokens": 4045, "thinking": True},
+            {"t_offset_s": 310.143, "start_offset_s": 310.143, "end_offset_s": 651.326,
+             "prompt_tokens": 54094, "prod_cached_tokens": 0, "reply_tokens": 2919, "thinking": True},
+        ]
+        turns_t, stats_t = er.build_trace_tree(timed_rows)
+        self.assertEqual(turns_t[2]["prompt_tokens"], 54094)
+        self.assertEqual(turns_t[2]["resume_parent_seq"], 0)
+        self.assertEqual(turns_t[2]["prev_prompt_tokens"], 53869)
+        self.assertEqual(turns_t[2]["link_method"], "timing_evict_resume")
+        self.assertEqual(turns_t[2]["link_candidates"], 1)
+        self.assertAlmostEqual(turns_t[2]["link_gap_s"], 0.046, places=3)
+        self.assertEqual(stats_t["evicted_resume_links"], 1)
 
 
 if __name__ == "__main__":
