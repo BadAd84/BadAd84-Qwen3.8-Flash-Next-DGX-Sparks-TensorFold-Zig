@@ -3,6 +3,29 @@
 Current state of the upstream recipe and engine against what production runs (spark6 `:8888`, the `production`
 branch). Live config: `scripts/qwen38/README.md`.
 
+## 2026-12-07: Flash Next KV in the display carveout lands upstream, and the kv knob decision
+
+From the upstream watch tick (OTS-1086, checked 2026-12-07T07:41:28Z) and the EM's fold-in note on OTS-1063:
+
+- Upstream **#2763** ("CUDA (GB10): Flash Next KV in the display carveout, opt-in") **merged 2026-12-07T07:41:00Z**
+  as `a0d87da4a19bc917e8beed25fb225d389e31efb7` (head `d20032e03d`, branch `attic-carveout-kv`, 26 files +741/-105).
+  Its sibling **#2762** ("CUDA (GB10): a lending-daemon source for the display carveout, opt-in") merged earlier,
+  **2026-12-03T16:01:11Z**, at `eb3c129b80c8409f4e8bbd6d33aa9fcf2c8376e3`. Our part: BadAd84's client in #2762, plus
+  the regression tests and the spark6 `tf-receipt-v1` from OTS-627/OTS-681 in #2763.
+- **Neither is a carried patch of this repo**: `patches/main-b25ea98de-r5-dev` (44 patches) has no #2762/#2763 row
+  and no ledger row, so the queue's A/B/C/D counts are unchanged and nothing drops at the re-seat (checked on
+  `9bcb0405`).
+- **Effect:** after the next re-seat past `a0d87da4a19b`, `TF_CUDA_CARVEOUT=1` also puts Flash Next KV into the
+  carveout. `dev.env` pins `TF_CUDA_CARVEOUT=0` (and `TF_CUDA_CARVEOUT_MIB=1792`); the row's own comment says
+  "enabling or resizing needs a capacity boot", and `docs/KNOB-COVERAGE.md:95-96` rates the pair
+  capacity/admission — they change what fits, not how fast a pass runs.
+- **Owner decision (adam, 2026-12-07, OTS-1063): the kv knob goes ON for the dev/wip recipe —
+  `TF_CUDA_CARVEOUT=1`.** The flip is an env-of-record change under `PROMOTION-RULES.md` (a verdict row in the
+  register, the launcher and every forwarding driver in the same commit, plus a capacity boot for the receipt), so
+  it is recorded here and routed to the re-seat/OTS-1086 work, not done in this docs-only issue. For clarity, the
+  fp8-KV knob (`KV_DTYPE=fp8`) is already on in the dev/wip recipe and stays on; the queue's C-row hold on the fp8
+  family is only about the upstream submission path, not our recipe.
+
 ## 2026-12-06: reconciliation against live upstream, and the queue (OTS-1063)
 
 Re-read 2026-12-06 with `gh pr view` / `gh search prs --repo ashhart/TensorFold --author BadAd84` and `git grep` on

@@ -15,6 +15,11 @@ arms, fresh boot per arm; a new GPU kernel registers with the kernel contract; l
 Buckets: **A** in flight or ready to open · **B** needs a GPU receipt (or a re-cut) first · **C** held / not
 upstreamable now (reason) · **D** already upstream — drop on the next re-seat (upstream commit named).
 
+> 2026-12-07, owner decision (adam): **the kv knob goes ON for the dev/wip recipe** — see the
+> [2026-12-07 watchlist section](#2026-12-07-flash-next-kv-in-the-display-carveout-lands-upstream-and-the-kv-knob-decision).
+> The `TF_CUDA_CARVEOUT=1` flip is an env-of-record change under `PROMOTION-RULES.md` (verdict row, register,
+> launcher and forwarding drivers, plus a capacity boot), so it is routed, not done in this docs-only issue.
+
 ## A. In flight or ready to open
 
 | patch | what | upstream state | receipts in hand | receipts missing | next action | effort |
