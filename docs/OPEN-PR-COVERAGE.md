@@ -4,7 +4,7 @@ Read on 2026-11-23 with `gh pr view` and `gh api repos/ashhart/TensorFold/commit
 and refreshed 2026-11-26 for the four landings and the three still-open PRs' states. A "landed" sha is the commit on
 main whose message names the pull request. Refreshed 2026-11-27: #4183 merged (see the Merged table), two PRs stay open.
 Refreshed 2026-12-06 (OTS-1063) with `gh pr view` / `gh search prs --author BadAd84`: #5738 and the three GLM-family
-PRs landed; #5704 opened; the open PRs' heads moved.
+PRs landed; #5704 opened; the open PRs' heads moved. Refreshed again 2026-12-07: #5704 merged.
 
 ## Merged
 
@@ -26,6 +26,7 @@ PRs landed; #5704 opened; the open PRs' heads moved.
 | #5394 | glm tests: the shared-window check's rows are sized from the engine | 2026-11-27T22:52:28Z | `a5c6bb3309ab8999c5ad1dc6613e373a7f4a3d5d` |
 | #5395 | glm cuda: a pass the index ring cannot hold is refused with an error instead of writing past the ring | 2026-11-30T23:23:11Z | `93a3172b5d1c75f47608d1698e18dbe951df7026` (PR head `d67269b3a1`) |
 | #5738 | prompt cache: a state recalled from disk near the rewind is the rewind (our 0024 kv-tier-dedup) | 2026-12-01T03:37:39Z | `6a8c1742d933f309d6b26e62e2fe88a8eecbd073` |
+| #5704 | the zero-slice memset dropped and a per-part pass timer added (our 0042 single-slice + 0043 round-prof, OTS-176) | 2026-12-07T17:07:24Z | `2f0fadfd81783a317c09e3977426cfb76b92bffa` (head at merge `5f172ee8ec`; our commits `ba9aa43b21a3`, `5501c248aa05`, `bf753aaf543b`, `4eff193ba2cf`) |
 | #5734 | glm cuda: opt-in `TF_GLM_DRAFT_NOISE`, a sampled stream's DFlash2 drafts follow the target's keyed draw | 2026-12-01T14:59:10Z | `bb38108a4ebda9f3a38bcd38a9c31b15f513fabc` |
 
 Each absorbed lever is retired from our series at the next re-seat; `patches/main-1ece6e6db-r5/RETIRED.md` carries the
@@ -33,9 +34,8 @@ hunk-level record and the instruction, so nothing is re-added.
 
 ## Open
 
-| PR | what it carries | state at 2026-12-06 |
+| PR | what it carries | state at 2026-12-07 |
 |---|---|---|
-| #5704 `flashnext-memset-free-round-profile` | the zero-slice memset dropped and a per-part pass timer added (our 0042 single-slice + 0043 round-prof, OTS-176) | open non-draft, created 2026-11-30, head `38dc931a0`; maintainer "READY to land on this head" 2026-12-06 — nothing further requested from us |
 | #3218 `flashnext-mtp-weights` | `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears (our 0014) | open, head `220236f5a9` (15 commits; moved from `6e53e2f4c`), `updatedAt` 2026-12-06; the missing item is our hash-run receipt with the switch on (`mxfp8` arm drafting, URL-mode A/B) — BadAd84 2026-12-03 ("isn't in yet") |
 | #4449 `flashnext-block-fp8-projections-up2` | block-FP8 projections load on the FP8G lane | open **draft**, head `17fe6e3aa2` (moved from `2b647063c`), updated 2026-12-05; its parent #3523 landed (`6811c379d`), so the draft still re-cuts onto post-#3523 main |
 

@@ -1,7 +1,8 @@
 # Upstream queue — what this repo still carries that is not in `ashhart/TensorFold`
 
 Read 2026-12-06 (OTS-1063, docs only). Upstream state checked live that day with `gh pr view` / `gh search prs
---repo ashhart/TensorFold --author BadAd84` and `git grep` on upstream `main` at `ae242b20fb` (2026-12-06 22:10Z).
+--repo ashhart/TensorFold --author BadAd84` and `git grep` on upstream `main` at `ae242b20fb` (2026-12-06 22:10Z);
+re-checked 2026-12-07 17:2xZ on `20d70ca8a5fc` after #5704 merged.
 The dev composition is `patches/main-b25ea98de-r5-dev` (44 patches; `apply.sh` on a pristine `b25ea98de` gives tree
 `51ba7c695fe3c91433d6784481b9278bd695d823`). The ledger sections this supersedes: `docs/UPSTREAM-WATCHLIST.md`
 (2026-11-29 table, corrected in place) and `docs/OPEN-PR-COVERAGE.md` (refreshed same day).
@@ -24,13 +25,11 @@ upstreamable now (reason) · **D** already upstream — drop on the next re-seat
 
 | patch | what | upstream state | receipts in hand | receipts missing | next action | effort |
 |---|---|---|---|---|---|---|
-| 0042 single-slice | a native lane's reduced fp32 slice is read alone; the zero-slice memset and module are gone | **open #5704** (created 2026-11-30, head `38dc931a0`), maintainer "READY to land on this head" 2026-12-06 | spark6 W9 leg 5 exactness (tree `ae27306d`, PASS, bit-identical incl. the r3 `__fadd_rn` fix); host gates `test-cuda-host`/`check-native-cuda-host`/`compile-cuda-tests` rc 0; mutant proof | none on our side — merge is upstream's | wait for the merge; retire 0042 at the re-seat after it lands (with 0043's profiler) | S |
-| 0043 round-prof | per-part pass profiler behind `TF_FLASHNEXT_PROFILE` (upstream cut uses `TF_FLASHNEXT_ROUND_PROFILE`) | same PR **#5704**, same head | same window as 0042; upstream confirmed the closing-event fixes at `44b1c4509` | none on our side | as 0042; the knob name already differs from our local row by design | S |
 | 0014 mtp-mxfp8 | `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`: the drafter's BF16 linears recoded to MXFP8 at load | **open #3218** (head `220236f5a9`, 15 commits, upstream activity 2026-12-06) | host gates; the lever serves in the dev composition (golden 6/6 on spark6 through the composition receipts); XPU refusal reviewed upstream | the hash-run receipt **with the switch on** (`mxfp8` arm drafting, URL-mode A/B per the plan in the PR thread) — BadAd84 2026-12-03: "isn't in yet" | take the switch-on GB10 receipt in the next window; post it on #3218 | M |
 | 0060 contract-sm121-records | repairs 34+180 stale sm_121 rows in upstream's own kernel-contract registry (nvcc 13.3), fatbin installs, `kernel-contract-limits` SMS/ABSENT args | not opened | 180/180 + 34/34 review checks vs the leg-9/OTS-868 logs; `test-kernel-contract` 349/349; `compile-cuda-tests` 210/210; `fatbins` 340/340 (adams-wsl, nvcc 13.3) | the spark6 receipt: image from this tree, `kernel-contract-limits /opt/tensorfold/fatbin 121 <dsv41>` rc 0 with kv8 rows present, and the no-ABSENT run failing | run that one spark6 check, then cut the PR (records + runner flags; no runtime path) | S |
 | 0025 kv-tier-pool | a plan that leaves the prompt cache no bytes refuses the tier by name (generic guard) | not opened | host gates via the composition; exact by construction (refusal path only) | the no-regression + golden leg (watchlist 2026-11-29: "not run; batched Qwen window") | batch the leg into the next spark6 window, then cut the guard PR | S |
 
-Ready-to-open ranking if one slot frees up: #5704 (nothing left) → #3218 (one switch-on receipt) → 0060 (one
+Ready-to-open ranking if one slot frees up: #3218 (one switch-on receipt) → 0060 (one
 spark6 check) → 0025 (one batched leg) → 0005's drain removal (below).
 
 ## B. Needs a GPU receipt (or a re-cut) before opening
@@ -77,6 +76,8 @@ spark6 check) → 0025 (one batched leg) → 0005's drain removal (below).
 | 0008 (part-sizing piece only) | the MTP head's `fc_h` lane sizes to its own `part` rows | #4801, code `1dfcfc6df`, merge `cb440a086` |
 | 0024 kv-tier-dedup | a disk-recalled state near the rewind is the rewind, with no second copy | **#5738, merged 2026-12-01, `6a8c1742d933f309d6b26e62e2fe88a8eecbd073`** |
 | 0026 kv-tier-full-ask | a family without snapshot slots is budgeted the whole prompt-cache ask | **#5584 closed unmerged 2026-11-30 at our request** — upstream `97719b45` (#5502) already gives the Flash Next paged layout no snapshot slots, so the served case is covered; #5906 (the qwen3_5 variant) also closed — qwen3_5 plans in host mode, so it was unnecessary |
+| 0042 single-slice | a native lane's reduced fp32 slice is read alone; the zero-slice memset and module are gone | **#5704 merged 2026-12-07T17:07:24Z**, merge `2f0fadfd81783a317c09e3977426cfb76b92bffa` (head at merge `5f172ee8ec`); our commits `ba9aa43b21a3`, `5501c248aa05`, `bf753aaf543b`, `4eff193ba2cf` under BadAd84; the `Unreleased` line on `20d70ca8a5fc` credits "(#5704). Thanks @BadAd84." |
+| 0043 round-prof | per-part pass profiler behind `TF_FLASHNEXT_PROFILE` (upstream cut uses `TF_FLASHNEXT_ROUND_PROFILE`) | same **#5704** merge `2f0fadfd8178`; the switch-name change (ours `TF_FLASHNEXT_PROFILE`, upstream `TF_FLASHNEXT_ROUND_PROFILE`) rides OTS-488's re-seat |
 
 Already retired and not carried by the b25 package (records in `patches/main-1ece6e6db-r5*/RETIRED.md`): 0011
 (#3727 `174cfff34`), 0017+0019 (#3475 `308d5e1fd`), 0029–0032 (#4183, merge `b25ea98de`), 0035+0037 (#3523,
@@ -84,8 +85,9 @@ Already retired and not carried by the b25 package (records in `patches/main-1ec
 
 ## Fork branches carried, and the GLM-family cuts
 
-Open on `ashhart/TensorFold` after the 2026-12-06 read: **#5704** (0042+0043, READY to land), **#3218**
-(0014, awaiting our switch-on receipt), **#4449** (draft, needs re-cut). Nothing else by `BadAd84` is open.
+Open on `ashhart/TensorFold` after the 2026-12-07 read: **#3218**
+(0014, awaiting our switch-on receipt), **#4449** (draft, needs re-cut). Nothing else by `BadAd84` is open;
+**#5704** (0042+0043) merged 2026-12-07 as `2f0fadfd8178` and moved to D.
 
 GLM-family cuts recorded so a stale "open" row never survives again (the ring-patch row was the example that
 triggered this refresh): #5394 merged 2026-11-27 (`a5c6bb3309ab8999c5ad1dc6613e373a7f4a3d5d`), **#5395 "glm
@@ -96,7 +98,7 @@ only as the fork remote.
 
 ## Counts (44 composition patches row'd)
 
-A: 5 (0014, 0025, 0042, 0043, 0060 — two PRs between them) · B: 7 (0005, 0046, 0047, 0048, 0050, 0052, 0054, plus
-the #4449 branch row with no composition patch) · C: 27 · D: 5 (0001, 0004, 0007, 0024, 0026; 0005's chunk half and
-0008's part piece are absorbed within their rows). Open PRs: 3 (2 non-draft, 1 draft). Closed-unmerged: #5584,
-#5906.
+A: 3 (0014, 0025, 0060) · B: 7 (0005, 0046, 0047, 0048, 0050, 0052, 0054, plus
+the #4449 branch row with no composition patch) · C: 27 · D: 7 (0001, 0004, 0007, 0024, 0026, 0042, 0043; 0005's chunk half and
+0008's part piece are absorbed within their rows). Open PRs: 2 (1 non-draft, 1 draft). Closed-unmerged: #5584,
+#5906. Counts re-checked 2026-12-07 after #5704 merged.

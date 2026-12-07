@@ -25,6 +25,13 @@ From the upstream watch tick (OTS-1086, checked 2026-12-07T07:41:28Z) and the EM
   it is recorded here and routed to the re-seat/OTS-1086 work, not done in this docs-only issue. For clarity, the
   fp8-KV knob (`KV_DTYPE=fp8`) is already on in the dev/wip recipe and stays on; the queue's C-row hold on the fp8
   family is only about the upstream submission path, not our recipe.
+- **#5704 (our 0042 single-slice + 0043 round-prof) merged the same day**, 2026-12-07T17:07:24Z, as
+  `2f0fadfd81783a317c09e3977426cfb76b92bffa` (head at merge `5f172ee8ec`, a 17:07:14Z force-push — **not** the
+  `3ca354d87b8d` recorded on OTS-1095/OTS-1106). Our commits land under BadAd84:
+  `ba9aa43b21a3`, `5501c248aa05`, `bf753aaf543b`, `4eff193ba2cf`; the `Unreleased` changelog line on `20d70ca8a5fc`
+  ends "(#5704). Thanks @BadAd84." Both drop at the re-seat, and **0043's switch is `TF_FLASHNEXT_ROUND_PROFILE`
+  upstream** — our local row keeps `TF_FLASHNEXT_PROFILE`, so the env-name change (register, launcher, drivers) is
+  part of the OTS-488 re-seat, not a silent carry.
 
 ## 2026-12-06: reconciliation against live upstream, and the queue (OTS-1063)
 
@@ -52,7 +59,8 @@ place. What moved since that table was written:
   speed receipts — where it previously banned lossy caches outright. The fp8-KV family (0003/0015/0023) is
   therefore *possible* again, blocked only on the OTS-561 Stage 2 quality window (spec only, not run) and an owner
   call.
-- Still open by us: #5704, #3218 (head moved to `220236f5a9`, 15 commits; awaiting our switch-on hash-run receipt),
+- Still open by us (corrected 2026-12-07: **#5704 merged**, see the 2026-12-07 section): #3218 (head moved to
+  `220236f5a9`, 15 commits; awaiting our switch-on hash-run receipt),
   #4449 (draft, head `17fe6e3aa2`). Nothing else by `BadAd84` is open; 0009/0016/0018/0041/0048/0052 and the
   gather knobs all still grep 0 on upstream `main`.
 
