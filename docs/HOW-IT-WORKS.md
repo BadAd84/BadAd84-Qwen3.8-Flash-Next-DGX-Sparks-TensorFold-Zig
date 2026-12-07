@@ -23,17 +23,17 @@ this file in the same commit (org-delivery-hygiene, "Every repo has docs/HOW-IT-
 | Path | What |
 |---|---|
 | `scripts/qwen38/README.md` | The SSOT for the serve: env of record, the series, each lever's measurements. Read after this file. |
-| `scripts/qwen38/zig/target/env/` | The environment of record: `dev.env` (our arm), `prod.env` (production's complete record, 116 rows), `register.env` (the worklist), plus the gates (`check-env-coverage.py`, `check-register-evidence.py`, `check-knob-cites.py`, `check-prod-env.py`). |
+| `scripts/qwen38/zig/target/env/` | The environment of record: `dev.env` (our arm), `prod.env` (production's complete record, 116 rows), `register.env` (the worklist), plus the gates (`check-dev-env.py`, `check-env-coverage.py`, `check-register-evidence.py`, `check-knob-cites.py`, `check-prod-env.py`, `check-launcher-sync.py`, `check-launcher-contract.py`). |
 | `scripts/qwen38/zig/qwen6-start.sh` | The repo's dev launcher (box copy `~/qwen6-start.sh` on spark6). The production launcher `~/qwen6-start-prod.sh` lives only on the box. |
 | `scripts/qwen38/zig/target/build_patches.sh` | Builds a patch package into an image (`build_patches.sh TAG git://192.168.99.16/up-pr/tf <base-sha> <package>`). |
 | `scripts/qwen38/zig/bench/` | Benchmarks: `ttft.py` (first-class TTFT), `zab_rm.sh` (interleaved A/B + RigMark), `evict_replay.py`, `prefill_fresh.py` (in `scripts/qwen38/`). |
 | `scripts/quality/` | The quality harness (GSM8K, MMLU-Pro, HumanEval, echo) that closed the r2 defect. |
 | `scripts/ops/qwen-canary-readout.sh` | The OTS-763 24 h NoRoom canary readout (OTS-791). |
 | `scripts/qwen38/serve/` | Serve supervision: `serve-supervise.sh`, `serve-evidence.sh`, `serve-holdsync.sh`, `qwen38.conf` (OTS-733). Same bytes live in the GLM repo; change in both or neither. |
-| `patches/` | Every change we own, as numbered `.patch` files per package, each with `RECORD.md`, `SHA256SUMS`, `apply.sh`. `main-b25ea98de-r5-dev` is THE dev composition (44 numbered patches on upstream `b25ea98de`, 2026-12-06; the package README is the authoritative list). Older packages (`main-1ece6e6db-r5*`, `1.2.6`, `1.2.7`) stay as provenance and alternatives. |
+| `patches/` | Every change we own, as numbered `.patch` files per package, each with `RECORD.md`, `SHA256SUMS`, `apply.sh`. `main-b25ea98de-r5-dev` is THE dev composition (44 numbered patches on upstream `b25ea98de`, last touched 2026-12-06 by OTS-777; the package `RECORD.md` and `SHA256SUMS` are the authoritative list). Older packages (`main-1ece6e6db-r5*`, `1.2.6`, `1.2.7`) stay as provenance and alternatives. |
 | `upstream/` | Parked recipe-PR packages and the Zig/TensorFold PR records; `compile_batch.py` writes batch texts. |
 | `docs/` | The working docs: `ENV-REGISTER.md`, `KNOB-COVERAGE.md`, `KNOB-SCREEN.md`, `OPEN-PR-COVERAGE.md`, `INT4-PORT.md`, `SPEED-TARGET-1.2.6.md`, `PRODUCTION-INVENTORY.md`, `SERVE-SUPERVISION.md`, `PROMOTION-COMPLIANCE.md`, `PROVENANCE.md`, `WINDOW-MARKERS.md`, `RESTORE-HOLDER-RUNBOOK.md`, `GB10-THERMAL-BENCHMARK-METHODOLOGY.md`, `UPSTREAM-WATCHLIST.md`, `RECIPE-PATCHES-VS-UPSTREAM.md`, plus the pre-registered specs (`FP8-KV-QUALITY-EVAL.md`, `DECAYED-RESUME-REAL-TRAFFIC-LEG.md`, `LOOPED-ADAPTER-DESIGN.md`). |
-| `docs/receipts/` | The tracked evidence: ~870 files indexed by `INDEX.md`, gated by `scripts/check-receipt-index.py`. A fresh clone cites this instead of the gitignored `work/`. |
+| `docs/receipts/` | The tracked evidence: 1,010 tracked receipt files (1,011 including `INDEX.md` itself), the count `scripts/check-receipt-index.py` checks. A fresh clone cites this instead of the gitignored `work/`. |
 | `archive/` | Retired forks kept as git bundles (`tensorfold-levers124`, retired 2026-11-12). |
 | `PROMOTION-RULES.md` | How an env row or launcher option becomes a default (measured winner promoted in the commit that carries its cells). |
 | `HANDOVER-2026-11-25.md` | The campaign handover: final state and the outstanding work order. |
@@ -54,7 +54,7 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   no GPU (about 3.5 min cold, about 10 s to a first error). A box build is 7.5 min and a failed one silently drops
   its arms from a queued run.
 - **Image build:** `scripts/qwen38/zig/target/build_patches.sh TAG git://192.168.99.16/up-pr/tf <base-sha>
-  <package>`; `scripts/qwen38/build_zig_ots.sh` builds the serve. BuildKit serves a cached fetch keyed to the
+  <package>`; `scripts/qwen38/zig/build_zig_ots.sh` builds the serve. BuildKit serves a cached fetch keyed to the
   command string's ref, so build with a unique ref per attempt.
 - **Boot / dev arm:** `scripts/qwen38/zig/qwen6-start.sh` (box copy `~/qwen6-start.sh`): same image and serve as
   production plus the dev defaults (`CHECKPOINT=int4`, `KV_DTYPE=bf16`, `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`, the
@@ -74,9 +74,11 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   (golden 6/6) and no measured regression. sparkDash is stopped and `:8888` firewalled for every window (owner
   2026-10-11); record GPU start temps (`docs/GB10-THERMAL-BENCHMARK-METHODOLOGY.md`).
 - **Host gates (repo, no GPU):** `scripts/check-patch-packages.sh`, `scripts/check-python.sh`,
-  `check-env-coverage.py --table <tree>/zig/src/platform/environment.zig --dev ... --register ... --scopes
-  flashnext,cuda,common`, `check-register-evidence.py`, `check-knob-cites.py`, `check-prod-env.py` (prod side),
-  `scripts/check-receipt-index.py`, `check-launcher-sync.py` / `check-launcher-contract.py`,
+  `scripts/qwen38/zig/target/env/check-env-coverage.py --table <tree>/zig/src/platform/environment.zig --dev ...
+  --register ... --scopes flashnext,cuda,common`, `scripts/qwen38/zig/target/env/check-dev-env.py`,
+  `scripts/qwen38/zig/target/env/check-register-evidence.py`, `scripts/qwen38/zig/target/env/check-knob-cites.py`,
+  `scripts/qwen38/zig/target/env/check-prod-env.py` (prod side), `scripts/check-receipt-index.py`,
+  `scripts/qwen38/zig/target/env/check-launcher-sync.py` and `.../check-launcher-contract.py`,
   `scripts/check-patch-reverts.py SERIES_DIR`. All listed with their contracts in `AGENTS.md` ("Gate").
 - **Secrets (paths only, never values):** the box-side launchers and env live under `~` on spark6
   (`~/qwen6-start-prod.sh`, recipe `~/qwen-zig-prod`, serve logs `~/qwen38-logs/` per `qwen38.conf`); the `:8888`
@@ -85,15 +87,17 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
 
 ## 4. Decisions log (newest first)
 
-- 2026-12-05 - `PARALLEL=24` rejected and rolled back to 8: the OTS-763 24 h canary hit `NoRoom` on 30-70k-token
-  agent prompts; OTS-798 is sizing a middle value (N=48 hit `NoRoom` in the sweep) - OTS-738, OTS-763, OTS-792.
-- 2026-12-04 - `TF_QMMF_LDO=1` promoted into `dev.env` on the spark6 leg's receipt (golden 6/6, 0/84 reply slots
+- 2026-12-06 - The stale sm_121 contract records repaired as 0060 in the r5-dev composition - OTS-777.
+- 2026-12-05 - `PARALLEL=24` rejected and rolled back to 8: the OTS-763 24 h canary hit `NoRoom` on real
+  30-70k-token agent prompts (OTS-738's ~7k-token sweep prompts passed N=24/32 and missed that prompt-cache
+  exhaustion); in the OTS-738 sweep N=48 and N=64 both hit `NoRoom`; OTS-798 is sizing a middle value (S1 memory
+  model OTS-799 done, its S2 GPU leg OTS-800 parked in backlog per OTS-984) - OTS-738, OTS-763, OTS-792, OTS-798.
+- 2026-12-03 - `TF_QMMF_LDO=1` promoted into `dev.env` on the spark6 leg's receipt (golden 6/6, 0/84 reply slots
   differ, engaged on B only); 0052 re-cut as its own strided kernel family, engine default off - OTS-601.
-- 2026-12-04 - The stale sm_121 contract records repaired as 0060 in the r5-dev composition - OTS-777.
 - 2026-12-03 - Production inventory recorded with a SHA-pair header (origin/production `45cf3f8c66`, image
   `tensorfold-qwen38:ots295-head-45cf3f8c`) - OTS-565 §3, OTS-719.
-- 2026-12-01..03 - `TF_CACHE_EVICT=decayed_resume` merged on main as 0053/0054/0055; the real-traffic replay leg is
-  pre-registered and must not run without a booked spark6 window - OTS-597, OTS-632, OTS-905.
+- 2026-12-01..03 - `TF_CACHE_EVICT=decayed_resume` merged on main as 0053/0054/0055; the real-traffic replay leg
+  (OTS-988) must not run without a booked spark6 window - OTS-597, OTS-632, OTS-905.
 - 2026-11-29 - Production hotfix: a state dropped mid-pass is left out of the pass note - OTS-295.
 - 2026-11-27 - The int4 draft head re-landed (0046/0047 with the chunked loader and five pin rows) after the
   URGENT revert of the degenerate-logits build - OTS-127, OTS-128.
@@ -108,25 +112,27 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   project; `docs/PROVENANCE.md` lists what already did - `AGENTS.md` (the rule exists because #4183's int4 kernel
   was another project's Apache-2.0 file; OTS-113).
 - 2026-11-23 - The recipe-PR route is closed; `ashhart/TensorFold` main is the only upstream contribution target -
-  owner 2026-11-23, `AGENTS.md`.
+  owner 2026-11-23, `AGENTS.md`; issue key unknown.
 - 2026-11-23 - Work branches are temporary; no measured win may live only on a branch - owner 2026-11-23,
-  `AGENTS.md`.
+  `AGENTS.md`; issue key unknown.
 - 2026-11-12 - `production` is frozen (hotfixes only) and `main` is the in-dev line - owner 2026-11-12,
-  `AGENTS.md`.
-- 2026-10-08 - Repo split out of ots-infra (the history up to the split stays there) - no issue key recorded.
+  `AGENTS.md`; issue key unknown.
+- 2026-10-08 - Repo split out of ots-infra (the history up to the split stays there) - issue key unknown
+  (pre-Multica).
 - Rejected: `PARALLEL=48` (NoRoom in the OTS-738 sweep); the 0041 64-column prompt-tile port (refuted by the
-  five-level A/B, `docs/receipts/PrefillKernelPort/RESULTS.md`); `TF_FLASHNEXT_SHARED_DRAFTS` (retired, OTS-105);
-  `DECODE_GRAPH=1` and `ATTN_LANES=1` (measured level at all five levels, not promoted,
-  `HANDOVER-2026-11-25.md`).
+  five-level A/B, `docs/receipts/PrefillKernelPort/RESULTS.md`, issue key unknown);
+  `TF_FLASHNEXT_SHARED_DRAFTS` (retired, OTS-105); `DECODE_GRAPH=1` and `ATTN_LANES=1` (measured level at all five
+  levels, not promoted, `HANDOVER-2026-11-25.md`, issue key unknown).
 
 ## 5. Work done
 
-- 2026-10-08 - Split from ots-infra; the two-box comparison (recipe's Zig release on spark6 vs production spark4).
+- 2026-10-08 - Split from ots-infra; the two-box comparison (recipe's Zig release on spark6 vs production spark4) -
+  issue key unknown (pre-Multica).
 - 2026-10/11 - The zmerge image series (zmerge2, zmerge3, ... zmerge8) culminating in production's
   `zmerge8-kfix-e5139fcd` (the 64K boot fix); the `production` branch carries the engine source its image was
-  built from (TensorFold at `5c3e3e29`, file-for-file compared).
+  built from (TensorFold at `5c3e3e29`, file-for-file compared) - issue key unknown.
 - 2026-10-24 - The GB10 thermal envelope measured: clocks sag ~4 percent in 50 s, settle 2170-2200 MHz at 80-83 C,
-  `nvidia-smi -lgc` above the curve is a no-op - `docs/GB10-THERMAL-BENCHMARK-METHODOLOGY.md`.
+  `nvidia-smi -lgc` above the curve is a no-op - `docs/GB10-THERMAL-BENCHMARK-METHODOLOGY.md`; issue key unknown.
 - 2026-11 - Speed levers #1-#7 receipted through the OTS-41 GPU queue: int4_prompt_kernel dispatch (OTS-32), the
   zero-slice memset drop + per-part round profiler (OTS-34), the qmmf FP8G trio (OTS-35), the INT4 MTP draft head
   (OTS-38), the shared-expert `[gate; up]` stitch (OTS-39).
@@ -136,23 +142,24 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   OTS-106.
 - 2026-11-23 - The quality window closed the r2 defect (a few-shot example answered instead of the question, caused
   by 0008's shared-direct write-back, fixed in r4) on r5: GSM8K 484/500 on each arm, echo 1/500, MMLU-Pro 75.2/75.1,
-  HumanEval 87.2/82.3 over all 1,664 items - `docs/INT4-PORT.md`, `docs/receipts/Int4Window/`.
+  HumanEval 87.2/82.3 over all 1,664 items - `docs/INT4-PORT.md`, `docs/receipts/Int4Window/`; issue key unknown.
 - 2026-11-23 - Docs audit, receipts index and its gates landed (OTS-17, OTS-19, OTS-20, OTS-23, OTS-33, OTS-36,
   OTS-402, OTS-404).
 - 2026-11-24 - The parity A/B on `r5dev40` (arm D): 0.922 geometric mean decode, 11-18 percent worse cold prefill,
   1.5-12.5 percent worse warm turn - `docs/receipts/ParityAB/`, `ParityGap/` (OTS-24 umbrella).
 - 2026-11-25 - The `ks41n` attribution windows: the prefill gap is production's captured Triton prompt-matmul
   staging; the decode gap is 41.1 percent of the decode span in the `qmmf<3>` FP8G projections -
-  `docs/receipts/DecodeProfile/`.
+  `docs/receipts/DecodeProfile/`; issue key unknown (narrative in `HANDOVER-2026-11-25.md`).
 - 2026-11-26 - Upstream merges: #3523, #4075, #4799, #4801 (our commits, credited); #2762 merged (OTS-638);
   #5396, #5738 merged (OTS-237, OTS-540); #6471 quiesce test merged (OTS-837).
 - 2026-11-27 - The int4 draft head re-landed on main - OTS-127.
 - 2026-11-29..12-03 - The eviction stack (decayed_resume, 0053-0055) and the TF_QMMF_LDO promotion -
   OTS-597, OTS-632, OTS-601.
-- 2026-12-03/04 - The 0060 sm_121 contract repair (OTS-777); the fp8-KV quality-eval drivers merged (OTS-562, with
-  the OTS-561 sandbox-time-limit prep); the OTS-905 decayed-resume replay leg staged.
 - 2026-12-05 - The PARALLEL sweep N=8..64 (OTS-738), the N=24 production switch + 24 h canary (OTS-763), the canary
   readout script (OTS-791), the docs refresh (OTS-792, OTS-793).
+- 2026-12-06 - The 0060 sm_121 contract repair merged (OTS-777); the fp8-KV task-level quality eval's Stage 2
+  spark6 window ran with VERDICT PASS and its driver merged (OTS-562, with the OTS-561 sandbox-time-limit prep);
+  the decayed-resume real-traffic replay leg staged (OTS-905).
 
 ## 6. Current state and open work
 
@@ -164,13 +171,16 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   contains #5265); `dev.env` has a cited verdict for all 142 rows; the parity figures on record are from the
   2026-11-24 `r5dev40` windows, and `HANDOVER-2026-11-25.md`'s sequence (re-measure after the re-seat, then target
   the `qmmf<3>` projections and the Triton staging) is the standing plan.
-- **In flight (Multica project "Qwen3.8 Flash Next TensorFold"):** the long-prompt PARALLEL sweep N=8/12/16
-  (OTS-798, in progress; its S2 GPU leg OTS-800 in backlog); upstream PR rounds on #5704, #3218 and issue #6216
-  (OTS-626, OTS-254, OTS-684; OTS-642 blocked, OTS-176 blocked); the Lever #1 int4_prompt_kernel upstream candidate
-  (OTS-172, with OTS-892 and OTS-175 queued); the logprobs upstream PR (OTS-790); the fp8-KV quality eval stage 2
-  and the decayed-resume real-traffic leg (OTS-562, OTS-905 - both need a window booked on the OTS-391 queue);
-  the upstream-ledger reconcile (OTS-1063, in review); the per-request latency collapse at higher concurrency
-  (OTS-1054, backlog).
+- **In flight (Multica project "Qwen3.8 Flash Next TensorFold"; snapshot as of 2026-12-07, run `multica issue list
+  --project <project-id>` for live state):** the long-prompt PARALLEL sweep N=8/12/16 (OTS-798, in progress; S1
+  memory model OTS-799 done, its S2 GPU leg OTS-800 parked in backlog with the other Claude-owned GPU legs per
+  OTS-984); the open spark6 leg, the decayed-resume real-traffic ABBA (OTS-988, blocked on the OTS-391 queue);
+  upstream PR rounds on #5704, #3218, #2763 and issue #6216 (OTS-626, OTS-254, OTS-627, OTS-684, in review;
+  OTS-642 and OTS-176 blocked); the Lever #1 int4_prompt_kernel upstream candidate (OTS-172, in progress, with
+  OTS-892 and OTS-175 in backlog); the logprobs upstream PR (OTS-790, in progress); the GLM port-multi-fill packet
+  and its owed spark1-3 leg (OTS-212 in review, OTS-852 in backlog); the TP>1 rank-group receipt tooling
+  (OTS-687, in review); the upstream-ledger reconcile (OTS-1063, in review); the per-request latency collapse at
+  higher concurrency (OTS-1054, backlog).
 - **Known gaps:** the parity gap above; the re-seat found most patches needing real conflict resolution at the last
   reading (4 of 41 applied cleanly, `HANDOVER-2026-11-25.md`); upstream `kind:perf` labels and receipt asks on our
   open PRs are tracked, not ours to change (OTS-1053, OTS-1020).
@@ -200,7 +210,8 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   removes the container by name: restart production with the launcher, never `docker start`; no label/ancestor
   wildcard container cleanup and no `docker system prune` while any lane works.
 - **spark6 is stock DGX OS on a 1 Gb/s LAN with no passwordless sudo:** arms bind to `127.0.0.1`; production
-  restarts take about 2 min; the container restarts itself after a reboot (`unless-stopped`).
+  restarts take about 2 min; the container runs `RestartPolicy=no` and `qwen38-supervise.service` restarts it
+  (OTS-733).
 - **Nesting heredocs inside `ssh '...'` breaks quoting:** write a script, `scp` it, run it (or base64 it).
 - **BuildKit serves a cached fetch keyed to the command string's ref:** build with a unique ref per attempt or the
   tree starts from another lane's base (`scripts/qwen38/README.md`).
@@ -211,7 +222,7 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
 ## 8. Where to find more
 
 - `AGENTS.md` (rules, conventions, the gate list, the upstream contributing contract), `scripts/qwen38/README.md`
-  (the serve SSOT), `PROMOTION-RULES.md`, `HANDOVER-2026-11-25.md`, `PROMOTION-COMPLIANCE.md`.
+  (the serve SSOT), `PROMOTION-RULES.md`, `HANDOVER-2026-11-25.md`, `docs/PROMOTION-COMPLIANCE.md`.
 - `docs/` (all working docs listed in the map), `docs/receipts/INDEX.md` (every receipt, sha256-indexed),
   `patches/*/RECORD.md` and `upstream/*/RECORD.md` (per-package provenance).
 - The `production` branch (own worktree): `production/SPEED-TARGET.md` is the measured target,
