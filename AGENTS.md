@@ -1,5 +1,7 @@
 # qwen3.8-flash-next-dev - repo rules, conventions, and gotchas
 
+**Read `docs/HOW-IT-WORKS.md` first**: what this repo is, its decisions and history, and what is in flight.
+
 The Qwen3.8 Flash Next serve on spark6 (production at :8888) as a development project: the MiaAI-Lab recipe's serve,
 our levers as patches on upstream TensorFold main, their tests and benchmarks, and the upstream PRs. The hardware is
 ots-infra's; the GLM serve is glm5.3-flash-dev.
