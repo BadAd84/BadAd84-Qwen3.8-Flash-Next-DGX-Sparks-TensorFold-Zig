@@ -24,8 +24,8 @@
 # it takes ~/work/gpu.lock, waits up to 10 minutes for the container, holds the lock while it runs. A caller
 # that already holds the lock boots with LOCK_HOLDER=0.
 set -euo pipefail
-IMAGE=${IMAGE:-tensorfold-qwen38:up-1bf3aca1-p2}
-PARALLEL=${PARALLEL:-5}  # 8 needs 40.09 GiB of streams at the 262144-token window and the budget leaves 28.13 (stock upstream's sizing is fatter than the recipe's TF_FLASHNEXT_* knobbed one; even a 0 reserve leaves ~38.1): 5 is the engine's own max that fits
+IMAGE=${IMAGE:-tensorfold-qwen38:up-1bf3aca1-p4}
+PARALLEL=${PARALLEL:-8}  # the p4 head's fp8 draft-head cache takes ~0.5 GiB a stream off the old 5.01, so 8 fits where stock upstream's 5.01-a-stream needed 40.09; the window steps down from here if the planner refuses
 CONTEXT=${CONTEXT:-262144}
 STATE=$HOME/.local/state/qwen38-flash-next-tf
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -80,6 +80,6 @@ docker run -d --name "$C" \
     --context "$CONTEXT" --parallel "$PARALLEL" --max-tokens 32768 \
     --temperature 1.0 --top-p 0.95 --top-k 20 --thinking \
     --kv-cache fp8 \
-    --vision --vision-max-images 50 --vision-image-tokens 4096 \
+    --vision --vision-max-images 50 --vision-image-tokens 16384 \
     --no-update-check
 echo "started $C on :8888 (model Qwen3.8-Flash-Next); /health when the weights are up"
