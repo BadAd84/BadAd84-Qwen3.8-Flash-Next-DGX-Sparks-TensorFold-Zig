@@ -70,7 +70,7 @@ flock -n 8 || { echo "another start is running"; exit 1; }
 # Upstream's own defaults and env only (upstream.env); no TENSORFOLD_CUDA_KERNELS: the kernel set is embedded.
 set -a; . "$HERE/upstream.env"; set +a
 docker run -d --name "$C" \
-  --gpus all --ipc=host --network host \
+  --gpus all --ipc=host --network host --env-file "$HERE/upstream.env" \
   --ulimit memlock=-1 --ulimit stack=67108864 \
   -v "$HOME/.cache/huggingface":/root/.cache/huggingface:ro \
   -v "$HOME/.cache/tensorfold-qwen38":/cache \
