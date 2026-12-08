@@ -25,7 +25,7 @@
 # that already holds the lock boots with LOCK_HOLDER=0.
 set -euo pipefail
 IMAGE=${IMAGE:-tensorfold-qwen38:up-1bf3aca1-p2}
-PARALLEL=${PARALLEL:-8}
+PARALLEL=${PARALLEL:-5}  # 8 needs 40.09 GiB of streams at the 262144-token window and the budget leaves 28.13 (stock upstream's sizing is fatter than the recipe's TF_FLASHNEXT_* knobbed one; even a 0 reserve leaves ~38.1): 5 is the engine's own max that fits
 CONTEXT=${CONTEXT:-262144}
 STATE=$HOME/.local/state/qwen38-flash-next-tf
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
