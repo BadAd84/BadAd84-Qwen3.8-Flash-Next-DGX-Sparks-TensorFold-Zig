@@ -7,8 +7,8 @@ this file in the same commit (org-delivery-hygiene, "Every repo has docs/HOW-IT-
 ## 1. What it is and who uses it
 
 - **The live serve (`production` branch):** the Qwen3.8 Flash Next engine on spark6 at `:8888`, container
-  `qwen38-flash-next-tf`, INT4-AutoRound checkpoint, fp8 KV, `PARALLEL=8` concurrent streams at a 262,144-token
-  window. The LiteLLM router (CT105) and agents send requests to it; sparkDash (CT111) polls it.
+  `qwen38-flash-next-tf`, INT4-AutoRound checkpoint, fp8 KV, `--parallel 6` concurrent streams at a 262,144-token
+  window (6 is the max that boots at reserve 6; OTS-1111/OTS-1152). The LiteLLM router (CT105) and agents send requests to it; sparkDash (CT111) polls it.
 - **The chase (`main` branch):** the in-dev Zig engine, our levers carried as numbered `.patch` packages on upstream
   TensorFold main. When it matches or beats `production/SPEED-TARGET.md` at 1, 2, 4, 6 and 8 streams, the
   composition replaces production and the `production` branch retires. It does not yet: measured 2026-11-24 on the
@@ -81,7 +81,8 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   `scripts/qwen38/zig/target/env/check-launcher-sync.py` and `.../check-launcher-contract.py`,
   `scripts/check-patch-reverts.py SERIES_DIR`. All listed with their contracts in `AGENTS.md` ("Gate").
 - **Secrets (paths only, never values):** the box-side launchers and env live under `~` on spark6
-  (`~/qwen6-start-prod.sh`, recipe `~/qwen-zig-prod`, serve logs `~/qwen38-logs/` per `qwen38.conf`); the `:8888`
+  (`~/upstream-serve/` - `start.sh` + `upstream.env` - is production's launcher; `~/qwen6-start-legacy.sh` and
+  recipe `~/qwen-zig-prod` are the rollback; serve logs `~/qwen38-logs/` per `qwen38.conf`); the `:8888`
   firewall helper is spark1's `~/fw8888.sh`; the repo carries only the env of record and no credentials. The
   upstream identity is the owner's `BadAd84` GitHub noreply address (`AGENTS.md`, "Identity").
 
@@ -98,6 +99,12 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   `tensorfold-qwen38:ots295-head-45cf3f8c`) - OTS-565 §3, OTS-719.
 - 2026-12-01..03 - `TF_CACHE_EVICT=decayed_resume` merged on main as 0053/0054/0055; the real-traffic replay leg
   (OTS-988) must not run without a booked spark6 window - OTS-597, OTS-632, OTS-905.
+- 2026-12-08 - Production serve fixed at `--parallel 6` / reserve 6 (the max that boots: 7 needs 33.8 GiB against
+  the 32.7 left; at reserve 10 even 8 is refused) and the supervisor's restart rebuilt: one `start.sh restart`
+  under `flock -o -n -E 75 ~/work/gpu.lock` with the /health wait inside the flock (rc 75 if a window holds the
+  lock, exit 1 if the container dies or no 200 in ~3500 s). The old `restart && sleep 12 && LOCK_HOLDER=1
+  start.sh` collided on the container name and failed under `set -e`, and the conf's `prod_image()` still read
+  `~/qwen6-start-prod.sh`, so the supervisor sat `paused` from 11:19Z with production unsupervised - OTS-1152.
 - 2026-12-08 - Production switched to the stock-upstream p4 serve (OTS-1111): upstream `1bf3aca1` + the 13-patch
   OTS-1111 series (INT4-AutoRound load, fp8 attention caches, the fp8 kept-state copy, the head's cache in the
   engine's format, 16384-token images, the fp8 KV_PAGES sizing), image `up-1bf3aca1-p4`, served by
@@ -175,10 +182,11 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
 
 ## 6. Current state and open work
 
-- **Live:** production on spark6 `:8888` at `PARALLEL=8` (the OTS-763 rollback), supervised by the OTS-733 units.
-  The live image is recorded in `docs/PRODUCTION-INVENTORY.md` (`tensorfold-qwen38:ots295-head-45cf3f8c` from
-  production head `45cf3f8c66`); `scripts/qwen38/README.md` still names the earlier `zmerge8-kfix-e5139fcd` image,
-  so read the box (`docker ps`) or `PRODUCTION-INVENTORY.md` rather than trusting one doc.
+- **Live:** production on spark6 `:8888` is the stock-upstream p4 serve (`tensorfold-qwen38:up-1bf3aca1-p4`,
+  `~/upstream-serve/start.sh`, `--parallel 6` at reserve 6 - the max that boots; OTS-1111), supervised by the
+  OTS-733 units (`qwen38.conf` fixed for the upstream stack by OTS-1152: its restart is one `start.sh restart`
+  under the GPU lock with the /health wait inside it). The legacy image/rollback is recorded in
+  `docs/PRODUCTION-INVENTORY.md`; read the box (`docker ps`) rather than trusting one doc.
 - **Dev arm:** the composition `patches/main-b25ea98de-r5-dev` (44 numbered patches on upstream `b25ea98de`, which
   contains #5265); `dev.env` has a cited verdict for all 142 rows; the parity figures on record are from the
   2026-11-24 `r5dev40` windows, and `HANDOVER-2026-11-25.md`'s sequence (re-measure after the re-seat, then target

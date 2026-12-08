@@ -50,7 +50,10 @@ exec env HOME="$FAKE_ROOT/home-$h" bash -c "$*"
 EOF
 cat > "$FB/curl" <<'EOF'
 #!/usr/bin/env bash
-[[ -e "$FAKE_ROOT/health_ok" ]] && echo '{"ok": true}'
+# -w callers (qwen38.conf's RESTART_CMD health poll) want the status code; the supervisor's own poll wants the body
+if [[ -e "$FAKE_ROOT/health_ok" ]]; then
+  [[ " $* " == *" -w "* ]] && printf 200 || echo '{"ok": true}'
+fi
 exit 0
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$FB/logger"
@@ -197,24 +200,46 @@ reset; hold_lock qwen6-gpu-lock-holder "$H0/work/gpu.lock"
 write_conf "RESTART_CMD='flock -o -n -E 75 \"\$HOME/work/gpu.lock\" $T/restart-ok.sh'"; run_sup 6
 expect "O  restart's flock -n finds the lock taken -> rc 75, nothing stopped, not counted" 0 "restart abandoned: .*rc 75"
 
-# the real qwen38.conf RESTART_CMD, against stub stop.sh / qwen6-start-prod.sh: lock held during the start?
+# the real qwen38.conf RESTART_CMD against a stubbed upstream launcher (OTS-1152 shape): ONE "start.sh restart"
+# (its default LOCK_HOLDER=1 spawns the deferred holder), gpu.lock held through the restart AND the /health wait,
+# rc 0 only once health answers, and the launcher's holder holding the lock after the RESTART_CMD's flock lets go
 if [[ -e "$HERE/qwen38.conf" ]]; then
-reset; mkdir -p "$H0/qwen-zig-prod"
-printf '#!/usr/bin/env bash\necho stop >> %s/calls\n' "$T" > "$H0/qwen-zig-prod/stop.sh"
-printf '#!/usr/bin/env bash\nflock -n "$HOME/work/gpu.lock" true && echo "start LOCK_HOLDER=$LOCK_HOLDER lock=FREE" >> %s/calls || echo "start LOCK_HOLDER=$LOCK_HOLDER lock=HELD" >> %s/calls\nexec %s/restart-ok.sh\n' "$T" "$T" "$T" > "$H0/qwen6-start-prod.sh"
-chmod +x "$H0/qwen-zig-prod/stop.sh" "$H0/qwen6-start-prod.sh"
+reset; mkdir -p "$H0/upstream-serve"; setc head "qwen38-flash-next-tf exited prod:img"
+cat > "$H0/upstream-serve/start.sh" <<EOF
+#!/usr/bin/env bash
+flock -n "\$HOME/work/gpu.lock" true 2>/dev/null && echo "restart lock=FREE" >> "$T/calls" || echo "restart lock=HELD" >> "$T/calls"
+echo "\$(date +%s) restart" >> "$T/restarts"
+sed -i 's/^qwen38-flash-next-tf .*/qwen38-flash-next-tf running prod:img/' "\$HOME/.fake/containers"
+touch "\$FAKE_ROOT/health_ok"    # the stub serve answers /health at once
+setsid bash -c 'exec -a qwen6-gpu-lock-holder flock -o "\$HOME/work/gpu.lock" sleep 600' >/dev/null 2>&1 </dev/null &
+echo \$! >> "$T/pids"
+EOF
+chmod +x "$H0/upstream-serve/start.sh"
 rc_line=$(grep '^RESTART_CMD=' "$HERE/qwen38.conf")
-write_conf "$rc_line"; rm -f "$T/calls"; run_sup 6
-expect "Q  qwen38.conf's RESTART_CMD runs (stop, then start)" 1 "RESTORED after"
-[[ "$(paste -sd' ' "$T/calls" 2>/dev/null)" == "stop start LOCK_HOLDER=0 lock=HELD" ]] && ok "Q' stop then start, gpu.lock held through the start, deferred holder (calls: $(paste -sd' ' "$T/calls"))" || bad "Q' calls: $(cat "$T/calls" 2>/dev/null)"
+write_conf "C=qwen38-flash-next-tf" "$rc_line"; rm -f "$T/calls"; run_sup 6
+expect "Q  qwen38.conf's RESTART_CMD restarts and waits for /health inside the lock" 1 "RESTORED after"
+[[ "$(cat "$T/calls" 2>/dev/null)" == "restart lock=HELD" ]] && ok "Q' one start.sh restart, gpu.lock held through restart + health wait (calls: $(cat "$T/calls" 2>/dev/null))" || bad "Q' calls: $(cat "$T/calls" 2>/dev/null)"
+flock -n "$H0/work/gpu.lock" true 2>/dev/null && bad "Q'' no deferred holder holds gpu.lock after the flock let go" || ok "Q'' the launcher's deferred holder holds gpu.lock once the RESTART_CMD's flock is gone"
 else echo "SKIP Q  (qwen38.conf is not beside this script)"; fi
+
+# the same RESTART_CMD with the container never coming up: the in-lock health wait exits 1 -> FAILED, one attempt
+if [[ -e "$HERE/qwen38.conf" ]]; then
+reset; mkdir -p "$H0/upstream-serve"; setc head "qwen38-flash-next-tf exited prod:img"
+printf '#!/usr/bin/env bash\necho "$(date +%%s) restart" >> %s/restarts\n' "$T" > "$H0/upstream-serve/start.sh"
+chmod +x "$H0/upstream-serve/start.sh"
+rc_line=$(grep '^RESTART_CMD=' "$HERE/qwen38.conf")
+write_conf "C=qwen38-flash-next-tf" "$rc_line"; run_sup 6
+n=$(nrest); [[ $n == 1 ]] && ok "Q2 container never boots: exactly one restart attempt ($n)" || bad "Q2 restart attempts: $n, want 1"
+grep -q "FAILED (rc=1" "$T/sup.log" && ok "Q2' the health wait exited 1 -> FAILED alert" || { bad "Q2' no FAILED (rc=1) in the log"; sed 's/^/    /' "$T/sup.log" | tail -5; }
+else echo "SKIP Q2 (qwen38.conf is not beside this script)"; fi
 
 # the real configs' window patterns against real command lines
 for c in glm53 qwen38; do
   [[ -e "$HERE/$c.conf" ]] || continue
   ( . "$HERE/$c.conf"
     for cmd in "bash /home/adam/work/w9.launch-20261204T150000Z-12345.sh" "bash /home/adam/work/OTS-704/leg1.sh" \
-               "bash /home/adam/work/QRerun/window.sh" "bash /home/adam/work/parity2/window3.sh" "bash /home/adam/work/ots42/run.sh"; do
+               "bash /home/adam/work/QRerun/window.sh" "bash /home/adam/work/parity2/window3.sh" "bash /home/adam/work/ots42/run.sh" \
+               "bash /home/adam/upstream-serve/start.sh restart" "bash /home/adam/qwen6-start-legacy.sh" "bash /home/adam/qwen6-start-prod.sh"; do
       [[ "$cmd" =~ $SCRIPT_RE ]] && echo "PASS R  $c.conf SCRIPT_RE matches '$cmd'" || echo "FAIL R  $c.conf SCRIPT_RE misses '$cmd'"
     done
     for cmd in "/bin/bash /home/adam/.local/lib/serve-supervision/serve-supervise.sh /home/adam/.local/lib/serve-supervision/$c.conf" \
