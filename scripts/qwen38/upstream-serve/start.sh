@@ -9,7 +9,7 @@
 # (~/work/ots1111-recipe, its patches/ emptied; nothing of ~/qwen-zig or ~/qwen-zig-prod was touched).
 #
 # argv is upstream's own at production's shape: INT4-AutoRound checkpoint (the snapshot already in spark6's HF
-# cache), --context 262144 --parallel 8 --kv-cache fp8, vision on with --vision-image-tokens 16384, MTP drafts
+# cache), --context 262144 --parallel 8 --kv-cache fp8, vision on with --vision-image-tokens 4096 (stock upstream's checkLimits hard-caps image_tokens<=4096 and max_images<=64; production's 16384 is refused at open with BadImageLimits - zig/src/vision/qwen_cuda_media.zig), MTP drafts
 # on (upstream's own defaults: TF_FLASHNEXT_DRAFTS 6, no --no-drafts), the served model name, container name
 # and port production answers on, so the router's qwen3.8-local and sparkDash need no change. The environment
 # is upstream.env: only the two TENSORFOLD_ names upstream reads at production's values (upstream's table,
@@ -80,6 +80,6 @@ docker run -d --name "$C" \
     --context "$CONTEXT" --parallel "$PARALLEL" --max-tokens 32768 \
     --temperature 1.0 --top-p 0.95 --top-k 20 --thinking \
     --kv-cache fp8 \
-    --vision --vision-max-images 50 --vision-image-tokens 16384 \
+    --vision --vision-max-images 50 --vision-image-tokens 4096 \
     --no-update-check
 echo "started $C on :8888 (model Qwen3.8-Flash-Next); /health when the weights are up"
