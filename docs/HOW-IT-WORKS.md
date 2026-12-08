@@ -37,7 +37,7 @@ this file in the same commit (org-delivery-hygiene, "Every repo has docs/HOW-IT-
 | `archive/` | Retired forks kept as git bundles (`tensorfold-levers124`, retired 2026-11-12). |
 | `PROMOTION-RULES.md` | How an env row or launcher option becomes a default (measured winner promoted in the commit that carries its cells). |
 | `HANDOVER-2026-11-25.md` | The campaign handover: final state and the outstanding work order. |
-| `production/` (on the `production` branch) | The image build, launcher, `SPEED-TARGET.md`, the FP8 drafter overlay tool. |
+| `production/` (in the `legacy` tree) | The image build, launcher, `SPEED-TARGET.md`, the FP8 drafter overlay tool. |
 
 **Branches.** `legacy` (the renamed `production`, OTS-1111 phase 3) is frozen and its history is unrelated to
 `main`'s: read it in its own worktree (`git worktree add work/legacy legacy`), never by switching this checkout. `main` is the integration
@@ -106,7 +106,8 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   recipe's `ots295-head-45cf3f8c` (p8, MTP overlay) is the one-command rollback - OTS-1111.
 - 2026-12-08 - Phase 3: the `production` branch and its names became `legacy` (the ref deleted, the head pushed as
   `legacy` at the same SHA `45cf3f8c66be`, the image tagged `tensorfold-qwen38:legacy`, the launcher copied to
-  `~/qwen6-start-legacy.sh` with the `-legacy` container). "Production" now means the stock-upstream p4 serve
+  `~/qwen6-start-legacy.sh`, which keeps the container name `qwen38-flash-next-tf` so a rollback replaces the
+  serve). "Production" now means the stock-upstream p4 serve
   above; `legacy` is the frozen reference for cross-reference A/B legs until `main` reaches parity with
   `production/SPEED-TARGET.md` in its tree at 1/2/4/6/8 streams, then it retires - OTS-1111.
 - 2026-11-29 - Production hotfix: a state dropped mid-pass is left out of the pass note - OTS-295.

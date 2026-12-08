@@ -14,8 +14,8 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   overlay tool and the measured target. Frozen: nothing writes to it. Its history is unrelated to `main`'s, so
   read it in its own worktree (`git worktree add work/legacy legacy`), never by switching this checkout. The image
   is tagged `tensorfold-qwen38:legacy` (also `ots295-head-45cf3f8c`) and its launcher is `~/qwen6-start-legacy.sh`
-  (container `qwen38-flash-next-tf-legacy`); legacy runs only for cross-reference A/B legs under the GPU lock,
-  never next to the live serve.
+  (a rollback replaces the live serve and keeps its container name `qwen38-flash-next-tf`); legacy runs only for
+  cross-reference A/B legs under the GPU lock, never next to the live serve.
 - **`main`** - the in-flight work on the modern TensorFold engine: our levers as patches on an upstream release, the
   harnesses, the measurements. It follows upstream: on each release the series is re-seated
   (`scripts/qwen38/zig/target/reseat.py`) and every lever re-tested. When `main` matches or beats

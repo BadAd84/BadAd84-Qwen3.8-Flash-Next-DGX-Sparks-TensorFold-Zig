@@ -3,14 +3,16 @@
 **OTS-1111 (2026-12-08): production moves to stock upstream.** `upstream-serve/` is the stock-upstream serve's
 launcher (`start.sh` + `upstream.env`): upstream `main` `1bf3aca19` plus exactly two ported items (the
 INT4-AutoRound load path and fp8 attention caches, branch `port/ots-1111-int4-load-kv8` on the fork), image
-`tensorfold-qwen38:up-1bf3aca1-p2`, the same container name, port, served model name and shape as production
-(8 x 262,144, fp8 KV, vision, 16,384 image tokens, MTP drafts on). The env file carries only the two
+`tensorfold-qwen38:up-1bf3aca1-p4`, the same container name, port, served model name and shape as production
+(6 x 262,144, fp8 KV, vision, 16,384 image tokens, MTP drafts on). The env file carries only the two
 `TENSORFOLD_*` names upstream reads; every `TF_FLASHNEXT_*` name production set is dropped. The supervision
-config's staged form points at it; nothing is installed until the cutover.
+config points at it; installed at the 2026-12-08 cutover.
 
-**Live: the Zig serve on spark6 `:8888`.** Production is started by the box's `~/qwen6-start-prod.sh` (recipe
-`~/qwen-zig-prod`, production's 54-name environment and its `TF_FLASHNEXT_MTP_FP8` overlay); that file is not in this
-repo and no change here touches it. The repo's dev launcher is `zig/qwen6-start.sh` (box copy `~/qwen6-start.sh`): the
+**Live: the stock-upstream serve on spark6 `:8888`.** Production is started by the box's `~/upstream-serve/start.sh`
+(the box copy of `upstream-serve/start.sh` here). The recipe serve (`~/qwen-zig-prod`, the 54-name environment and
+its `TF_FLASHNEXT_MTP_FP8` overlay, via the box's `~/qwen6-start-prod.sh`) is legacy: it is started only for a
+rollback, by the box's `~/qwen6-start-legacy.sh`. Those files are not in this repo and no change here touches them.
+The repo's dev launcher is `zig/qwen6-start.sh` (box copy `~/qwen6-start.sh`): the
 same image and the same serve - image `tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7`, INT4-AutoRound, fp8 KV, 8
 streams at a 262,144-token window, thinking on by default (`chat_template_kwargs.enable_thinking=false` turns it
 off) - plus the dev engine's defaults: `CHECKPOINT=int4`, `VISION=0`, `KV_DTYPE=bf16` (owner 2026-11-24: fp8 KV is
@@ -251,18 +253,19 @@ vLLM reference: 64K replay 21,923 tok/s); keeping a state for completion prompts
 - `zig/target/build_patches.sh TAG REPO BASE PACKAGE` builds one image from a pristine base with a package's patches
   applied in filename order; the TensorFold source is never edited in place.
 - `zig/qwen6-start.sh` is the DEV launcher (box copy `~/qwen6-start.sh`); production's launcher is the box's
-  `~/qwen6-start-prod.sh`, which is not in this repo and which nothing here edits. The arm's environment is
+  `~/upstream-serve/start.sh` (the copy of `upstream-serve/start.sh` above), and the legacy serve's launcher is the
+  box's `~/qwen6-start-legacy.sh`, which is not in this repo and which nothing here edits. The arm's environment is
   `zig/target/env/dev.env`, and `~/work/gpu.lock` serialises every window.
 
   | launcher | box copy | serve | defaults it states |
   |---|---|---|---|
   | `zig/qwen6-start.sh` | spark6 `~/qwen6-start.sh` | the dev Zig serve (this repo's image + our patches) | `CHECKPOINT=int4`, `VISION=0`, `KV_DTYPE=bf16` (flipped from fp8 on 2026-11-24), `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`, the KV tier: `--prompt-cache-gib 6 --prompt-cache-disk /cache/kv --learn-gib 60 --learn-daily-gib 200 --learn-min-free-gib 20` (`LEARN=0` off; every value overridable from the environment) |
   | `qwen-start.sh` | spark4, where the retired serve ran (no box copy there today) | the retired Python serve, image `v061-ots` | only `VISION=0` and `KV_DTYPE=int8` (that engine's own default): its recipe `4c0dea8` has no `CHECKPOINT` and its engine TensorFold v0.6.1 has no fp8 KV, no `--learn-*`/`--prompt-cache-disk` and no `TF_FLASHNEXT_MTP_WEIGHTS` reader, so the composition's defaults would be unread or refused there |
-  | `~/qwen6-start-prod.sh` | spark6 only (production) | the live serve | production's 54-name environment and its `TF_FLASHNEXT_MTP_FP8` overlay; untouched, and not synced from the repo |
+  | `~/qwen6-start-legacy.sh` | spark6 only (legacy) | the rollback target (the recipe serve) | the recipe's 54-name environment and its `TF_FLASHNEXT_MTP_FP8` overlay; untouched, and not synced from the repo |
 
   Which of those defaults already have cells: the tier (`docs/receipts/KvTierShip/RESULT.md`, `docs/receipts/KvTierDedup/RESULT.md`), the INT4 checkpoint with fp8 KV (`docs/receipts/QInt4/RESULT.md`, `docs/receipts/DevVsProd/RESULT.md`), and `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`, which the QInt4 exactness arms ran with (`docs/receipts/QInt4/RESULT.md` env table), so replies are checked with it. It has no own speed A/B on r5, so it is a debt in the register, and `MTP_WEIGHTS=bf16` is its comparison arm. `VISION=0` is the dev serve's shape rather than a measured speed change (`dev.env`; the DevVsProd shape ran vision on and the image's vision helper never came up, so no cell exercised images on either arm).
 
-- **The box copy is the delivery of this launcher.** This file is the record; spark6 runs the copy at `~/qwen6-start.sh`, synced from here (`work/DevEnvComp/READERS.md` records the current pair of shas and the check lines). Re-sync it whenever this file changes and before the next dev boot, never mid-window (this file decides the boot's tier, checkpoint and vision): `scp scripts/qwen38/zig/qwen6-start.sh adam@spark6.ots-int.net:qwen6-start.sh`, then `grep -c TIER_ARGS ~/qwen6-start.sh` reads `3` and `grep -c 'TF_FLASHNEXT_MTP_FP8=' ~/qwen6-start.sh` reads `0`. Never copy this file onto `~/qwen6-start-prod.sh`, which is production's own launcher.
+- **The box copy is the delivery of this launcher.** This file is the record; spark6 runs the copy at `~/qwen6-start.sh`, synced from here (`work/DevEnvComp/READERS.md` records the current pair of shas and the check lines). Re-sync it whenever this file changes and before the next dev boot, never mid-window (this file decides the boot's tier, checkpoint and vision): `scp scripts/qwen38/zig/qwen6-start.sh adam@spark6.ots-int.net:qwen6-start.sh`, then `grep -c TIER_ARGS ~/qwen6-start.sh` reads `3` and `grep -c 'TF_FLASHNEXT_MTP_FP8=' ~/qwen6-start.sh` reads `0`. Never copy this file onto `~/qwen6-start-prod.sh` or `~/qwen6-start-legacy.sh` (the recipe serve's launchers).
 
 - **The launcher gates.** Two read-only checks, neither boots anything. `python scripts/qwen38/zig/target/env/check-launcher-sync.py --check-local` proves the repo's copies of each launcher are one file (working tree, index and HEAD); `--check-box` reads the box (`--host`, default `adam@spark6.ots-int.net`) and compares the repo copy with `~/qwen6-start.sh`, the box's `~/qwen6-start-prod.sh` with the `production` branch's copy and requires it not to equal the dev launcher, and the recipe launcher's forwarding line with the line recorded at `upstream/recipe-launcher-tf-env/0001-launcher-forward-tf-env.patch` (`--from-file` re-checks a saved probe reply, `--print-remote` prints the probe). `python scripts/qwen38/zig/target/env/check-launcher-contract.py` proves every promoted row of `dev.env` is either stated by the dev launcher at that value, or documented in its own comment as the engine default it is left at (the value and a read site are checked), or carried by the launcher env under a name the recipe launcher's filter forwards; it also proves each switch's `NAME=0` off arm passes that filter, and that the launcher's own gates (`LEARN`, `LOCK_HOLDER`) take a caller's 0. Both exit 0 clean and 1 with one line per finding. The filter is read from the recorded launcher line, never copied into the gate.
 
