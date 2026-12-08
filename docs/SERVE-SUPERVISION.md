@@ -23,11 +23,11 @@ The four scripts are the same bytes in both repos; only the config differs. Chan
 **Restart, GLM:** `./glm-v110-stop.sh` (the recipe's `stop.sh`: all three ranks, each rank's log saved gzipped to
 `~/.cache/tensorfold-glm53/logs` on its host), then `./glm-v110-start.sh` (`start-tp3.sh`: ranks 2 and 1, then rank 0;
 returns when `/health` answers). Any rank exited, or some running and some gone, restarts all three.
-**Restart, Qwen:** `flock -o -n -E 75 ~/work/gpu.lock` around the launcher's stop then
-`LOCK_HOLDER=0 ~/upstream-serve/start.sh` (OTS-1111). The
-lock is held from before the stop until the serve answers, so a window can't start under it, and the deferred holder
-takes the lock over afterwards. If a window already holds the lock, it exits 75 and nothing is stopped. The stop keeps
-no log, so the incident dir also gets the last 20,000 lines, gzipped.
+**Restart, Qwen:** `flock -o -n -E 75 ~/work/gpu.lock` around `~/upstream-serve/start.sh restart` (OTS-1111): the
+launcher's own holder (`LOCK_HOLDER=1` default) spawns before the boot and blocks on this flock, taking the lock over
+the moment it lets go, and the health poll runs inside the flock, so the lock is held from before the stop until the
+serve answers. If a window already holds the lock, it exits 75 and nothing is stopped. The stop keeps no log, so the
+incident dir also gets the last 20,000 lines, gzipped.
 
 ## When it holds off (does nothing)
 

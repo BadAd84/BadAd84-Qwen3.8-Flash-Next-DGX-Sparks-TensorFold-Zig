@@ -1,8 +1,9 @@
 # scripts/qwen38 - the Qwen3.8 Flash Next serve
 
 **OTS-1111 (2026-12-08): production moves to stock upstream.** `upstream-serve/` is the stock-upstream serve's
-launcher (`start.sh` + `upstream.env`): upstream `main` `1bf3aca19` plus exactly two ported items (the
-INT4-AutoRound load path and fp8 attention caches, branch `port/ots-1111-int4-load-kv8` on the fork), image
+launcher (`start.sh` + `upstream.env`): upstream `main` `1bf3aca19` plus the four ports (the INT4-AutoRound load
+path, fp8 attention caches with the kept-state copy fix, the MTP draft head's cache in the engine's format, and
+16384-token images; branch `port/ots-1111-int4-load-kv8` on the fork), image
 `tensorfold-qwen38:up-1bf3aca1-p4`, the same container name, port, served model name and shape as production
 (6 x 262,144, fp8 KV, vision, 16,384 image tokens, MTP drafts on). The env file carries only the two
 `TENSORFOLD_*` names upstream reads; every `TF_FLASHNEXT_*` name production set is dropped. The supervision
