@@ -98,6 +98,12 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   `tensorfold-qwen38:ots295-head-45cf3f8c`) - OTS-565 §3, OTS-719.
 - 2026-12-01..03 - `TF_CACHE_EVICT=decayed_resume` merged on main as 0053/0054/0055; the real-traffic replay leg
   (OTS-988) must not run without a booked spark6 window - OTS-597, OTS-632, OTS-905.
+- 2026-12-08 - Production switched to the stock-upstream p4 serve (OTS-1111): upstream `1bf3aca1` + the 13-patch
+  OTS-1111 series (INT4-AutoRound load, fp8 attention caches, the fp8 kept-state copy, the head's cache in the
+  engine's format, 16384-token images, the fp8 KV_PAGES sizing), image `up-1bf3aca1-p4`, served by
+  `~/upstream-serve/start.sh` at fp8/`--parallel 6`/262144/vision 16384/reserve 6 under Adam's B default
+  (≥6 streams). Golden 6/6 identical to the recipe serve; decode ~44-51 tok/s, prefill ~4.9 s at 13.3k. The
+  recipe's `ots295-head-45cf3f8c` (p8, MTP overlay) is the one-command rollback - OTS-1111.
 - 2026-11-29 - Production hotfix: a state dropped mid-pass is left out of the pass note - OTS-295.
 - 2026-11-27 - The int4 draft head re-landed (0046/0047 with the chunked loader and five pin rows) after the
   URGENT revert of the degenerate-logits build - OTS-127, OTS-128.

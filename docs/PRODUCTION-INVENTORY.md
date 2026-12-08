@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| Date | 2026-12-03 |
+| Date | 2026-12-08 (OTS-1111 switch; the 2026-12-03 OTS-565 inventory below) |
+| Production | stock-upstream TensorFold `1bf3aca1` + the OTS-1111 13-patch series (`port/ots-1111-int4-load-kv8` @ `75f6d3a60`), image `tensorfold-qwen38:up-1bf3aca1-p4` `sha256:5f1e0e6f7c29…`, served by `~/upstream-serve/start.sh` (argv: fp8 KV, `--parallel 6`, context 262144, vision 16384/50, drafts on; `TENSORFOLD_MEMORY_RESERVE_GIB=6` in `~/upstream-serve/upstream.env`) |
+| Rollback | `~/upstream-serve/start.sh restart`, then `LOCK_HOLDER=0 ~/qwen6-start-prod.sh` (the 2026-12-03 serve: `tensorfold-qwen38:ots295-head-45cf3f8c`, p8, fp8, MTP overlay); the supervisor's RESTART_CMD points at the upstream launcher (qwen38.conf.pre-p4 is the pre-switch conf) |
 | Source | OTS-565 §3, posted on OTS-488 |
 | Production | `origin/production` `45cf3f8c66beee17a9b86bf555558760b216470f`, image `tensorfold-qwen38:ots295-head-45cf3f8c` |
 | Series | `checkpoint-resync-qwen` `b05b09e52b3bdf8825c77826d0998ddc9d94ea99` |
