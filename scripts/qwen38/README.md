@@ -1,5 +1,13 @@
 # scripts/qwen38 - the Qwen3.8 Flash Next serve
 
+**OTS-1111 (2026-12-08): production moves to stock upstream.** `upstream-serve/` is the stock-upstream serve's
+launcher (`start.sh` + `upstream.env`): upstream `main` `1bf3aca19` plus exactly two ported items (the
+INT4-AutoRound load path and fp8 attention caches, branch `port/ots-1111-int4-load-kv8` on the fork), image
+`tensorfold-qwen38:up-1bf3aca1-p2`, the same container name, port, served model name and shape as production
+(8 x 262,144, fp8 KV, vision, 16,384 image tokens, MTP drafts on). The env file carries only the two
+`TENSORFOLD_*` names upstream reads; every `TF_FLASHNEXT_*` name production set is dropped. The supervision
+config's staged form points at it; nothing is installed until the cutover.
+
 **Live: the Zig serve on spark6 `:8888`.** Production is started by the box's `~/qwen6-start-prod.sh` (recipe
 `~/qwen-zig-prod`, production's 54-name environment and its `TF_FLASHNEXT_MTP_FP8` overlay); that file is not in this
 repo and no change here touches it. The repo's dev launcher is `zig/qwen6-start.sh` (box copy `~/qwen6-start.sh`): the

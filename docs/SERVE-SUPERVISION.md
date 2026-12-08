@@ -8,7 +8,7 @@ was re-created.
 | Serve | Ranks | Recipe | Config | Scripts live in |
 |---|---|---|---|---|
 | `glm5.3-local` | spark1 (rank 0), spark2, spark3; container `glm53-flash-tf` | `~/mia110` via `~/glm-v110-start.sh` / `~/glm-v110-stop.sh` | `glm53.conf` | GLM repo `scripts/serve/` |
-| `qwen3.8-local` | spark6; container `qwen38-flash-next-tf` | `~/qwen-zig-prod` via `~/qwen6-start-prod.sh` / `~/qwen-zig-prod/stop.sh` | `qwen38.conf` | Qwen repo `scripts/qwen38/serve/` |
+| `qwen3.8-local` | spark6; container `qwen38-flash-next-tf` | stock upstream via `~/upstream-serve/start.sh` / `... start.sh stop` (OTS-1111; the repo's `scripts/qwen38/upstream-serve/`); until the cutover installs it, production is `~/qwen-zig-prod` via `~/qwen6-start-prod.sh` | `qwen38.conf` | Qwen repo `scripts/qwen38/serve/` |
 
 The four scripts are the same bytes in both repos; only the config differs. Change them in both, or not at all.
 
@@ -23,10 +23,12 @@ The four scripts are the same bytes in both repos; only the config differs. Chan
 **Restart, GLM:** `./glm-v110-stop.sh` (the recipe's `stop.sh`: all three ranks, each rank's log saved gzipped to
 `~/.cache/tensorfold-glm53/logs` on its host), then `./glm-v110-start.sh` (`start-tp3.sh`: ranks 2 and 1, then rank 0;
 returns when `/health` answers). Any rank exited, or some running and some gone, restarts all three.
-**Restart, Qwen:** `flock -o -n -E 75 ~/work/gpu.lock` around `stop.sh` then `LOCK_HOLDER=0 qwen6-start-prod.sh`. The
+**Restart, Qwen:** `flock -o -n -E 75 ~/work/gpu.lock` around the launcher's stop then
+`LOCK_HOLDER=0 ~/upstream-serve/start.sh` (OTS-1111; until the cutover installs it:
+`~/qwen-zig-prod/stop.sh` then `LOCK_HOLDER=0 ~/qwen6-start-prod.sh`). The
 lock is held from before the stop until the serve answers, so a window can't start under it, and the deferred holder
-takes the lock over afterwards. If a window already holds the lock, it exits 75 and nothing is stopped. The Qwen
-`stop.sh` keeps no log, so the incident dir also gets the last 20,000 lines, gzipped.
+takes the lock over afterwards. If a window already holds the lock, it exits 75 and nothing is stopped. The stop keeps
+no log, so the incident dir also gets the last 20,000 lines, gzipped.
 
 ## When it holds off (does nothing)
 
