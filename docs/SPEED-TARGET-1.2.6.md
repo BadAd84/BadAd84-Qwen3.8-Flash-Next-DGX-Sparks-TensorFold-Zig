@@ -1,5 +1,6 @@
-The target is `production/SPEED-TARGET.md` on the `production` branch, read in its worktree (`git worktree add work/prod
-production`). It is reproduced below, model note included; the `production` branch's copy is the authoritative one.
+The target is `production/SPEED-TARGET.md` in the `legacy` tree (the renamed `production` branch), read in its
+worktree (`git worktree add work/legacy legacy`). It is reproduced below, model note included; the `legacy`
+branch's copy is the authoritative one.
 
 # Speed target: the zmerge8-kfix production serve, measured 2026-11-10
 

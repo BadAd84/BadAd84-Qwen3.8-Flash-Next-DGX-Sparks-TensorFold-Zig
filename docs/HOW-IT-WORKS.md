@@ -39,8 +39,8 @@ this file in the same commit (org-delivery-hygiene, "Every repo has docs/HOW-IT-
 | `HANDOVER-2026-11-25.md` | The campaign handover: final state and the outstanding work order. |
 | `production/` (on the `production` branch) | The image build, launcher, `SPEED-TARGET.md`, the FP8 drafter overlay tool. |
 
-**Branches.** `production` is frozen (hotfixes only) and its history is unrelated to `main`'s: read it in its own
-worktree (`git worktree add work/prod production`), never by switching this checkout. `main` is the integration
+**Branches.** `legacy` (the renamed `production`, OTS-1111 phase 3) is frozen and its history is unrelated to
+`main`'s: read it in its own worktree (`git worktree add work/legacy legacy`), never by switching this checkout. `main` is the integration
 point. Work branches are temporary: the moment a lever measures beneficial it joins the composition, its env row and
 launcher default promoted in the same commit.
 
@@ -104,6 +104,11 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   `~/upstream-serve/start.sh` at fp8/`--parallel 6`/262144/vision 16384/reserve 6 under Adam's B default
   (≥6 streams). Golden 6/6 identical to the recipe serve; decode ~44-51 tok/s, prefill ~4.9 s at 13.3k. The
   recipe's `ots295-head-45cf3f8c` (p8, MTP overlay) is the one-command rollback - OTS-1111.
+- 2026-12-08 - Phase 3: the `production` branch and its names became `legacy` (the ref deleted, the head pushed as
+  `legacy` at the same SHA `45cf3f8c66be`, the image tagged `tensorfold-qwen38:legacy`, the launcher copied to
+  `~/qwen6-start-legacy.sh` with the `-legacy` container). "Production" now means the stock-upstream p4 serve
+  above; `legacy` is the frozen reference for cross-reference A/B legs until `main` reaches parity with
+  `production/SPEED-TARGET.md` in its tree at 1/2/4/6/8 streams, then it retires - OTS-1111.
 - 2026-11-29 - Production hotfix: a state dropped mid-pass is left out of the pass note - OTS-295.
 - 2026-11-27 - The int4 draft head re-landed (0046/0047 with the chunked loader and five pin rows) after the
   URGENT revert of the degenerate-logits build - OTS-127, OTS-128.

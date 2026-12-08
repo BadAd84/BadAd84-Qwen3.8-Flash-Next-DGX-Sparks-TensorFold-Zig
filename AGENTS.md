@@ -7,15 +7,21 @@ our levers as patches on upstream TensorFold main, their tests and benchmarks, a
 ots-infra's; the GLM serve is glm5.3-flash-dev.
 
 ## Branches (owner 2026-11-12)
-- **`production`** - the recipe the serve on spark6 runs and the target to match or beat: the engine source its
-  image was built from (TensorFold at `5c3e3e29`, the zmerge8 stack with the 64K boot fix; the build tar compared
-  file for file) and, under `production/`, the image build, the launcher with its whole environment, the FP8 drafter
-  overlay tool and the measured target. Frozen: production hotfixes only. Its history is unrelated to `main`'s, so
-  read it in its own worktree (`git worktree add work/prod production`), never by switching this checkout.
+- **`legacy`** (the 2026-12-08 rename of `production`, OTS-1111 phase 3) - the old recipe serve, kept as the
+  cross-reference until the new build reaches parity, then retired: the engine source its image was built from
+  (TensorFold at `5c3e3e29`, the zmerge8 stack with the 64K boot fix; the build tar compared file for file) and,
+  under `production/` in its tree, the image build, the launcher with its whole environment, the FP8 drafter
+  overlay tool and the measured target. Frozen: nothing writes to it. Its history is unrelated to `main`'s, so
+  read it in its own worktree (`git worktree add work/legacy legacy`), never by switching this checkout. The image
+  is tagged `tensorfold-qwen38:legacy` (also `ots295-head-45cf3f8c`) and its launcher is `~/qwen6-start-legacy.sh`
+  (container `qwen38-flash-next-tf-legacy`); legacy runs only for cross-reference A/B legs under the GPU lock,
+  never next to the live serve.
 - **`main`** - the in-flight work on the modern TensorFold engine: our levers as patches on an upstream release, the
   harnesses, the measurements. It follows upstream: on each release the series is re-seated
   (`scripts/qwen38/zig/target/reseat.py`) and every lever re-tested. When `main` matches or beats
-  `production/SPEED-TARGET.md` at 1, 2, 4, 6 and 8 streams, production is retired and replaced from here.
+  `production/SPEED-TARGET.md` in the `legacy` tree at 1, 2, 4, 6 and 8 streams, `legacy` retires. (The 2026-12-08
+  switch made the stock-upstream p4 serve the production serve ahead of that parity - OTS-1111; legacy holds the
+  measured target meanwhile.)
 - **Work branches are temporary; `main` is the integration point (owner 2026-11-23).** A lever gets a short-lived
   branch: a branch of `BadAd84/TensorFold` cut from upstream `main` when the leverage is to be upstreamed, or a local
   test branch when it is only ours. It is developed and measured there. The moment the measurement says it is
@@ -24,9 +30,9 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   commit (`PROMOTION-RULES.md`), and the branch is deleted with its sha recorded in the package RECORD. No measured
   win may live only on a branch: five patches that never run together are worth nothing. When upstream merges an
   upstream branch, the patch retires and the name check runs before deletion.
-- **The composition is what replaces production.** `main` carries the one composition as the dev engine; when it
-  matches or beats `production/SPEED-TARGET.md` at 1, 2, 4, 6 and 8 streams, that composition becomes the production
-  replacement and `production` is retired. Measured 2026-11-24 on the forty-patch build `r5dev40` it does not yet:
+- **The composition is what replaces `legacy`.** `main` carries the one composition as the dev engine; when it
+  matches or beats `production/SPEED-TARGET.md` in the `legacy` tree at 1, 2, 4, 6 and 8 streams, that composition
+  is the production serve and `legacy` retires. Measured 2026-11-24 on the forty-patch build `r5dev40` it does not yet:
   0.922 geometric mean decode against
   production, 11 to 18 percent worse cold prefill, 1.5 to 12.5 percent worse warm turn
   (`docs/receipts/ParityAB/`, `docs/receipts/ParityGap/`). The latest image is `ks41n` (built from the 41-patch
