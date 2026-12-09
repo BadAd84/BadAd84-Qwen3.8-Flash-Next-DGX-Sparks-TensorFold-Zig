@@ -3,6 +3,24 @@
 Current state of the upstream recipe and engine against what production runs (spark6 `:8888`, the `production`
 branch). Live config: `scripts/qwen38/README.md`.
 
+## 2026-12-09: `TF_FLASHNEXT_MTP_WEIGHTS` lands upstream (#3218), with a value-name change
+
+From the OTS-1178 watch tick, re-checked 2026-12-09 22:1xZ with read-only `gh` on upstream `main` `ee3be612b94d`:
+
+- **#3218** ("Flash Next on CUDA: `TF_FLASHNEXT_MTP_WEIGHTS` selects how the drafter keeps its BF16 linears") **merged
+  2026-12-09T20:07:53Z** as `27fe30acafaf73c0807f5e2b8ee811efe41d6e88`; the head that merged is
+  `884b57b9c7c3ac2a9f7b60abb9b70058158e6ff4` — **not** the `220236f5a9` this ledger previously recorded, and **not**
+  ashhart's 2026-12-09 rebase `653ac2acd111`. Eleven BadAd84 commits landed; the `Unreleased` changelog line on
+  `ee3be612b94d` ends "(#3218, refs #3162). Thanks to @BadAd84."
+- **Upstream renames the default value.** Upstream takes `checkpoint` (the default, and what unset or blank means)
+  or `mxfp8`; any other value — **our 0014's default name `bf16`** — stops the start naming the setting, as does a
+  drafter linear stored as anything but BF16 or `mxfp8` on Metal/HIP.
+- **Neither is done here:** the patch retirement and the launcher's `bf16` → `checkpoint` change are the OTS-488
+  re-seat's work (the 0014 row in `docs/UPSTREAM-QUEUE.md`'s D section records both). Until that re-seat, the dev
+  composition carries 0014 unchanged; its env value is `mxfp8` (still valid), so the served boot is unaffected by
+  the rename — the risk lands only at the re-seat, where `dev.env` must not carry `bf16` for this setting.
+- Open by us after this merge: **#4449 only** (draft, needs a re-cut onto post-#3523 main).
+
 ## 2026-12-07: Flash Next KV in the display carveout lands upstream, and the kv knob decision
 
 From the upstream watch tick (OTS-1086, checked 2026-12-07T07:41:28Z) and the EM's fold-in note on OTS-1063:
@@ -59,10 +77,9 @@ place. What moved since that table was written:
   speed receipts — where it previously banned lossy caches outright. The fp8-KV family (0003/0015/0023) is
   therefore *possible* again, blocked only on the OTS-561 Stage 2 quality window (spec only, not run) and an owner
   call.
-- Still open by us (corrected 2026-12-07: **#5704 merged**, see the 2026-12-07 section): #3218 (head moved to
-  `220236f5a9`, 15 commits; awaiting our switch-on hash-run receipt),
-  #4449 (draft, head `17fe6e3aa2`). Nothing else by `BadAd84` is open; 0009/0016/0018/0041/0048/0052 and the
-  gather knobs all still grep 0 on upstream `main`.
+- Still open by us (corrected 2026-12-09: **#5704 merged 12-07 and #3218 merged 12-09** — see those dated
+  sections): **#4449 only** (draft, head `17fe6e3aa2`). Nothing else by `BadAd84` is open; 0009/0016/0018/0041/0048/0052
+  and the gather knobs all still grep 0 on upstream `main`.
 
 ## 2026-11-29: Qwen candidate state (OTS-363, from the OTS-179 pipeline)
 

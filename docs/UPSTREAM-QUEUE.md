@@ -2,7 +2,8 @@
 
 Read 2026-12-06 (OTS-1063, docs only). Upstream state checked live that day with `gh pr view` / `gh search prs
 --repo ashhart/TensorFold --author BadAd84` and `git grep` on upstream `main` at `ae242b20fb` (2026-12-06 22:10Z);
-re-checked 2026-12-07 17:2xZ on `20d70ca8a5fc` after #5704 merged.
+re-checked 2026-12-07 17:2xZ on `20d70ca8a5fc` after #5704 merged and 2026-12-09 22:1xZ on `ee3be612b94d` after
+#3218 merged.
 The dev composition is `patches/main-b25ea98de-r5-dev` (44 patches; `apply.sh` on a pristine `b25ea98de` gives tree
 `51ba7c695fe3c91433d6784481b9278bd695d823`). The ledger sections this supersedes: `docs/UPSTREAM-WATCHLIST.md`
 (2026-11-29 table, corrected in place) and `docs/OPEN-PR-COVERAGE.md` (refreshed same day).
@@ -25,11 +26,10 @@ upstreamable now (reason) · **D** already upstream — drop on the next re-seat
 
 | patch | what | upstream state | receipts in hand | receipts missing | next action | effort |
 |---|---|---|---|---|---|---|
-| 0014 mtp-mxfp8 | `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`: the drafter's BF16 linears recoded to MXFP8 at load | **open #3218** (head `220236f5a9`, 15 commits, upstream activity 2026-12-06) | host gates; the lever serves in the dev composition (golden 6/6 on spark6 through the composition receipts); XPU refusal reviewed upstream | the hash-run receipt **with the switch on** (`mxfp8` arm drafting, URL-mode A/B per the plan in the PR thread) — BadAd84 2026-12-03: "isn't in yet" | take the switch-on GB10 receipt in the next window; post it on #3218 | M |
 | 0060 contract-sm121-records | repairs 34+180 stale sm_121 rows in upstream's own kernel-contract registry (nvcc 13.3), fatbin installs, `kernel-contract-limits` SMS/ABSENT args | not opened | 180/180 + 34/34 review checks vs the leg-9/OTS-868 logs; `test-kernel-contract` 349/349; `compile-cuda-tests` 210/210; `fatbins` 340/340 (adams-wsl, nvcc 13.3) | the spark6 receipt: image from this tree, `kernel-contract-limits /opt/tensorfold/fatbin 121 <dsv41>` rc 0 with kv8 rows present, and the no-ABSENT run failing | run that one spark6 check, then cut the PR (records + runner flags; no runtime path) | S |
 | 0025 kv-tier-pool | a plan that leaves the prompt cache no bytes refuses the tier by name (generic guard) | not opened | host gates via the composition; exact by construction (refusal path only) | the no-regression + golden leg (watchlist 2026-11-29: "not run; batched Qwen window") | batch the leg into the next spark6 window, then cut the guard PR | S |
 
-Ready-to-open ranking if one slot frees up: #3218 (one switch-on receipt) → 0060 (one
+Ready-to-open ranking if one slot frees up: 0060 (one
 spark6 check) → 0025 (one batched leg) → 0005's drain removal (below).
 
 ## B. Needs a GPU receipt (or a re-cut) before opening
@@ -76,6 +76,7 @@ spark6 check) → 0025 (one batched leg) → 0005's drain removal (below).
 | 0008 (part-sizing piece only) | the MTP head's `fc_h` lane sizes to its own `part` rows | #4801, code `1dfcfc6df`, merge `cb440a086` |
 | 0024 kv-tier-dedup | a disk-recalled state near the rewind is the rewind, with no second copy | **#5738, merged 2026-12-01, `6a8c1742d933f309d6b26e62e2fe88a8eecbd073`** |
 | 0026 kv-tier-full-ask | a family without snapshot slots is budgeted the whole prompt-cache ask | **#5584 closed unmerged 2026-11-30 at our request** — upstream `97719b45` (#5502) already gives the Flash Next paged layout no snapshot slots, so the served case is covered; #5906 (the qwen3_5 variant) also closed — qwen3_5 plans in host mode, so it was unnecessary |
+| 0014 mtp-mxfp8 | `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8`: the drafter's BF16 linears recoded to MXFP8 at load | **#3218 merged 2026-12-09T20:07:53Z**, merge `27fe30acafaf73c0807f5e2b8ee811efe41d6e88` (head at merge `884b57b9c7c3`, not the `220236f5a9` this ledger previously recorded nor ashhart's 12-09 rebase `653ac2acd111`); 11 commits landed under BadAd84; the `Unreleased` changelog line ends "(#3218, refs #3162). Thanks to @BadAd84." **Upstream renames the default value `bf16` to `checkpoint`** (unset/blank also means `checkpoint`; any other value, `mxfp8` on Metal/HIP, or a non-BF16 drafter linear stops the start naming the setting) — the launcher's `bf16` value and the patch retirement ride OTS-488's re-seat |
 | 0042 single-slice | a native lane's reduced fp32 slice is read alone; the zero-slice memset and module are gone | **#5704 merged 2026-12-07T17:07:24Z**, merge `2f0fadfd81783a317c09e3977426cfb76b92bffa` (head at merge `5f172ee8ec`); our commits `ba9aa43b21a3`, `5501c248aa05`, `bf753aaf543b`, `4eff193ba2cf` under BadAd84; the `Unreleased` line on `20d70ca8a5fc` credits "(#5704). Thanks @BadAd84." |
 | 0043 round-prof | per-part pass profiler behind `TF_FLASHNEXT_PROFILE` (upstream cut uses `TF_FLASHNEXT_ROUND_PROFILE`) | same **#5704** merge `2f0fadfd8178`; the switch-name change (ours `TF_FLASHNEXT_PROFILE`, upstream `TF_FLASHNEXT_ROUND_PROFILE`) rides OTS-488's re-seat |
 
@@ -85,9 +86,9 @@ Already retired and not carried by the b25 package (records in `patches/main-1ec
 
 ## Fork branches carried, and the GLM-family cuts
 
-Open on `ashhart/TensorFold` after the 2026-12-07 read: **#3218**
-(0014, awaiting our switch-on receipt), **#4449** (draft, needs re-cut). Nothing else by `BadAd84` is open;
-**#5704** (0042+0043) merged 2026-12-07 as `2f0fadfd8178` and moved to D.
+Open on `ashhart/TensorFold` after the 2026-12-09 read: **#4449** only (draft, needs re-cut). Nothing else by
+`BadAd84` is open; #5704 (0042+0043) merged 2026-12-07 as `2f0fadfd8178` and #3218 (0014) merged 2026-12-09 as
+`27fe30acafaf`, both moved to D.
 
 GLM-family cuts recorded so a stale "open" row never survives again (the ring-patch row was the example that
 triggered this refresh): #5394 merged 2026-11-27 (`a5c6bb3309ab8999c5ad1dc6613e373a7f4a3d5d`), **#5395 "glm
@@ -98,7 +99,7 @@ only as the fork remote.
 
 ## Counts (44 composition patches row'd)
 
-A: 3 (0014, 0025, 0060) · B: 7 (0005, 0046, 0047, 0048, 0050, 0052, 0054, plus
-the #4449 branch row with no composition patch) · C: 27 · D: 7 (0001, 0004, 0007, 0024, 0026, 0042, 0043; 0005's chunk half and
-0008's part piece are absorbed within their rows). Open PRs: 2 (1 non-draft, 1 draft). Closed-unmerged: #5584,
-#5906. Counts re-checked 2026-12-07 after #5704 merged.
+A: 2 (0025, 0060) · B: 7 (0005, 0046, 0047, 0048, 0050, 0052, 0054, plus
+the #4449 branch row with no composition patch) · C: 27 · D: 8 (0001, 0004, 0007, 0014, 0024, 0026, 0042, 0043; 0005's chunk half and
+0008's part piece are absorbed within their rows). Open PRs: 1 (a draft). Closed-unmerged: #5584,
+#5906. Counts re-checked 2026-12-09 after #3218 merged.
