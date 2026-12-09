@@ -3,6 +3,14 @@
 Current state of the upstream recipe and engine against what production runs (spark6 `:8888`, the `production`
 branch). Live config: `scripts/qwen38/README.md`.
 
+## 2026-12-09: Lever #5 (OTS-34, OTS-176) merged upstream
+
+| change | upstream commit | our patch | retirement at the next re-seat |
+|---|---|---|---|
+| the native lane's reduced slice takes its +0 in a register; the zero-slice module goes; the Living Weights trainer's span reads the reported slice count; `TF_FLASHNEXT_ROUND_PROFILE` per-part pass timer | series tip `2f0fadfd81783a317c09e3977426cfb76b92bffa` (ashhart/TensorFold#5704, rebase-merged 2026-12-07 17:07Z as `ba9aa43b2`, `5501c248a`, `bf753aaf5`, `4eff193ba` plus maintainer follow-ups; final PR head `5f172ee8ec6feb8693524b741d4fd56cf816a49d`, same tree as `2f0fadfd8`) | 0042 (with its pin hunks in 0045, 0047, 0048) and 0043 | retire both; 0005 is not affected (the memset was upstream's own code). Recorded in `patches/main-1ece6e6db-r5-dev/RETIRED.md` |
+
+The maintainer rebased the PR three times after "ready to land" and landed it by rebase-merge with our commits under our contributor name. The rebase changed only conflict context: `Pass.lane`'s `tiles.matmul` call now sits in upstream's `isSplitParts` ternary, and the env-count test reads 58 settings / 37 switches; the zero-slice removal commit is line-identical. No Living Weights loss or nudge-hash result was ever posted (our trainer gate could not load either checkpoint we have); the PR merged without one. There is no `docs/UPSTREAM-LINKS.md` on `main`; this watchlist is where upstream links are kept.
+
 ## 2026-11-29: Qwen candidate state (OTS-363, from the OTS-179 pipeline)
 
 Read on 2026-11-29 (about 10:20Z) from the Multica issue records, the forge branch heads on this repo (`git ls-remote`),
