@@ -3,6 +3,14 @@
 Current state of the upstream recipe and engine against what production runs (spark6 `:8888`, the `production`
 branch). Live config: `scripts/qwen38/README.md`.
 
+## 2026-12-09: Lever #5 (OTS-34, OTS-176) merged upstream
+
+| change | upstream commit | our patch | retirement at the next re-seat |
+|---|---|---|---|
+| the native lane's reduced slice takes its +0 in a register; the zero-slice module goes; the Living Weights trainer's span reads the reported slice count; `TF_FLASHNEXT_ROUND_PROFILE` per-part pass timer | merge `2f0fadfd81783a317c09e3977426cfb76b92bffa` (ashhart/TensorFold#5704, merged 2026-12-07 17:07Z; final PR head `3ca354d87b8dfc4f330d0748f616c5fc6d3b2d44`) | 0042 (with its pin hunks in 0045, 0047, 0048) and 0043 | retire both; 0005 is not affected (the memset was upstream's own code). Recorded in `patches/main-1ece6e6db-r5-dev/RETIRED.md` |
+
+The maintainer rebased the PR three times after "ready to land", each time keeping our commits verbatim, and merged with them under our contributor name. No Living Weights loss or nudge-hash result was ever posted (our trainer gate could not load either checkpoint we have); the PR merged without one. There is no `docs/UPSTREAM-LINKS.md` on `main`; this watchlist is where upstream links are kept.
+
 ## 2026-11-29: Qwen candidate state (OTS-363, from the OTS-179 pipeline)
 
 Read on 2026-11-29 (about 10:20Z) from the Multica issue records, the forge branch heads on this repo (`git ls-remote`),
