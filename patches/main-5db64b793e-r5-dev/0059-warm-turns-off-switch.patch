@@ -1,0 +1,117 @@
+diff --git a/docs/environment-names.md b/docs/environment-names.md
+index 582bf5d6a..052adbd21 100644
+--- a/docs/environment-names.md
++++ b/docs/environment-names.md
+@@ -268,6 +268,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | release, tool, test | other |
+ | `TENSORFOLD_PRIORITY_AGE_MS` | release, tool, test | other |
+ | `TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS` | release, tool, test | other |
++| `TENSORFOLD_WARM_TURNS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_CONNECT_SECONDS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_STALL_SECONDS` | release, tool, test | other |
+ | `TENSORFOLD_REQUEST_JOURNAL` | release, tool, test | writes-content |
+diff --git a/docs/environment.md b/docs/environment.md
+index 7088ed533..9f240384f 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -26,6 +26,7 @@ Diagnostics quote and escape the supplied text so it cannot create another termi
+ | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | Whole percentage 0 through 100; default 50 |
+ | `TENSORFOLD_PREFIX_WAIT_MS` | Whole milliseconds 0 through 4294967295; zero disables waiting; default 60000 |
+ | `TENSORFOLD_PRIORITY_AGE_MS` | Whole milliseconds 0 through 4294967295; default 0. Above 0, a background request queued for at least this long may be admitted before foreground requests. Eligibility, memory and lane limits still apply; 0 keeps foreground-first FIFO |
++| `TENSORFOLD_WARM_TURNS` | Exactly `0` or `1`, read when a CUDA family builds its prompt cache; default 1. `0` turns warm turns off: the cache keeps as it does on a multi-rank engine, no warm pass is scheduled after a reply and `/v1` reports `warm_turns` false. `1` (or unset) keeps the family's own warm rule (Flash Next waits 150 ms before a warm pass). Other values are refused at startup |
+ | `TENSORFOLD_PULL_CONNECT_SECONDS` | Whole seconds 1 through 4294967295; how long `pull` waits for a connection to the hub, the storage host or the proxy; default 30 |
+ | `TENSORFOLD_PULL_STALL_SECONDS` | Whole seconds 1 through 4294967295; how long `pull` waits for the next byte before it resumes the file with a range request (at most 3 times); default 60 |
+ | `TENSORFOLD_RESTORE_PREFETCH` | Whole unsigned 64-bit count, capped at 65536; zero disables reading ahead; default 2 |
+diff --git a/zig/src/native/cuda_host_store.zig b/zig/src/native/cuda_host_store.zig
+index f7eeafd27..a36b8e57f 100644
+--- a/zig/src/native/cuda_host_store.zig
++++ b/zig/src/native/cuda_host_store.zig
+@@ -15,7 +15,7 @@ pub fn open(h: anytype, comptime F: type, gpa: Allocator, loaded: anytype, o: ap
+         // rules and budget from the family's snap_* declarations (cuda_snaps.zig)
+         const image: ?*const pc.rows.Image = if (F == nemotron.native) &cuda_disk.image else if (comptime @import("cuda_glm_disk.zig").serves(F)) &@import("cuda_glm_disk.zig").image else if (comptime cuda_disk.keptDisk(F)) |K| &K.image else null;
+         const copies: pc.Snapshots = .{ .ptr = loaded.target, .vtable = &snaps.Snaps(F, image).vtable };
+-        const rules = snaps.storeRules(F, o.tp, @import("cuda_startup.zig").rows(F, loaded));
++        const rules = try snaps.warmRules(snaps.storeRules(F, o.tp, @import("cuda_startup.zig").rows(F, loaded)), o.tp == 1);
+         store.* = pc.Store.init(gpa, copies, rules, if (@hasDecl(F, "snap_slots")) cache else try snaps.cacheBudget(F, loaded.target, cache));
+         errdefer {
+             const disk = store.disk;
+diff --git a/zig/src/native/cuda_snaps.zig b/zig/src/native/cuda_snaps.zig
+index 12c686b2a..0c5b62af0 100644
+--- a/zig/src/native/cuda_snaps.zig
++++ b/zig/src/native/cuda_snaps.zig
+@@ -13,6 +13,17 @@ pub fn cacheRules(comptime F: type) api.prompt_cache.Rules {
+     return rules;
+ }
+ 
++/// `rules` with warm turns kept only when `one_rank` and TENSORFOLD_WARM_TURNS is not 0 (unset keeps the family's rule; a malformed value refuses).
++pub fn warmRules(rules: api.prompt_cache.Rules, one_rank: bool) !api.prompt_cache.Rules {
++    return warmRulesFor(rules, one_rank, try @import("sys").environment.read(bool, "TENSORFOLD_WARM_TURNS", true));
++}
++
++fn warmRulesFor(rules: api.prompt_cache.Rules, one_rank: bool, on: bool) api.prompt_cache.Rules {
++    var r = rules;
++    if (!one_rank or !on) r.warm = .off;
++    return r;
++}
++
+ /// The family's own wait before a warm pass's first chunk (0: none); `request_starts_warm_quiet` only when opted in.
+ pub fn warmQuiet(comptime F: type) u64 {
+     if (@hasDecl(F, "request_starts_warm_quiet")) return if (requestStep(F) > 0) F.request_starts_warm_quiet else 0;
+@@ -70,6 +81,20 @@ pub fn cacheBudget(comptime F: type, target: anytype, cache: u64) !u64 {
+     return if (@hasDecl(F, "snap_ready")) cache - try F.snap_ready(target, cache) else cache;
+ }
+ 
++test "TENSORFOLD_WARM_TURNS=0 turns the warm rule off, on and one rank keep it" {
++    const Warm = struct {
++        pub const warm_quiet: u64 = 1;
++    };
++    const base = cacheRules(Warm);
++    try std.testing.expect(base.warm == .waits);
++    try std.testing.expect(warmRulesFor(base, true, true).warm == .waits);
++    try std.testing.expect(warmRulesFor(base, true, false).warm == .off);
++    try std.testing.expect(warmRulesFor(base, false, true).warm == .off);
++    // nothing else in the rules moves
++    var off = warmRulesFor(base, true, false);
++    off.warm = .waits;
++    try std.testing.expectEqual(base, off);
++}
+ test "a family with snap_grid keeps on its chunk starts, any other at any row as Nemotron does" {
+     const Glm = struct {
+         pub const snap_grid: u32 = 2048;
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index bb311f348..31c4b5ea1 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -103,6 +103,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TENSORFOLD_PRESSURE_CACHE_PERCENT", .scope = .common, .kind = .percent, .trim = " \t", .forms = "a whole percentage from 0 to 100" },
+     .{ .name = "TENSORFOLD_PREFIX_WAIT_MS", .scope = .common, .kind = .u32, .trim = " \t", .first_digit = true, .forms = "whole milliseconds from 0 to 4294967295 (0 disables waiting)" },
+     .{ .name = "TENSORFOLD_PRIORITY_AGE_MS", .scope = .common, .kind = .u32, .trim = " \t", .first_digit = true, .forms = "whole milliseconds from 0 to 4294967295 (0 keeps foreground-first FIFO)" },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 1; 0 turns warm turns off)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "a whole unsigned 64-bit read count (0 disables reading ahead; capped at 65536)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH_GIB", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "a whole unsigned 64-bit GiB count (capped at 16777216)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH_MS", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "whole unsigned 64-bit milliseconds (capped at 1099511627776)" },
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index 2f00019a6..425a81953 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -140,6 +140,7 @@ test "environment: range, enum, whitespace and native prompt geometry refusals a
+         .{ "TF_Q35_GROUP_PROJ", "2" },                 .{ "TF_Q35_GROUP_PROJ", "on" },
+         .{ "TF_QMMF_HALF_BN", "2" },                   .{ "TF_QMMF_HALF_BN", "on" },
+         .{ "TF_QMMF_EXACT_TILE", "2" },                .{ "TF_QMMF_EXACT_TILE", "on" },
++        .{ "TENSORFOLD_WARM_TURNS", "2" },             .{ "TENSORFOLD_WARM_TURNS", "on" },
+         .{ "TF_MINIMAX_GRAPHS", "2" },                 .{ "TF_MINIMAX_GRAPHS", "on" },
+         .{ "TF_MTP_TREES", "yes" },                    .{ "TF_MTP_BATCH", "off" },
+         .{ "TF_QWEN_POOL_LOG", "true" },               .{ "TF_COST_KEY_TRACE", "on" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index e2c9c5c2b..c6385f2f9 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -87,6 +87,8 @@ pub const valid = [_]Case{
+     .{ .name = "TENSORFOLD_PRESSURE_CACHE_PERCENT", .raw = "0", .n = 0 },
+     .{ .name = "TENSORFOLD_PREFIX_WAIT_MS", .raw = "\t4294967295 ", .n = std.math.maxInt(u32) },
+     .{ .name = "TENSORFOLD_PRIORITY_AGE_MS", .raw = " 30000\t", .n = 30000 },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .raw = "0", .n = 0 },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .raw = "1", .n = 1 },
+     .{ .name = "TENSORFOLD_PULL_CONNECT_SECONDS", .raw = " 30\t", .n = 30 },
+     .{ .name = "TENSORFOLD_PULL_STALL_SECONDS", .raw = "4294967295", .n = std.math.maxInt(u32) },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH", .raw = " 0\t", .n = 0 },

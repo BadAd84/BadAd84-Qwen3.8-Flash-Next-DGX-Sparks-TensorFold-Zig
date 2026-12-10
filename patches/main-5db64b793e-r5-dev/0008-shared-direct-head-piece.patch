@@ -1,0 +1,669 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index abb0756a0..ff92956e3 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -404,6 +404,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     train_readout_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = train_readout })).step);
+     step.dependOn(train_readout_step);
+     b.step("test-flashnext-readout-fused-host", "The fused read-out's down tile choice and its refusals by name, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"fused read-out:"} })).step);
++    b.step("test-flashnext-part-rows-host", "The MTP head's fc_h lane fits part, and the default chunk stays under three gigabytes").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "fc_h lane fits part", "scratch at the default chunk" } })).step);
+     b.step("test-living-host", "Family-neutral learner, saved form and commit gate on host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.living })).step);
+     const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
+     b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
+diff --git a/zig/kernels/cuda/flashnext_hc.cu b/zig/kernels/cuda/flashnext_hc.cu
+index 6d19a70f2..126476dc9 100644
+--- a/zig/kernels/cuda/flashnext_hc.cu
++++ b/zig/kernels/cuda/flashnext_hc.cu
+@@ -81,6 +81,10 @@ __device__ __forceinline__ void hc_writeback(const __nv_bfloat16* H, __nv_bfloat
+             acc = __fmaf_rn(Y[at * D + d], WTS[at], acc);
+         }
+         branch = rbf(acc);
++    } else if constexpr (MODE == 3) {  // MODE 2, the last slot's fp32 row read from BR (the shared expert's output)
++        float acc = 0.0f;
++        for (int k = 0; k <= TOPK; ++k) acc = __fmaf_rn(k == TOPK ? BR[(long long)r * D + d] : Y[((long long)r * SLOTS + k) * D + d], WTS[(long long)r * SLOTS + k], acc);
++        branch = rbf(acc);
+     }
+     const int warp = threadIdx.x >> 5;
+     for (int s = 0; s < S; ++s) {
+@@ -111,90 +115,18 @@ extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_moe(const __nv
+     hc_writeback<2>(H, HOUT, PSS, nullptr, INJ, Y, WTS, 0, D, S, TOPK, SLOTS, 1);
+ }
+ 
++extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_moe_sh(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS,
++    const __nv_bfloat16* INJ, const float* Y, const float* WTS, const float* SHARED, int D, int S, int TOPK, int SLOTS) {
++    hc_writeback<3>(H, HOUT, PSS, SHARED, INJ, Y, WTS, 0, D, S, TOPK, SLOTS, 1);
++}
++
+ extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_slices(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS,
+                                                                          const float* BR, const __nv_bfloat16* INJ,
+                                                                          long long RS, int D, int S, int WORLD) { flashnext_pdl::enter();
+     hc_writeback<4>(H, HOUT, PSS, BR, INJ, nullptr, nullptr, RS, D, S, 0, 1, WORLD);
+ }
+ 
+-// hc_writeback<MODE> then fn_hc_normalize in one block a row, slices summed and added in their order: the same bits.
+-template <int MODE, int NC, int S>
+-__device__ __forceinline__ void hc_writeback_norm(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS,
+-                                                  const float* BR, const __nv_bfloat16* INJ,
+-                                                  const float* Y, const float* WTS,
+-                                                  const float* SCALE, __nv_bfloat16* NORM,
+-                                                  long long RS, float eps, int TOPK, int SLOTS, int WORLD) {
+-    constexpr int D = NC * 256;
+-    __shared__ float red[NC][8][S];
+-    __shared__ float rinv[S];
+-    const int r = blockIdx.x, warp = threadIdx.x >> 5;
+-    float hv[NC][S];
+-#pragma unroll
+-    for (int c = 0; c < NC; ++c) {
+-        const int d = c * 256 + threadIdx.x;
+-        float branch = 0.0f;
+-        if constexpr (MODE == 4) {
+-            float acc = BR[static_cast<long long>(r) * D + d];
+-            if (WORLD == 0) acc = __fadd_rn(acc, 0.0f);  // one reduced slice: the old zero slice's add, in a register
+-            for (int k = 1; k < WORLD; ++k) acc = __fadd_rn(acc, BR[k * RS + static_cast<long long>(r) * D + d]);
+-            branch = rbf(acc);
+-        } else if constexpr (MODE == 2) {
+-            float acc = 0.0f;
+-            for (int k = 0; k <= TOPK; ++k) {
+-                const long long at = static_cast<long long>(r) * SLOTS + k;
+-                acc = __fmaf_rn(Y[at * D + d], WTS[at], acc);
+-            }
+-            branch = rbf(acc);
+-        }
+-#pragma unroll
+-        for (int s = 0; s < S; ++s) {
+-            const long long at = static_cast<long long>(r) * S * D + static_cast<long long>(s) * D + d;
+-            float v = bf(H[at]);
+-            if constexpr (MODE != 0) {
+-                v = rbf(__fmaf_rn(branch, bf(INJ[r * S + s]), v));
+-                HOUT[at] = __float2bfloat16_rn(v);
+-            }
+-            hv[c][s] = v;
+-            const float ss = warp_sum(__fmul_rn(v, v));
+-            if ((threadIdx.x & 31) == 0) red[c][warp][s] = ss;
+-        }
+-    }
+-    __syncthreads();
+-    if (threadIdx.x < S) {
+-        float all = 0.0f;
+-        for (int c = 0; c < NC; ++c) {
+-            float total = 0.0f;
+-            for (int w = 0; w < 8; ++w) total = __fadd_rn(total, red[c][w][threadIdx.x]);
+-            PSS[(static_cast<long long>(r) * NC + c) * S + threadIdx.x] = total;
+-            all = __fadd_rn(all, total);
+-        }
+-        rinv[threadIdx.x] = tf_common::rms_scale(all, D, eps);
+-    }
+-    __syncthreads();
+-#pragma unroll
+-    for (int c = 0; c < NC; ++c)
+-#pragma unroll
+-        for (int s = 0; s < S; ++s) {
+-            const int col = s * D + c * 256 + threadIdx.x;
+-            NORM[static_cast<long long>(r) * S * D + col] =
+-                __float2bfloat16_rn(__fmul_rn(__fmul_rn(hv[c][s], rinv[s]), SCALE[col]));
+-        }
+-}
+-
+-// Column slices and streams come from flashnext_shape.cuh: 10 slices for Flash Next, 8 for Qwen4-35B-A3B.
+-extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm0(const __nv_bfloat16* H, float* PSS, const float* SCALE, __nv_bfloat16* NORM, float eps) { flashnext_pdl::enter();
+-    hc_writeback_norm<0, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, nullptr, PSS, nullptr, nullptr, nullptr, nullptr, SCALE, NORM, 0, eps, 0, 1, 1);
+-}
+-
+-extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm_moe(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS, const __nv_bfloat16* INJ,
+-    const float* Y, const float* WTS, const float* SCALE, __nv_bfloat16* NORM, float eps, int TOPK, int SLOTS) { flashnext_pdl::enter();
+-    hc_writeback_norm<2, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, nullptr, INJ, Y, WTS, SCALE, NORM, 0, eps, TOPK, SLOTS, 1);
+-}
+-
+-extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm_slices(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS, const float* BR,
+-    const __nv_bfloat16* INJ, long long RS, const float* SCALE, __nv_bfloat16* NORM, float eps, int WORLD) { flashnext_pdl::enter();
+-    hc_writeback_norm<4, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, BR, INJ, nullptr, nullptr, SCALE, NORM, RS, eps, 0, 1, WORLD);
+-}
++#include "flashnext_hc_norm.cuh"
+ 
+ // qmm._qmm_hcdown, block (16 rows, 64 columns, K slice): the slice's normed rows times the down rows, fp32 to PART.
+ extern "C" __global__ void __launch_bounds__(128) fn_hc_down(const __nv_bfloat16* H, const float* PSS,
+diff --git a/zig/kernels/cuda/flashnext_hc_norm.cuh b/zig/kernels/cuda/flashnext_hc_norm.cuh
+new file mode 100644
+index 000000000..4355bc25f
+--- /dev/null
++++ b/zig/kernels/cuda/flashnext_hc_norm.cuh
+@@ -0,0 +1,93 @@
++// Flash Next's writeback with fn_hc_normalize in one block a row, included in place by flashnext_hc.cu.
++#pragma once
++
++// hc_writeback<MODE> then fn_hc_normalize in one block a row, slices summed and added in their order: the same bits.
++template <int MODE, int NC, int S>
++__device__ __forceinline__ void hc_writeback_norm(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* __restrict__ PSS,
++                                                  const float* __restrict__ BR, const __nv_bfloat16* __restrict__ INJ,
++                                                  const float* __restrict__ Y, const float* __restrict__ WTS,
++                                                  const float* __restrict__ SCALE, __nv_bfloat16* __restrict__ NORM,
++                                                  long long RS, float eps, int TOPK, int SLOTS, int WORLD) {
++    constexpr int D = NC * 256;
++    __shared__ float red[NC][8][S];
++    __shared__ float rinv[S];
++    const int r = blockIdx.x, warp = threadIdx.x >> 5;
++    float hv[NC][S];
++#pragma unroll
++    for (int c = 0; c < NC; ++c) {
++        const int d = c * 256 + threadIdx.x;
++        float branch = 0.0f;
++        if constexpr (MODE == 4) {
++            float acc = BR[static_cast<long long>(r) * D + d];
++            if (WORLD == 0) acc = __fadd_rn(acc, 0.0f);  // one reduced slice: the old zero slice's add, in a register
++            for (int k = 1; k < WORLD; ++k) acc = __fadd_rn(acc, BR[k * RS + static_cast<long long>(r) * D + d]);
++            branch = rbf(acc);
++        } else if constexpr (MODE == 2) {
++            float acc = 0.0f;
++            for (int k = 0; k <= TOPK; ++k) {
++                const long long at = static_cast<long long>(r) * SLOTS + k;
++                acc = __fmaf_rn(Y[at * D + d], WTS[at], acc);
++            }
++            branch = rbf(acc);
++        } else if constexpr (MODE == 3) {  // MODE 2, the last slot's fp32 row read from BR (the shared expert's output)
++            float acc = 0.0f;
++            for (int k = 0; k <= TOPK; ++k) {
++                const long long at = static_cast<long long>(r) * SLOTS + k;
++                acc = __fmaf_rn(k == TOPK ? BR[(long long)r * D + d] : Y[at * D + d], WTS[at], acc);
++            }
++            branch = rbf(acc);
++        }
++#pragma unroll
++        for (int s = 0; s < S; ++s) {
++            const long long at = static_cast<long long>(r) * S * D + static_cast<long long>(s) * D + d;
++            float v = bf(H[at]);
++            if constexpr (MODE != 0) {
++                v = rbf(__fmaf_rn(branch, bf(INJ[r * S + s]), v));
++                HOUT[at] = __float2bfloat16_rn(v);
++            }
++            hv[c][s] = v;
++            const float ss = warp_sum(__fmul_rn(v, v));
++            if ((threadIdx.x & 31) == 0) red[c][warp][s] = ss;
++        }
++    }
++    __syncthreads();
++    if (threadIdx.x < S) {
++        float all = 0.0f;
++        for (int c = 0; c < NC; ++c) {
++            float total = 0.0f;
++            for (int w = 0; w < 8; ++w) total = __fadd_rn(total, red[c][w][threadIdx.x]);
++            PSS[(static_cast<long long>(r) * NC + c) * S + threadIdx.x] = total;
++            all = __fadd_rn(all, total);
++        }
++        rinv[threadIdx.x] = tf_common::rms_scale(all, D, eps);
++    }
++    __syncthreads();
++#pragma unroll
++    for (int c = 0; c < NC; ++c)
++#pragma unroll
++        for (int s = 0; s < S; ++s) {
++            const int col = s * D + c * 256 + threadIdx.x;
++            NORM[static_cast<long long>(r) * S * D + col] =
++                __float2bfloat16_rn(__fmul_rn(__fmul_rn(hv[c][s], rinv[s]), SCALE[col]));
++        }
++}
++
++// Column slices and streams come from flashnext_shape.cuh: 10 slices for Flash Next, 8 for Qwen4-35B-A3B.
++extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm0(const __nv_bfloat16* H, float* PSS, const float* SCALE, __nv_bfloat16* NORM, float eps) { flashnext_pdl::enter();
++    hc_writeback_norm<0, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, nullptr, PSS, nullptr, nullptr, nullptr, nullptr, SCALE, NORM, 0, eps, 0, 1, 1);
++}
++
++extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm_moe(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS, const __nv_bfloat16* INJ,
++    const float* Y, const float* WTS, const float* SCALE, __nv_bfloat16* NORM, float eps, int TOPK, int SLOTS) { flashnext_pdl::enter();
++    hc_writeback_norm<2, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, nullptr, INJ, Y, WTS, SCALE, NORM, 0, eps, TOPK, SLOTS, 1);
++}
++
++extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm_moe_sh(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS, const float* SHARED,
++    const __nv_bfloat16* INJ, const float* Y, const float* WTS, const float* SCALE, __nv_bfloat16* NORM, float eps, int TOPK, int SLOTS) { flashnext_pdl::enter();
++    hc_writeback_norm<3, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, SHARED, INJ, Y, WTS, SCALE, NORM, 0, eps, TOPK, SLOTS, 1);
++}
++
++extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_norm_slices(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS, const float* BR,
++    const __nv_bfloat16* INJ, long long RS, const float* SCALE, __nv_bfloat16* NORM, float eps, int WORLD) { flashnext_pdl::enter();
++    hc_writeback_norm<4, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, BR, INJ, nullptr, nullptr, SCALE, NORM, RS, eps, 0, 1, WORLD);
++}
+diff --git a/zig/src/core/contract/flashnext_tile_records.zig b/zig/src/core/contract/flashnext_tile_records.zig
+index 9145a20e0..e5c45b16f 100644
+--- a/zig/src/core/contract/flashnext_tile_records.zig
++++ b/zig/src/core/contract/flashnext_tile_records.zig
+@@ -31,6 +31,7 @@ pub const cuda = [_]CudaRecord{
+     .{ .launch = .{ .name = "flashnext_batch fn_gdn_lanes_shift", .symbol = "fn_gdn_lanes_shift", .image = "flashnext_batch", .threads = 256 }, .usage = .{ .{ .regs = 26, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 }, .{ .regs = 28, .static = 0, .bound = 0 }, .{ .regs = 24, .static = 0, .bound = 0 }, .{ .regs = 24, .static = 0, .bound = 0 } } },
+     .{ .launch = .{ .name = "flashnext_hc fn_hc_writeback_norm0", .symbol = "fn_hc_writeback_norm0", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 59, .static = 1296, .bound = 256 }, .{ .regs = 60, .static = 1296, .bound = 256 }, .{ .regs = 60, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 } } },
+     .{ .launch = .{ .name = "flashnext_hc fn_hc_writeback_norm_moe", .symbol = "fn_hc_writeback_norm_moe", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 }, .{ .regs = 62, .static = 1296, .bound = 256 } } },
++    .{ .launch = .{ .name = "flashnext_hc fn_hc_writeback_norm_moe_sh", .symbol = "fn_hc_writeback_norm_moe_sh", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 } } },
+     .{ .launch = .{ .name = "flashnext_hc fn_hc_writeback_norm_slices", .symbol = "fn_hc_writeback_norm_slices", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 }, .{ .regs = 64, .static = 1296, .bound = 256 } } },
+     .{ .launch = .{ .name = "prompt16 tf_prompt_bf16", .symbol = "tf_prompt_bf16", .image = "prompt16", .threads = 256, .dynamic = 98304, .opt_in = true }, .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
+     .{ .launch = .{ .name = "prompt16 tf_prompt_bf16_f32", .symbol = "tf_prompt_bf16_f32", .image = "prompt16", .threads = 256, .dynamic = 98304, .opt_in = true }, .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 61bed9b3f..e61515578 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -121,6 +121,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 prepared: bool = false,
+                 /// The pending write-back's branch sits in fp32 in moe_f32 (something added to it, or it is kept).
+                 pending_f32: bool = false,
++                shared_direct: bool = false, // the pending MoE write-back reads the shared expert's output in place (mode 3)
+                 /// stageWindow queued the pass's uploads (ids, positions, n-gram rows): it launches kernels.
+                 staged: bool = false,
+                 /// This round's lanes take their attention in one launch a kernel (batch_lanes).
+@@ -186,6 +187,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     }
+                     const y = s.y + r0 * s.slots * dims * 4;
+                     const wts = s.wts + r0 * s.slots * 4;
++                    if (self.shared_direct) return hc.writebackSharedDirect(self, r0, n);
+                     try self.tri.hcWriteback(h, h, pss, dummy, "*bf16", inj, y, "*fp32", wts, "*fp32", rs, n, dims, streams, 2, s.slots - 1, s.slots, 1);
+                 }
+ 
+@@ -422,7 +424,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     try self.copy(keep.moe_wts, s.wts, pairs * 4);
+                     const e = experts_n + 1;
+                     const plan: cuda.grouped.Plan = .{ .members = s.members, .items = s.items, .counts = s.counts, .rank = s.rank, .hist = s.hist };
+-                    if (lw.native_experts) |*native| return moe_native.run(self, native, n, pairs, plan);
++                    if (lw.native_experts) |*native| return hc.moeRunPromptAware(self, native, n, pairs, plan, keep);
++
+                     if (n >= 64) {
+                         // prompt rows on 64-pair factored tiles, expert_rows' bits
+                         try self.k.router.route(self.stream, s.picks, pairs, e, tk.fexp_tile, plan);
+@@ -482,6 +485,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     self.pending = null;
+                     self.pending_f32 = false;
+                     if (prof) |p| p.begin();
++                    self.shared_direct = false;
+                     // the gather writes the scratch's pinned rows, so the last pass's uploads must have read them first
+                     if (!self.prepared and !self.staged) try s.ready();
+                     const emb = s.hostEmb(n);
+@@ -574,3 +578,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+     };
+ }
++
++test {
++    // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
++}
+diff --git a/zig/src/families/flashnext/cuda_batch_hc.zig b/zig/src/families/flashnext/cuda_batch_hc.zig
+index 2345b409d..079094e4a 100644
+--- a/zig/src/families/flashnext/cuda_batch_hc.zig
++++ b/zig/src/families/flashnext/cuda_batch_hc.zig
+@@ -8,6 +8,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const parts = @import("cuda_batch_state.zig").NS(S);
+         const tiles = @import("cuda_tiles.zig").NS(S);
+ 
++        const knobs = @import("cuda_knobs.zig");
+         const dims = wt.dims;
+         const streams = wt.streams;
+         const wide = wt.wide;
+@@ -31,6 +32,24 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn promptFused(pass: anytype, hc_w: wt.HcW, n: usize) bool {
+             return pass.k.forms.readout_fused and pass.hooks.prompt and n >= tiles.fused_rows and tiles.nativeFused(hc_w);
+         }
++        /// The pending MoE write-back reading the shared expert's fp32 output in place: mode 3, no copy into y's slot.
++        pub fn writebackSharedDirect(pass: anytype, r0: usize, n: usize) !void {
++            const s = pass.s;
++            pass.shared_direct = false;
++            const h = s.h + r0 * wide * 2;
++            const pss = s.pss + r0 * pss_n * 4;
++            const inj = s.inj + r0 * streams * 2;
++            const y = s.y + r0 * s.slots * dims * 4;
++            const wts = s.wts + r0 * s.slots * 4;
++            return pass.tri.hcWriteback(h, h, pss, s.shared_out + r0 * dims * 4, "*fp32", inj, y, "*fp32", wts, "*fp32", pass.rows * dims, n, dims, streams, 3, s.slots - 1, s.slots, 1);
++        }
++
++        /// moe_native.run after taking the prompt rows' shared-direct decision: the write-back reads the output in place.
++        pub fn moeRunPromptAware(pass: anytype, native: anytype, n: usize, pairs: usize, plan: anytype, keep: anytype) !void {
++            if (pass.hooks.prompt and (knobs.sharedDirect() catch false) and (pass.hooks.logits == .none or pass.hooks.streams != 0) and
++                pass.hooks.moe_add == null and pass.m.pocket == null and keep.moe_branch == 0 and native.world == 1) pass.shared_direct = true;
++            return @import("cuda_moe_native.zig").NS(S).run(pass, native, n, pairs, plan);
++        }
+ 
+         /// The pass's pending writeback with hc_w's normalize in the same launch: the normed rows readoutNative reads.
+         pub fn writebackNorm(pass: anytype, hc_w: wt.HcW, r0: usize, n: usize) !void {
+@@ -50,6 +69,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             }
+             const y = s.y + r0 * s.slots * dims * 4;
+             const wts = s.wts + r0 * s.slots * 4;
++            if (pass.shared_direct) {
++                pass.shared_direct = false;
++                return pass.tri.hcWritebackNorm(h, h, pss, s.shared_out + r0 * dims * 4, inj, y, wts, scale, norm, eps, rs, n, dims, streams, 3, s.slots - 1, s.slots, 1);
++            }
+             try pass.tri.hcWritebackNorm(h, h, pss, dummy, inj, y, wts, scale, norm, eps, rs, n, dims, streams, 2, s.slots - 1, s.slots, 1);
+         }
+ 
+diff --git a/zig/src/families/flashnext/cuda_batch_side.zig b/zig/src/families/flashnext/cuda_batch_side.zig
+index 6393dcd5e..ccc9afc9e 100644
+--- a/zig/src/families/flashnext/cuda_batch_side.zig
++++ b/zig/src/families/flashnext/cuda_batch_side.zig
+@@ -63,12 +63,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn down(pass: anytype, st: cuda.Stream, input: u64, native: anytype, n: usize) !void {
+             const s = pass.s;
+             if (native.shared[2].native) |w| {
+-                if (w.n == dims and cuda.qmmf_shared.eligible(pass.k.native_lane, n, w, native.shared_width, s.slots * dims))
++                if (!pass.shared_direct and w.n == dims and cuda.qmmf_shared.eligible(pass.k.native_lane, n, w, native.shared_width, s.slots * dims))
+                     return pass.k.native_lane.matmulF32Strided(st, input, native.shared_width, n, w, s.y + (s.slots - 1) * dims * 4, s.slots * dims);
+             }
+             if (native.shared[2].affine8) |a8| if (a8.n != dims) return error.UnexpectedTensor;
+             const glue = pass.tri.own orelse return error.NativeGlueRequired;
+             try pass.k.projectionMatmul(st, input, native.shared_width, n, native.shared[2], s.shared_out, s.native_part, .f32);
++            // with the write-back reading it in place, the rows stay in shared_out and y's slot keeps its zeros
++            if (pass.shared_direct) return;
+             try glue.sharedScatter(st, s.shared_out, s.y, n, dims, s.slots);
+         }
+ 
+diff --git a/zig/src/families/flashnext/cuda_glue.zig b/zig/src/families/flashnext/cuda_glue.zig
+index 718d99d96..c0c2a47c0 100644
+--- a/zig/src/families/flashnext/cuda_glue.zig
++++ b/zig/src/families/flashnext/cuda_glue.zig
+@@ -38,10 +38,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const Fns = struct {
+             wb0: cuda.Function,
+             wb_moe: cuda.Function,
++            wb_moe_sh: cuda.Function,
+             wb_slices: cuda.Function,
+             // each writeback with fn_hc_normalize in one block a row (2560 columns, 4 streams): the same bits
+             wbn0: cuda.Function,
+             wbn_moe: cuda.Function,
++            wbn_moe_sh: cuda.Function,
+             wbn_slices: cuda.Function,
+             normalize: cuda.Function,
+             normalize_cols: cuda.Function, // fn_hc_normalize's bits over 256-column slices (dims a multiple of 256)
+@@ -142,9 +144,11 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 g.f = .{
+                     .wb0 = try g.hc.function("fn_hc_writeback0"),
+                     .wb_moe = try g.hc.function("fn_hc_writeback_moe"),
++                    .wb_moe_sh = try g.hc.function("fn_hc_writeback_moe_sh"),
+                     .wb_slices = try g.hc.function("fn_hc_writeback_slices"),
+                     .wbn0 = try g.hc.function("fn_hc_writeback_norm0"),
+                     .wbn_moe = try g.hc.function("fn_hc_writeback_norm_moe"),
++                    .wbn_moe_sh = try g.hc.function("fn_hc_writeback_norm_moe_sh"),
+                     .wbn_slices = try g.hc.function("fn_hc_writeback_norm_slices"),
+                     .normalize = try g.hc.function("fn_hc_normalize"),
+                     .normalize_cols = try g.hc.function("fn_hc_normalize_cols"),
+@@ -521,6 +525,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                         ints(&a, &.{ topk, slots });
+                         try g.go(g.f.wbn_moe, s, grid, 256, 0, &a);
+                     },
++                    3 => {
++                        // mode 2 with the shared expert's fp32 output (`branch`) as the last slot
++                        ptrs(&a, &.{ h, hout, pss, branch, inj, y, wts, scale, norm });
++                        a.add(eps);
++                        ints(&a, &.{ topk, slots });
++                        try g.go(g.f.wbn_moe_sh, s, grid, 256, 0, &a);
++                    },
+                     4 => {
+                         ptrs(&a, &.{ h, hout, pss, branch, inj });
+                         a.add(@as(i64, @intCast(rs)));
+@@ -549,6 +560,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                         ints(&a, &.{ dims, streams, topk, slots });
+                         try g.go(g.f.wb_moe, s, grid, 256, 0, &a);
+                     },
++                    3 => {
++                        // mode 2 with the shared expert's fp32 output (`branch`) as the last slot
++                        ptrs(&a, &.{ h, hout, pss, inj, y, wts, branch });
++                        ints(&a, &.{ dims, streams, topk, slots });
++                        try g.go(g.f.wb_moe_sh, s, grid, 256, 0, &a);
++                    },
+                     4 => {
+                         ptrs(&a, &.{ h, hout, pss, branch, inj });
+                         a.add(@as(i64, @intCast(rs)));
+diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
+index b39182df6..635114dd2 100644
+--- a/zig/src/families/flashnext/cuda_knobs.zig
++++ b/zig/src/families/flashnext/cuda_knobs.zig
+@@ -51,7 +51,17 @@ pub fn mx128MinN() sys.environment.Error!usize {
+     return sys.environment.read(usize, "TF_FLASHNEXT_PROMPT_MX128", 0);
+ }
+ 
+-/// TF_FLASHNEXT_PROMPT_GEMM2=1: the MX128 prompt tile runs with two pipeline stages and two blocks an SM, same bits.
++/// TF_FLASHNEXT_HEAD_PIECE: the rows a prompt chunk MTP head pass takes at most (256, the decode piece).
++pub fn headPiece() sys.environment.Error!usize {
++    return sys.environment.read(usize, "TF_FLASHNEXT_HEAD_PIECE", 256);
++}
++
++/// TF_FLASHNEXT_PROMPT_SHARED_DIRECT=1: the MoE write-back reads the shared expert fp32 output in place.
++pub fn sharedDirect() sys.environment.Error!bool {
++    return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", false);
++}
++
++/// TF_FLASHNEXT_PROMPT_GEMM2=1: the relaxed prompt tile runs two stages and two blocks an SM, same arithmetic and bits.
+ pub fn promptGemm2() sys.environment.Error!bool {
+     return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
+ }
+diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
+index 6530d7e90..1a93d4b4c 100644
+--- a/zig/src/families/flashnext/cuda_mtp_ops.zig
++++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
+@@ -47,7 +47,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const proj_bytes = mtp.proj_bytes;
+         const fc_sk = mtp.fc_sk;
+         const piece_rows = mtp.piece_rows;
+-        const pss_n = mtp.pss_n;
++        const knobs = @import("cuda_knobs.zig");
+         /// Streams one batched head pass drafts for at most.
+         pub const max_lanes: usize = 16;
+         const Head = mtp.Head;
+@@ -143,7 +143,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     const last = stop == ids.len;
+                     try o.forwardMain(seq, ids[at..stop], .{ .logits = if (last) .last else .none, .streams = d.streams.ptr, .prompt = true, .marks = marks });
+                     const head_to = @min(stop, ids.len - 1);
+-                    if (head_to > at) try o.forwardPrefill(d, ids[at + 1 .. head_to + 1], d.streams.ptr);
++                    if (head_to > at) try o.forwardHeadImpl(d, ids[at + 1 .. head_to + 1], d.streams.ptr, false, mtp.prefillLean(), try knobs.headPiece());
+                     if (last) d.prompt_last = d.streams.ptr + (stop - 1 - at) * wide * 2;
+                 }
+ 
+@@ -160,26 +160,36 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+                 /// A prompt head: scores and the last proposal row are unread; the opt-in keeps only its caches.
+                 fn forwardPrefill(o: Self, d: *Draft, next: []const u32, rows: u64) !void {
+-                    return o.forwardHeadImpl(d, next, rows, false, mtp.prefillLean());
++                    return o.forwardHeadImpl(d, next, rows, false, mtp.prefillLean(), piece_rows);
+                 }
+                 /// The head over `next.len` rows of streams: cache, out, scores.
+                 pub fn forwardHead(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool) !void {
+-                    return o.forwardHeadImpl(d, next, rows, scores, false);
++                    return o.forwardHeadImpl(d, next, rows, scores, false, piece_rows);
+                 }
+ 
+-                fn forwardHeadImpl(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, lean: bool) !void {
++                /// forwardHead taking at most `piece_req` rows a pass (the engine's chunk's half at most).
++                pub fn forwardHeadPieces(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, piece_req: usize) !void {
++                    return o.forwardHeadImpl(d, next, rows, scores, false, piece_req);
++                }
++
++                fn forwardHeadImpl(o: Self, d: *Draft, next: []const u32, rows: u64, scores: bool, lean: bool, piece_req: usize) !void {
+                     std.debug.assert(!lean or !scores);
+                     const e = o.e;
++                    // never past half the engine's chunk: the pass's scratch is the chunk's and must not grow for the head;
++                    // the fit is cuda_scratch_sizes.zig's partRows, held by the "fc_h lane fits part" host test.
++                    const piece_max = @min(if (piece_req == 0) piece_rows else piece_req, @max(piece_rows, e.chunk / 2));
+                     const tri = o.tri;
+                     const h = o.h;
+                     if (next.len == 0) return;
+                     if (d.len + next.len > d.cap) return error.PromptTooLong;
+-                    const want = if (lean) plan.reservePrefillRows(next.len) else plan.reserveRows(next.len);
++                    const want = if (lean) plan.reservePrefillRows(next.len) else @max(@as(usize, 32), 2 * @min(next.len, piece_max));
+                     const s = try e.reserve(want);
++                    // half the pass's cap at most: partRows holds the fc_h lane's two streams x piece fp32 slices exactly
++                    // (the lean prefill piece is upstream's own plan.prefillPiece)
+                     const piece = if (lean)
+                         plan.prefillPiece(s.cap)
+                     else
+-                        @max(@as(usize, 1), @min(piece_rows, s.cap / 2));
++                        @max(@as(usize, 1), @min(piece_max, s.cap / 2));
+                     // the engine's block scores, for rows past 2,048 keys of the head's cache
+                     const score_rows = if (lean) 0 else try e.reserveScores(d.cap, piece);
+                     var p: batch.Pass(Tri) = .{
+diff --git a/zig/src/families/flashnext/cuda_mtp_pieces.zig b/zig/src/families/flashnext/cuda_mtp_pieces.zig
+index 72499ac9b..2fccdfa32 100644
+--- a/zig/src/families/flashnext/cuda_mtp_pieces.zig
++++ b/zig/src/families/flashnext/cuda_mtp_pieces.zig
+@@ -6,6 +6,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const std = @import("std");
+         const wt = @import("cuda_prompt_wt.zig").NS(S);
+         const mtp = @import("cuda_mtp.zig").NS(S);
++        const sizes = @import("cuda_scratch_sizes.zig").NS(S);
+         const window_graph = @import("cuda_window_graph.zig").NS(S);
+ 
+         const dims = wt.dims;
+diff --git a/zig/src/families/flashnext/cuda_scratch_sizes.zig b/zig/src/families/flashnext/cuda_scratch_sizes.zig
+index b3689b811..f1e098a30 100644
+--- a/zig/src/families/flashnext/cuda_scratch_sizes.zig
++++ b/zig/src/families/flashnext/cuda_scratch_sizes.zig
+@@ -68,9 +68,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         /// The head's fc_h lane: streams * rows fp32 plus the zero slice.
+         fn headRows(cap: usize) usize {
+-            return 2 * streams * @min(cap, mtp.piece_rows);
++            // upstream's pieces are mtp.piece_rows; TF_FLASHNEXT_HEAD_PIECE (0008) asks for up to head_piece_max, never past cap / 2
++            return 2 * streams * @max(@min(cap, mtp.piece_rows), @min(cap / 2, head_piece_max));
+         }
+ 
++        /// The widest TF_FLASHNEXT_HEAD_PIECE the part scratch holds, refused above it at read (cuda_knobs.zig). 1536 is the served
++        /// value (dev.env's TF_FLASHNEXT_HEAD_PIECE, receipt docs/receipts/ProseDraft/out.fetched/out/B0a/env.txt) and half the 3,072-row
++        /// prompt chunk the engine runs; the 8,607-token resume it fixed is work/SeriesFix/RESULT.md.
++        pub const head_piece_max: usize = 1536;
++
+         /// The block scores' row stride for a cache of `cap` tokens.
+         pub fn scoreStride(cap: usize) usize {
+             return ((cap + wt.index_ratio - 1) / wt.index_ratio + 15) / 16 * 16;
+diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
+index 44a3d970c..bd6ddd0e0 100644
+--- a/zig/src/families/flashnext/cuda_split_lane_test.zig
++++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
+@@ -281,6 +281,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             for (&r.k.native_lane.shared_down) |*f| f.* = .{ .d = &r.d, .handle = @ptrFromInt(strided_id) };
+             const Self = struct {
+                 k: *parts.Kernels,
++                shared_direct: bool = false,
+                 s: *parts.Scratch,
+                 m: parts.Model,
+                 stream: cuda.Stream,
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 1f6ae814c..9b316250b 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -147,6 +147,8 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_PROMPT_SYNC", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size column count (default 0: the exact kernels; N or more takes the relaxed prompt tile)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_GEMM2", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
++    .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the decode rounds' piece)" },
++    .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+     // Qwen 3.5 CUDA and HIP settings, read through this table:
+     .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
+     .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 45b7e9830..9941dba18 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -611,6 +611,9 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "1024", .n = 1024 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_GEMM2", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "1024", .n = 1024 },
++    .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "0", .n = 0 },
+ } ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.
+diff --git a/zig/tests/cuda/contract_flashnext_more.zig b/zig/tests/cuda/contract_flashnext_more.zig
+index 489aaa53b..5761b2b7b 100644
+--- a/zig/tests/cuda/contract_flashnext_more.zig
++++ b/zig/tests/cuda/contract_flashnext_more.zig
+@@ -25,7 +25,7 @@ pub const Set = struct {
+     lanes_fns: lanes_k.Fns,
+     lanes: [4]lanes_k.Lanes,
+     glue: flash.Glue,
+-    wbnorm: [3]wbnorm_k.WbNorm,
++    wbnorm: [4]wbnorm_k.WbNorm,
+     mtp: cuda.Module,
+     hcn: *hcn_k.Set,
+     topk: topk_k.TopK,
+diff --git a/zig/tests/cuda/contract_flashnext_wbnorm.zig b/zig/tests/cuda/contract_flashnext_wbnorm.zig
+index 5b0b24854..8c501748f 100644
+--- a/zig/tests/cuda/contract_flashnext_wbnorm.zig
++++ b/zig/tests/cuda/contract_flashnext_wbnorm.zig
+@@ -8,7 +8,7 @@ const rig_ = @import("contract_rig.zig");
+ const c = core.contract.spec;
+ const g = core.contract.gates;
+ 
+-pub const Mode = enum { sums, moe, slices };
++pub const Mode = enum { sums, moe, slices, moe_sh };
+ 
+ const dims = 2560;
+ const streams = 4;
+@@ -22,18 +22,19 @@ fn noSums(_: c.Shape) usize {
+ }
+ 
+ pub fn spec(mode: Mode) c.Spec {
+-    const rule = "the written rows, their 256-column square sums and the normalized rows bit-equal to the two launches";
++    const rule = if (mode == .moe_sh) "the written rows, their 256-column square sums and the normalized rows bit-equal to mode 2's fused launch with the shared row in the last slot" else "the written rows, their 256-column square sums and the normalized rows bit-equal to the two launches";
+     return .{
+         .name = switch (mode) {
+             .sums => "cuda flashnext fn_hc_writeback_norm0 (square sums, then normalize)",
+             .moe => "cuda flashnext fn_hc_writeback_norm_moe (MoE slots written back, then normalize)",
+             .slices => "cuda flashnext fn_hc_writeback_norm_slices (K slices written back, then normalize)",
++            .moe_sh => "cuda flashnext fn_hc_writeback_norm_moe_sh (shared row in the last slot, then normalize)",
+         },
+         .accum = .none,
+         .depth = noSums,
+         .out = .raw,
+         .nan = .{ .stated = rule },
+-        .replaces = "fn_hc_writeback0 / _moe / _slices, then fn_hc_normalize",
++        .replaces = if (mode == .moe_sh) "fn_hc_writeback_norm_moe (mode 2) on the same inputs, the shared row in the last slot" else "fn_hc_writeback0 / _moe / _slices, then fn_hc_normalize",
+         .served = &.{ .{ .rows = 1, .n = dims, .k = 1 }, .{ .rows = 17, .n = dims, .k = 2 }, .{ .rows = 300, .n = dims, .k = 3 } },
+     };
+ }
+@@ -71,6 +72,7 @@ pub const WbNorm = struct {
+             .sums => 0,
+             .moe => 2,
+             .slices => 4,
++            .moe_sh => 3,
+         };
+     }
+ 
+@@ -102,6 +104,10 @@ pub const WbNorm = struct {
+         const scale = try a.alloc(f32, wide);
+         defer a.free(scale);
+         for (scale) |*x| x.* = 0.5 + r.float(f32);
++        // mode 3 reads the shared expert's fp32 row where mode 2 reads the last slot: the copy fn_shared_scatter makes
++        if (self.mode == .moe_sh) for (0..m) |row| {
++            @memcpy(y[(row * slots + slots - 1) * dims ..][0..dims], br[row * dims ..][0..dims]);
++        };
+         if (fill == .nonfinite) for (0..m) |row| {
+             h[row * wide + (row % streams) * dims + 3] = switch (row % 4) {
+                 0 => 0x7fc1,
+@@ -140,6 +146,11 @@ pub const WbNorm = struct {
+     fn theirs(self: *WbNorm, o: []const u64) !void {
+         const p = self.split(o);
+         const m = self.shape.rows;
++        if (self.mode == .moe_sh) {
++            // the same fused launch in mode 2, its last slot holding the row mode 3 reads
++            try self.glue.hcWritebackNorm(self.rig.s, self.ins[0], p.hout, p.pss, self.ins[4], self.ins[1], self.ins[2], self.ins[3], self.ins[5], p.norm, eps, m * dims, m, dims, streams, 2, slots - 1, slots, self.shape.k);
++            return;
++        }
+         try self.glue.hcWriteback(self.rig.s, self.ins[0], p.hout, p.pss, self.ins[4], self.ins[1], self.ins[2], self.ins[3], m * dims, m, dims, streams, self.modeNumber(), slots - 1, slots, if (self.shape.k == 0) 2 else self.shape.k);
+         try self.glue.hcNormalize(self.rig.s, if (self.mode == .sums) self.ins[0] else p.hout, p.pss, self.ins[5], p.norm, eps, m, dims, streams);
+     }
+@@ -149,7 +160,7 @@ pub const WbNorm = struct {
+         try self.rig.s.synchronize();
+     }
+ 
+-    /// The scratch the two launches write: the outputs' layout back to back, poisoned like them (0xff).
++    /// The scratch the replaced route writes: the outputs' layout back to back, poisoned like them (0xff).
+     fn baseline(self: *WbNorm) ![]const u8 {
+         var at = self.base;
+         var o: [3]u64 = undefined;
+@@ -172,14 +183,14 @@ pub const WbNorm = struct {
+         return self.baseline();
+     }
+ 
+-    /// Gate 1's stated rule: the outputs on the planted inputs equal the two launches' bytes.
++    /// Gate 1's stated rule: the outputs on the planted inputs equal the replaced route's bytes.
+     pub fn check(self: *WbNorm, gate: g.Gate) !?[]const u8 {
+         _ = gate;
+         self.seen.clearRetainingCapacity();
+         try self.seen.appendSlice(self.rig.gpu.gpa, try self.rig.outputBytes());
+         const want = try self.baseline();
+         if (std.mem.eql(u8, self.seen.items, want)) return null;
+-        return try std.fmt.bufPrint(&self.msg, "bytes differ from the two launches' from byte {d}", .{std.mem.indexOfDiff(u8, self.seen.items, want).?});
++        return try std.fmt.bufPrint(&self.msg, "bytes differ from the expected output from byte {d}", .{std.mem.indexOfDiff(u8, self.seen.items, want).?});
+     }
+ 
+     pub fn count(self: *WbNorm) usize {

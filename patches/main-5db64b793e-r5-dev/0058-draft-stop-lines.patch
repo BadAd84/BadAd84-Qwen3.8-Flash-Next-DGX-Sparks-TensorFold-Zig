@@ -1,0 +1,726 @@
+diff --git a/docs/environment-names.md b/docs/environment-names.md
+index 5c2223407..582bf5d6a 100644
+--- a/docs/environment-names.md
++++ b/docs/environment-names.md
+@@ -597,7 +597,10 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TF_FLASHNEXT_DEPTH_LOG` | release, tool, test | logs |
+ | `TF_FLASHNEXT_DRAFTS` | release, tool, test | other |
+ | `TF_FLASHNEXT_DRAFTS_GREEDY` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_CONTINUE` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_DEPTH_SHARED` | release, tool, test | other |
+ | `TF_FLASHNEXT_DRAFT_HEAD` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_PROPOSE` | release, tool, test | other |
+ | `TF_FLASHNEXT_DUMP` | release, tool, test | loads |
+ | `TF_FLASHNEXT_FACT_ROWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_FIRST_EARLY` | release, tool, test | other |
+@@ -629,6 +632,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TF_FLASHNEXT_PENALTIES` | release, tool, test | other |
+ | `TF_FLASHNEXT_PLE_IO` | release, tool, test | other |
+ | `TF_FLASHNEXT_PREFILL_MTP_LEAN` | release, tool, test | other |
++| `TF_FLASHNEXT_PRODUCT_STREAMS` | release, tool, test | other |
+ | `TF_FLASHNEXT_PROFILE` | release, tool, test | logs |
+ | `TF_FLASHNEXT_ROUND_PROFILE` | release, tool, test | logs |
+ | `TF_FLASHNEXT_PROMPT` | release, tool, test | other |
+diff --git a/docs/environment.md b/docs/environment.md
+index 1cac056f9..7088ed533 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -413,6 +413,10 @@ stops the start with the variable, the supplied text and the accepted forms.
+ | `TF_FLASHNEXT_FACT_ROWS` | Exactly `0`, `64` or `128`; default 64. `128` uses the opt-in 128-pair items; `0` never takes the tiles; any other value stops the start |
+ | `TF_FLASHNEXT_KV_PAGE_TEST` | Whole page size the kernels take: whole blocks of the indexer's ratio up to the window; unset or blank leaves the plain caches |
+ | `TF_FLASHNEXT_CONFIDENCE` | Finite number, negative values included; default -0.4, the chain's own stop |
++| `TF_FLASHNEXT_DRAFT_PROPOSE` | Finite number above 0 and at most 1; unset or blank leaves the running product's one line at `-TF_FLASHNEXT_CONFIDENCE`. Set together with `TF_FLASHNEXT_DRAFT_CONTINUE`, it is the line a draft is proposed at: a draft goes while the running product is at least this, the first always. One of the pair without the other, or a propose line above the continue line, is refused at startup |
++| `TF_FLASHNEXT_DRAFT_CONTINUE` | Finite number above 0 and at most 1; unset or blank leaves the one line. Set with `TF_FLASHNEXT_DRAFT_PROPOSE` at or below it, the head runs another level only while the running product is at least this, so a chain stops at the draft whose product falls under it |
++| `TF_FLASHNEXT_DRAFT_DEPTH_SHARED` | Whole draft count from 0 to the native size maximum; default 0, no cap. Above 0, a round's chains are at most this while two or more streams draft in one call, and a lone stream keeps its own depth |
++| `TF_FLASHNEXT_PRODUCT_STREAMS` | Whole stream count from 0 to the native size maximum; default the native maximum, so the running product applies at every width. At or below this many live streams the product rule stands; above it the per-draft rule at 0.5 takes over. A non-negative `TF_FLASHNEXT_CONFIDENCE` is already a per-draft rule and never switches |
+ | `TF_FLASHNEXT_PROMPT` | Exactly `rows` for the rows path; unset or blank keeps the plain path |
+ | `TF_FLASHNEXT_DRAFT_HEAD` | Exactly `bf16` or `affine4`; unset or blank is `affine4`, a bf16 language head's draft rows held as 4-bit affine groups of 32. `bf16` keeps the rows as stored. Drafts only, so replies are unchanged |
+ | `FZ_BATCH_MTP_CHAIN` | Exactly `0` or `1`; `1` chains a batch's MTP drafts; default 0 |
+diff --git a/zig/src/families/flashnext/cuda_draft_stop.zig b/zig/src/families/flashnext/cuda_draft_stop.zig
+new file mode 100644
+index 000000000..e64bed26b
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_draft_stop.zig
+@@ -0,0 +1,174 @@
++//! Production 0020's drafting group on this engine: the running product's two stop lines, the shared depth cap and the
++//! width switch, as settings that default to today's one line, no cap and no switch.
++const std = @import("std");
++
++/// The shared depth cap while two or more streams draft in one call (TF_FLASHNEXT_DRAFT_DEPTH_SHARED): 0, off, so a
++/// round's chains keep their own depth. Production 0020 serves 7: a deep chain costs every stream in the shared step
++/// what one stream gains.
++pub const default_depth_shared: usize = 0;
++/// The width switch (TF_FLASHNEXT_PRODUCT_STREAMS): a running product applies while at most this many streams are
++/// live; above it the per-draft rule at `wide_confidence`. The default never switches, which is today's behaviour.
++/// Production's base serves 8.
++pub const default_product_streams: usize = std.math.maxInt(usize);
++/// The per-draft rule a running product gives way to above `product_streams` live streams: production's own constant
++/// (its `cuda_engine.zig` `wide_confidence = 0.5`, from its W6 served A/B: the product wins at one or two streams and
++/// loses prose at four and eight, where deeper chains cost rows). Not a setting: production has no knob for it either.
++pub const wide_confidence: f64 = 0.5;
++
++/// The three settings as the lane host carries them.
++pub const Knobs = struct {
++    /// the running product's split lines (both set; null: the one line at `-confidence`)
++    lines: ?[2]f64 = null,
++    /// the chain at most while two or more streams draft in one call (0: off)
++    depth_shared: usize = default_depth_shared,
++    /// a running product applies while at most this many streams are live (maxInt: the product always)
++    product_streams: usize = default_product_streams,
++};
++
++/// The chain's stop rule: the running product's one line at `c` (TF_FLASHNEXT_CONFIDENCE, negative), or a per-draft
++/// line at `c` (positive), plus the split lines `tp` / `tc` when both are set.
++pub const Stop = struct {
++    c: f64,
++    product: f64 = 1.0,
++    /// the running product's propose line (null: the one line at `-c`) and continue line
++    tp: ?f64 = null,
++    tc: f64 = 0,
++
++    /// Whether draft j (0-based) with probability `p` is proposed, and whether the chain may go on.
++    pub fn take(s: *Stop, j: usize, p: f64) struct { propose: bool, more: bool } {
++        if (s.c > 0) {
++            const low = p < s.c;
++            if (low and j > 0) return .{ .propose = false, .more = false };
++            return .{ .propose = true, .more = !low };
++        }
++        if (s.c < 0) {
++            s.product *= p;
++            if (s.tp) |tp| {
++                // the split lines: proposed down to tp, another level only while the product holds tc
++                if (j > 0 and s.product < tp) return .{ .propose = false, .more = false };
++                return .{ .propose = true, .more = s.product >= s.tc };
++            }
++            // below the line it ends the chain: no later product can reach it again
++            if (s.product < -s.c) return .{ .propose = j == 0, .more = false };
++        }
++        return .{ .propose = true, .more = true };
++    }
++};
++
++/// The engine's own rule: its line at `confidence` and, with the running product (confidence < 0), the split lines when
++/// both are set. A non-negative confidence is a per-draft rule, which has no running product for the lines to cut.
++pub fn engineRule(confidence: f64, knobs: Knobs) Stop {
++    const lines = if (confidence < 0) knobs.lines else null;
++    return .{ .c = confidence, .tp = if (lines) |l| l[0] else null, .tc = if (lines) |l| l[1] else 0 };
++}
++
++/// The rule a round of `width` streams drafts under: the engine's own, and above `product_streams` live streams the
++/// per-draft rule at `wide_confidence` instead of the running product (production 0020's `confidenceNow`: deep product
++/// chains cost rows at four and eight streams). A non-negative confidence never switches.
++pub fn roundRule(confidence: f64, knobs: Knobs, width: usize) Stop {
++    if (confidence >= 0 or width <= knobs.product_streams) return engineRule(confidence, knobs);
++    return .{ .c = wide_confidence };
++}
++
++/// The chain at most while two or more streams draft in one call; `maxInt`, no cap, otherwise.
++pub fn sharedCap(knobs: Knobs, width: usize) usize {
++    return if (width >= 2 and knobs.depth_shared > 0) knobs.depth_shared else std.math.maxInt(usize);
++}
++
++/// The running product's split lines from TF_FLASHNEXT_DRAFT_PROPOSE (a draft is proposed while the product is at
++/// least this) and TF_FLASHNEXT_DRAFT_CONTINUE (the head runs another level while it is at least this): null when
++/// neither is set, so the one line at `-confidence` stands. This is production 0020's `parseDraftLines`, with the
++/// numbers parsed by the table. Both set, `0 < propose <= continue <= 1`, they replace that line wherever the running
++/// product applies. One without the other, or a propose line above the continue line, is refused
++/// (`error.BadDraftLines`), never read as the one line: no chain would go on.
++pub fn parseLines(propose: ?f64, cont: ?f64) error{BadDraftLines}!?[2]f64 {
++    if (propose == null and cont == null) return null;
++    const tp = propose orelse return badLines("TF_FLASHNEXT_DRAFT_CONTINUE is set without TF_FLASHNEXT_DRAFT_PROPOSE (set both, or neither for one line)");
++    const tc = cont orelse return badLines("TF_FLASHNEXT_DRAFT_PROPOSE is set without TF_FLASHNEXT_DRAFT_CONTINUE (set both, or neither for one line)");
++    if (!(tp <= tc)) return badLines("TF_FLASHNEXT_DRAFT_PROPOSE is above TF_FLASHNEXT_DRAFT_CONTINUE: a draft would be proposed below the level the chain goes on at, so no chain would go on");
++    return .{ tp, tc };
++}
++
++fn badLines(comptime words: []const u8) error{BadDraftLines} {
++    std.log.warn("draft stop lines refused: " ++ words, .{});
++    return error.BadDraftLines;
++}
++
++test "draft stop lines: both or neither, and the propose line at or under the continue line" {
++    try std.testing.expectEqual(@as(?[2]f64, null), try parseLines(null, null));
++    try std.testing.expectEqual(@as(?[2]f64, .{ 0.05, 0.2 }), try parseLines(0.05, 0.2));
++    // equal lines are allowed: a draft is proposed exactly while another level runs
++    try std.testing.expectEqual(@as(?[2]f64, .{ 0.1, 0.1 }), try parseLines(0.1, 0.1));
++    try std.testing.expectError(error.BadDraftLines, parseLines(0.05, null));
++    try std.testing.expectError(error.BadDraftLines, parseLines(null, 0.2));
++    // propose above continue: no chain would ever go on
++    try std.testing.expectError(error.BadDraftLines, parseLines(0.3, 0.2));
++    try std.testing.expectError(error.BadDraftLines, parseLines(1, 0.99));
++}
++
++test "draft stop lines: proposals and depth for a probability chain, and the first draft always goes" {
++    // 0.05 / 0.20: proposed down to 0.05, another level only while the product holds 0.20
++    var two: Stop = .{ .c = -0.15, .tp = 0.05, .tc = 0.20 };
++    const a = two.take(0, 0.5); // 0.5: proposed, and 0.5 >= 0.20 so another level runs
++    try std.testing.expect(a.propose and a.more);
++    const b = two.take(1, 0.3); // 0.15: still proposed, but under 0.20 so the chain stops here
++    try std.testing.expect(b.propose and !b.more);
++    var three: Stop = .{ .c = -0.15, .tp = 0.05, .tc = 0.20 };
++    _ = three.take(0, 0.2); // 0.2
++    const c = three.take(1, 0.2); // 0.04: under the propose line, so not proposed and no further level
++    try std.testing.expect(!c.propose and !c.more);
++    // the first draft goes whatever its chance, but a first draft under the continue line ends the chain there
++    var first: Stop = .{ .c = -0.15, .tp = 0.05, .tc = 0.20 };
++    const d = first.take(0, 0.01);
++    try std.testing.expect(d.propose and !d.more);
++    // the one line, unchanged: -0.15, so a product under 0.15 ends the chain
++    var one: Stop = .{ .c = -0.15 };
++    try std.testing.expect(one.take(0, 0.9).more); // 0.9
++    try std.testing.expect(one.take(1, 0.5).propose); // 0.45
++    const low = one.take(2, 0.3); // 0.135
++    try std.testing.expect(!low.propose and !low.more);
++}
++
++test "draft stop lines: a non-negative confidence has no running product, so the lines do not cut it" {
++    const per = engineRule(0.6, .{ .lines = .{ 0.05, 0.2 } });
++    try std.testing.expectEqual(@as(f64, 0.6), per.c);
++    try std.testing.expectEqual(@as(?f64, null), per.tp);
++    const prod = engineRule(-0.15, .{ .lines = .{ 0.05, 0.2 } });
++    try std.testing.expectEqual(@as(f64, -0.15), prod.c);
++    try std.testing.expectEqual(@as(?f64, 0.05), prod.tp);
++    try std.testing.expectEqual(@as(f64, 0.2), prod.tc);
++    // unset lines keep the one line
++    try std.testing.expectEqual(@as(?f64, null), engineRule(-0.15, .{}).tp);
++}
++
++test "draft width switch: at one, two and eight streams the product rule holds until the switch" {
++    // production's base serves 8: the product applies up to and including eight live streams
++    const prod: Knobs = .{ .product_streams = 8 };
++    for ([_]usize{ 1, 2, 8 }) |width| {
++        const s = roundRule(-0.15, prod, width);
++        try std.testing.expectEqual(@as(f64, -0.15), s.c);
++        try std.testing.expectEqual(@as(?f64, null), s.tp);
++    }
++    // above eight the per-draft rule at production's 0.5 takes over, with no running product
++    try std.testing.expectEqual(@as(f64, 0.5), roundRule(-0.15, prod, 9).c);
++    // the engine's default never switches: today's behaviour at every width
++    for ([_]usize{ 1, 2, 8, 9, 64 }) |width| try std.testing.expectEqual(@as(f64, -0.15), roundRule(-0.15, .{}, width).c);
++    // a switch at 2 is production's own base default, and a non-negative confidence never switches
++    const two: Knobs = .{ .product_streams = 2 };
++    try std.testing.expectEqual(@as(f64, -0.15), roundRule(-0.15, two, 2).c);
++    try std.testing.expectEqual(@as(f64, 0.5), roundRule(-0.15, two, 3).c);
++    try std.testing.expectEqual(@as(f64, 0.6), roundRule(0.6, two, 8).c);
++    // the split lines ride with the product rule, and the wide rule has none
++    const lines: Knobs = .{ .product_streams = 8, .lines = .{ 0.05, 0.2 } };
++    try std.testing.expectEqual(@as(?f64, 0.05), roundRule(-0.15, lines, 2).tp);
++    try std.testing.expectEqual(@as(?f64, null), roundRule(-0.15, lines, 9).tp);
++}
++
++test "draft shared depth cap: at one stream off, from two streams at the cap" {
++    // the default: no cap at any width
++    for ([_]usize{ 1, 2, 8 }) |width| try std.testing.expectEqual(std.math.maxInt(usize), sharedCap(.{}, width));
++    // production's served 7: a lone stream keeps its own depth, two or more take 7
++    const seven: Knobs = .{ .depth_shared = 7 };
++    try std.testing.expectEqual(std.math.maxInt(usize), sharedCap(seven, 1));
++    for ([_]usize{ 2, 3, 8, 9 }) |width| try std.testing.expectEqual(@as(usize, 7), sharedCap(seven, width));
++}
+diff --git a/zig/src/families/flashnext/cuda_lane_costs.zig b/zig/src/families/flashnext/cuda_lane_costs.zig
+index 66532f46a..8e682c874 100644
+--- a/zig/src/families/flashnext/cuda_lane_costs.zig
++++ b/zig/src/families/flashnext/cuda_lane_costs.zig
+@@ -369,7 +369,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     const next = s.ids[s.prefix .. s.prefix + 2];
+                     const input = s.d0.streams.ptr + chainedBase(s.prefix) * wt.wide * 2;
+                     const start = nowNs(s.e.io);
+-                    try s.o.draft(&s.d0, next, input, s.prefix + 1, count, null, 0, &s.chain, null);
++                    try s.o.draft(&s.d0, next, input, s.prefix + 1, count, null, .{ .c = 0 }, &s.chain, null);
+                     return syncMs(s.e.io, s.e.stream, start);
+                 }
+ 
+diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
+index e56dd1acd..eb55a89ee 100644
+--- a/zig/src/families/flashnext/cuda_lanes.zig
++++ b/zig/src/families/flashnext/cuda_lanes.zig
+@@ -182,6 +182,9 @@ pub fn Namespace(comptime S: flashnext_geom.Shape, comptime Tri: type) type {
+             depth: usize = mtp.default_depth,
+             depth_greedy: usize = mtp.default_depth_greedy,
+             confidence: f64 = mtp.default_confidence,
++            /// production 0020's drafting group: the running product's split lines, the shared depth cap and the width
++            /// switch (cuda_draft_stop.zig; defaults: one line, no cap, the product at every width)
++            draft_knobs: mtp.draft_stop.Knobs = .{},
+             /// A captured Triton set (TENSORFOLD_CUDA_KERNELS) for comparison, else null: our own glue.
+             set: ?cuda.aot.Set = null,
+             glue: Glue,
+@@ -548,8 +551,9 @@ pub fn Namespace(comptime S: flashnext_geom.Shape, comptime Tri: type) type {
+                     if (d.open) try self.ops().rollback(&l.seq, d, d.rows);
+                 }
+                 if (r.position != l.seq.fed + 1) return error.PositionMismatch;
+-                // the window's rows past the cache's room cannot run: fewer drafts there
+-                const count = @min(@min(r.depth, mtp.depthFor(r.stream.sampling, self.depth, rule.greedy)), l.seq.cap - l.seq.fed - 1);
++                // the window's rows past the cache's room cannot run: fewer drafts there, and the shared cap while
++                // two or more streams draft in this call (TF_FLASHNEXT_DRAFT_DEPTH_SHARED)
++                const count = @min(@min(@min(r.depth, mtp.depthFor(r.stream.sampling, self.depth, rule.greedy)), lanes_draft.capFor(self, requests.len)), l.seq.cap - l.seq.fed - 1);
+                 if (r.rows) |path| {
+                     for (path, 0..) |row, i| if (row != i) return error.TreesNotBuilt;
+                     if (r.follow.len < path.len) return error.PositionMismatch;
+diff --git a/zig/src/families/flashnext/cuda_lanes_draft.zig b/zig/src/families/flashnext/cuda_lanes_draft.zig
+index 56042f7ef..ad36d90b3 100644
+--- a/zig/src/families/flashnext/cuda_lanes_draft.zig
++++ b/zig/src/families/flashnext/cuda_lanes_draft.zig
+@@ -11,7 +11,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const ple_cache = @import("cuda_ple_cache.zig").NS(S);
+ 
+         /// One lane's draft with the decode read-ahead: the next token's rows are asked for as the head drafts (DRAFT_AHEAD=1).
+-        pub fn one(self: anytype, seq: anytype, d: anytype, next: []const u32, rows: u64, position: u64, count: usize, sm: ?mtp.Sampling, stop: f64, out: *mtp.Chain) !void {
++        pub fn one(self: anytype, seq: anytype, d: anytype, next: []const u32, rows: u64, position: u64, count: usize, sm: ?mtp.Sampling, stop: mtp.Stop, out: *mtp.Chain) !void {
+             var buf = ple_cache.Ahead.init(&self.engine.ngram);
+             const a: ?*ple_cache.Ahead = if (buf) |*b| b else null;
+             if (a) |x| {
+@@ -37,18 +37,38 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         var depth_calls: u64 = 0;
+         const max_hist = 17;
+ 
+-        /// A round's greedy chains: depth (main's 6 past `wideStreams()` drafting) and the configured stop.
+-        pub const Rule = struct { greedy: usize, greedy_stop: f64 };
++        /// A round's greedy chains: depth (main's 6 past `wideStreams()` drafting), the stop rule the round's streams draft
++        /// under, the round's width (streams drafting together) and the shared depth cap.
++        pub const Rule = struct {
++            greedy: usize,
++            /// the stop rule for this round's greedy streams (mtp.Stop: its line and, when set, its split lines)
++            stop: mtp.Stop,
++            /// the streams drafting in this call, for the width switch and the shared depth cap
++            width: usize,
++            /// the chain at most while two or more streams draft in one call (0: the round's own depth)
++            depth_shared: usize,
++        };
+ 
+         pub fn rule(self: anytype, width: usize) Rule {
+             const greedy = if (width <= wideStreams()) self.depth_greedy else @min(self.depth_greedy, mtp.default_depth);
+-            const stop = self.confidence;
+-            return .{ .greedy = greedy, .greedy_stop = stop };
++            return .{ .greedy = greedy, .stop = stopOf(self, width), .width = width, .depth_shared = self.draft_knobs.depth_shared };
+         }
+ 
+-        /// A chain's stop rule: a greedy stream's from the round, a sampled stream's always the engine's.
+-        pub fn stopFor(self: anytype, r: Rule, sm: ?mtp.Sampling) f64 {
+-            return if (mtp.isSampled(sm)) self.confidence else r.greedy_stop;
++        /// The stop rule a round of `width` streams drafts under: the engine's own line and split lines, and, above
++        /// `TF_FLASHNEXT_PRODUCT_STREAMS` streams, the per-draft rule at production's `wide_confidence` instead of the running
++        /// product (production 0020's `confidenceNow`: deep product chains cost rows at four and eight streams).
++        pub fn stopOf(self: anytype, width: usize) mtp.Stop {
++            return mtp.draft_stop.roundRule(self.confidence, self.draft_knobs, width);
++        }
++
++        /// A chain's stop rule: a greedy stream's from the round, a sampled stream's always the engine's own for that width.
++        pub fn stopFor(self: anytype, r: Rule, sm: ?mtp.Sampling) mtp.Stop {
++            return if (mtp.isSampled(sm)) stopOf(self, r.width) else r.stop;
++        }
++
++        /// The chain at most for a round's stream: the shared cap while two or more streams draft in one call, else no cap.
++        pub fn capFor(self: anytype, width: usize) usize {
++            return mtp.draft_stop.sharedCap(self.draft_knobs, width);
+         }
+ 
+         /// TF_FLASHNEXT_GREEDY_WIDE: the round width up to which greedy chains keep depth.
+@@ -69,7 +89,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var buf = ple_cache.Ahead.init(&self.engine.ngram);
+             const ahead: ?*ple_cache.Ahead = if (buf) |*b| b else null;
+             var sms: [mtp_ops.max_lanes]?mtp.Sampling = undefined;
+-            var stops: [mtp_ops.max_lanes]f64 = undefined;
++            var stops: [mtp_ops.max_lanes]mtp.Stop = undefined;
+             var outs: [mtp_ops.max_lanes]*mtp.Chain = undefined;
+             var which: [mtp_ops.max_lanes]usize = undefined;
+             var n: usize = 0;
+@@ -88,7 +108,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 }
+                 if (r.position != l.seq.fed + 1) return error.PositionMismatch;
+                 const room = l.seq.cap - l.seq.fed - 1;
+-                counts[n] = @min(@min(r.depth, mtp.depthFor(r.stream.sampling, self.depth, rl.greedy)), room);
++                counts[n] = @min(@min(@min(r.depth, mtp.depthFor(r.stream.sampling, self.depth, rl.greedy)), capFor(self, requests.len)), room);
+                 if (r.rows) |path| {
+                     nexts[n] = r.follow[0..path.len];
+                     rows[n] = d.streams.ptr;
+@@ -140,6 +160,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         test {
+             _ = @import("cuda_lanes_draft_test.zig").NS(S);
++            _ = @import("cuda_draft_stop.zig");
+         }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_lanes_draft_test.zig b/zig/src/families/flashnext/cuda_lanes_draft_test.zig
+index 85a3e7dfe..d87b8774f 100644
+--- a/zig/src/families/flashnext/cuda_lanes_draft_test.zig
++++ b/zig/src/families/flashnext/cuda_lanes_draft_test.zig
+@@ -2,18 +2,21 @@ const flashnext_geom = @import("cuda_shape.zig");
+ 
+ pub fn NS(comptime S: flashnext_geom.Shape) type {
+     return struct {
+-        //! Round draft rules: shared greedy chains keep configured confidence and go 6 deep in wide rounds.
++        //! Round draft rules: shared greedy chains keep configured confidence and go 6 deep in wide rounds, and production
++        //! 0020's drafting group (the running product's split lines, the shared depth cap, the width switch) reads off them.
+         const std = @import("std");
+         const t = std.testing;
+         const lanes = @import("lanes");
+         const draft = @import("cuda_lanes_draft.zig").NS(S);
+         const mtp = @import("cuda_mtp.zig").NS(S);
+ 
+-        /// The fields `rule` and `stopFor` read from the backend: its lanes by stream and its alone rules.
++        /// The fields `rule` and `stopFor` read from the backend: its lanes by stream, its alone rules and the port's three
++        /// settings (the split lines, the shared depth cap and the width switch).
+         const Fake = struct {
+             lanes: std.AutoHashMapUnmanaged(*lanes.Stream, void) = .empty,
+             depth_greedy: usize = mtp.default_depth_greedy,
+             confidence: f64 = mtp.default_confidence,
++            draft_knobs: mtp.draft_stop.Knobs = .{},
+         };
+ 
+         fn stream(finished: bool, paused: bool) lanes.Stream {
+@@ -31,20 +34,23 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var done = stream(true, false);
+             var held = stream(false, true);
+             try f.lanes.put(t.allocator, &a, {});
+-            try t.expectEqual(draft.Rule{ .greedy = 8, .greedy_stop = -0.4 }, draft.rule(&f, 1));
++            try t.expectEqual(@as(usize, 8), draft.rule(&f, 1).greedy);
++            try t.expectEqual(@as(f64, -0.4), draft.rule(&f, 1).stop.c);
+             // a finished stream not yet released and a paused one leave it alone
+             try f.lanes.put(t.allocator, &done, {});
+             try f.lanes.put(t.allocator, &held, {});
+-            try t.expectEqual(draft.Rule{ .greedy = 8, .greedy_stop = -0.4 }, draft.rule(&f, 1));
++            try t.expectEqual(@as(usize, 8), draft.rule(&f, 1).greedy);
++            try t.expectEqual(@as(f64, -0.4), draft.rule(&f, 1).stop.c);
+             // another open stream (decoding, or filling / resuming its prompt with no drafts asked)
+             try f.lanes.put(t.allocator, &b, {});
+-            try t.expectEqual(draft.Rule{ .greedy = 8, .greedy_stop = -0.4 }, draft.rule(&f, 1));
++            try t.expectEqual(@as(usize, 8), draft.rule(&f, 1).greedy);
+             try t.expectEqual(@as(usize, 8), draft.rule(&f, draft.default_wide).greedy);
+             try t.expectEqual(mtp.default_depth, draft.rule(&f, draft.default_wide + 1).greedy);
+             // a shallower greedy setting stays as set
+             f.depth_greedy = 4;
+             try t.expectEqual(@as(usize, 4), draft.rule(&f, 8).greedy);
+         }
++
+         test "draft rule: two open greedy lanes honour the configured confidence (#4803)" {
+             var f: Fake = .{ .confidence = -0.15 };
+             defer f.lanes.deinit(t.allocator);
+@@ -53,17 +59,41 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             try f.lanes.put(t.allocator, &a, {});
+             try f.lanes.put(t.allocator, &b, {});
+             const r = draft.rule(&f, 2);
+-            try t.expectEqual(@as(f64, -0.15), r.greedy_stop);
+-            try t.expectEqual(@as(f64, -0.15), draft.stopFor(&f, r, null));
+-            try t.expectEqual(@as(f64, -0.15), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 0 }));
++            try t.expectEqual(@as(f64, -0.15), r.stop.c);
++            try t.expectEqual(@as(f64, -0.15), draft.stopFor(&f, r, null).c);
++            try t.expectEqual(@as(f64, -0.15), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 0 }).c);
+         }
+ 
+         test "draft rule: a sampled stream keeps the engine's stop rule, a greedy one takes the round's" {
+             const f: Fake = .{};
+-            const r: draft.Rule = .{ .greedy = 8, .greedy_stop = 0.6 };
+-            try t.expectEqual(@as(f64, 0.6), draft.stopFor(&f, r, null));
+-            try t.expectEqual(@as(f64, 0.6), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 0 }));
+-            try t.expectEqual(@as(f64, -0.4), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 1 }));
++            const r: draft.Rule = .{ .greedy = 8, .stop = .{ .c = 0.6 }, .width = 2, .depth_shared = 0 };
++            try t.expectEqual(@as(f64, 0.6), draft.stopFor(&f, r, null).c);
++            try t.expectEqual(@as(f64, 0.6), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 0 }).c);
++            try t.expectEqual(@as(f64, -0.4), draft.stopFor(&f, r, .{ .seed = 1, .temperature = 1 }).c);
++        }
++
++        test "draft rule: the round carries the width, the stop and the cap the round loop reads" {
++            const f: Fake = .{ .confidence = -0.15, .draft_knobs = .{ .lines = .{ 0.05, 0.2 }, .depth_shared = 7, .product_streams = 8 } };
++            const r = draft.rule(&f, 2);
++            try t.expectEqual(@as(usize, 2), r.width);
++            try t.expectEqual(@as(usize, 7), r.depth_shared);
++            try t.expectEqual(@as(f64, -0.15), r.stop.c);
++            try t.expectEqual(@as(?f64, 0.05), r.stop.tp);
++            try t.expectEqual(@as(f64, 0.2), r.stop.tc);
++            try t.expectEqual(@as(usize, 7), draft.capFor(&f, 2));
++            // a lone stream: the round's rule still carries the lines, and no cap
++            const alone = draft.rule(&f, 1);
++            try t.expectEqual(std.math.maxInt(usize), draft.capFor(&f, 1));
++            try t.expectEqual(@as(?f64, 0.05), alone.stop.tp);
++            // a switch at 8: a round of nine streams drafts under the per-draft rule instead
++            try t.expectEqual(@as(f64, -0.15), draft.stopOf(&f, 8).c);
++            try t.expectEqual(@as(f64, 0.5), draft.stopOf(&f, 9).c);
++            // a sampled stream takes the engine's own rule for the round's width, split lines included below the switch
++            const sampled = draft.stopFor(&f, draft.rule(&f, 2), .{ .seed = 1, .temperature = 1 });
++            try t.expectEqual(@as(f64, -0.15), sampled.c);
++            try t.expectEqual(@as(?f64, 0.05), sampled.tp);
++            // and above the switch the round's per-draft rule, as production's confidenceNow gives every stream
++            try t.expectEqual(@as(f64, 0.5), draft.stopFor(&f, draft.rule(&f, 9), .{ .seed = 1, .temperature = 1 }).c);
+         }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
+index 14f3830dd..ec6619c5f 100644
+--- a/zig/src/families/flashnext/cuda_lanes_load.zig
++++ b/zig/src/families/flashnext/cuda_lanes_load.zig
+@@ -131,6 +131,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 const greedy = try @import("sys").environment.read(usize, "TF_FLASHNEXT_DRAFTS_GREEDY", mtp.default_depth_greedy);
+                 own.depth_greedy = @max(1, @min(mtp.max_chain, greedy));
+                 own.confidence = try @import("sys").environment.read(f64, "TF_FLASHNEXT_CONFIDENCE", mtp.default_confidence);
++                // production 0020's drafting group: the running product's split lines, the shared depth cap and the width switch
++                const env = @import("sys").environment;
++                const knobs = mtp.draft_stop;
++                own.draft_knobs = .{
++                    .lines = try knobs.parseLines(
++                        try env.read(?f64, "TF_FLASHNEXT_DRAFT_PROPOSE", null),
++                        try env.read(?f64, "TF_FLASHNEXT_DRAFT_CONTINUE", null),
++                    ),
++                    .depth_shared = try env.read(usize, "TF_FLASHNEXT_DRAFT_DEPTH_SHARED", knobs.default_depth_shared),
++                    .product_streams = try env.read(usize, "TF_FLASHNEXT_PRODUCT_STREAMS", knobs.default_product_streams),
++                };
++                if (own.draft_knobs.lines) |l| std.log.info("draft stop: a draft proposed while the running product is >= {d:.3}, another head level while it is >= {d:.3}", .{ l[0], l[1] });
++                if (own.draft_knobs.depth_shared > 0) std.log.info("drafts: at most {d} a stream while two or more streams draft together (TF_FLASHNEXT_DRAFT_DEPTH_SHARED)", .{own.draft_knobs.depth_shared});
+             }
+             errdefer if (own.dflash) |df| df.deinit();
+             errdefer if (own.head) |h| h.deinit();
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index f4d73ff97..062293c49 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -53,26 +53,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         /// The chain's stop rule (Stop): the running product of the drafts' probabilities.
+         pub const default_confidence: f64 = -0.4;
+ 
+-        /// TF_FLASHNEXT_CONFIDENCE: a later draft only at or above c, or while p >= -c.
+-        pub const Stop = struct {
+-            c: f64,
+-            product: f64 = 1.0,
+-
+-            /// Whether draft j (0-based) with probability `p` is proposed, and whether the chain may go on.
+-            pub fn take(s: *Stop, j: usize, p: f64) struct { propose: bool, more: bool } {
+-                if (s.c > 0) {
+-                    const low = p < s.c;
+-                    if (low and j > 0) return .{ .propose = false, .more = false };
+-                    return .{ .propose = true, .more = !low };
+-                }
+-                if (s.c < 0) {
+-                    s.product *= p;
+-                    // below the line it ends the chain: no later product can reach it again
+-                    if (s.product < -s.c) return .{ .propose = j == 0, .more = false };
+-                }
+-                return .{ .propose = true, .more = true };
+-            }
+-        };
++        /// The chain's stop rule, and production 0020's drafting group (the running product's split lines, the shared depth cap
++        /// and the width switch): cuda_draft_stop.zig, which carries their tests.
++        pub const Stop = @import("cuda_draft_stop.zig").Stop;
++        pub const draft_stop = @import("cuda_draft_stop.zig");
+ 
+         test "the stop rule: per draft above zero, the running product below it, every draft at zero" {
+             var per: Stop = .{ .c = 0.6 };
+diff --git a/zig/src/families/flashnext/cuda_mtp_check.zig b/zig/src/families/flashnext/cuda_mtp_check.zig
+index 022febc8b..aaa5be6a8 100644
+--- a/zig/src/families/flashnext/cuda_mtp_check.zig
++++ b/zig/src/families/flashnext/cuda_mtp_check.zig
+@@ -34,7 +34,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         };
+ 
+         /// Python mtp_decode over a prefilled sequence: `out` holds the first token; decode until `count` tokens.
+-        pub fn decode(comptime Tri: type, o: Ops(Tri), seq: *prompt.Seq, d: *Draft, out: *std.ArrayList(u32), count: usize, depth: usize, confidence: f64, sm: ?Sampling, stop: []const u32) !Stats {
++        pub fn decode(comptime Tri: type, o: Ops(Tri), seq: *prompt.Seq, d: *Draft, out: *std.ArrayList(u32), count: usize, depth: usize, rule: mtp.Stop, sm: ?Sampling, stop: []const u32) !Stats {
+             const gpa = o.e.gpa;
+             var st: Stats = .{};
+             var ch: Chain = .{};
+@@ -46,7 +46,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     return std.mem.indexOfScalar(u32, list, t) != null;
+                 }
+             }.f;
+-            try o.draft(d, out.items[out.items.len - 1 ..], d.prompt_last, seq.fed + 1, @min(depth, count - out.items.len), sm, confidence, &ch);
++            try o.draft(d, out.items[out.items.len - 1 ..], d.prompt_last, seq.fed + 1, @min(depth, count - out.items.len), sm, rule, &ch);
+             while (out.items.len < count and !isStop(stop, out.items[out.items.len - 1])) {
+                 ids[0] = out.items[out.items.len - 1];
+                 @memcpy(ids[1..][0..ch.n], ch.slice());
+@@ -69,7 +69,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 const take = @min(keep, count - out.items.len);
+                 try out.appendSlice(gpa, sampled[0..take]);
+                 if (out.items.len >= count or isStop(stop, out.items[out.items.len - 1])) break;
+-                try o.draft(d, sampled[0..keep], d.streams.ptr, seq.fed + 1, @min(depth, count - out.items.len), sm, confidence, &ch);
++                try o.draft(d, sampled[0..keep], d.streams.ptr, seq.fed + 1, @min(depth, count - out.items.len), sm, rule, &ch);
+             }
+             st.ms = @as(f64, @floatFromInt(std.Io.Clock.awake.now(o.e.io).toNanoseconds() - t0)) / 1e6;
+             return st;
+@@ -107,6 +107,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const o: Ops(Tri) = .{ .e = e, .tri = tri, .h = h };
+             const depth = try @import("sys").environment.read(usize, "TF_FLASHNEXT_DRAFTS", mtp.default_depth);
+             const confidence = try @import("sys").environment.read(f64, "TF_FLASHNEXT_CONFIDENCE", default_confidence);
++            // the check drafts under the engine's own rule, split lines included: the served chain, token for token
++            const lines = try mtp.draft_stop.parseLines(
++                try @import("sys").environment.read(?f64, "TF_FLASHNEXT_DRAFT_PROPOSE", null),
++                try @import("sys").environment.read(?f64, "TF_FLASHNEXT_DRAFT_CONTINUE", null),
++            );
++            const rule = mtp.draft_stop.engineRule(confidence, .{ .lines = lines });
+             const seed = try environment.value(?u64, "TF_FLASHNEXT_SEED", (environment.Process{}).get("TF_FLASHNEXT_SEED"), null);
+             const sm: ?Sampling = if (seed) |s| .{
+                 .seed = s,
+@@ -145,7 +151,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     try o.prefill(&seq, &d, ids);
+                     for (row, 0..) |*v, i| v.* = std.mem.readInt(u16, seq.logits[2 * i ..][0..2], .little);
+                     try got.append(gpa, try drawRow(gpa, row, null, seq.fed, sm));
+-                    const st = try decode(Tri, o, &seq, &d, &got, count, depth, confidence, sm, stop);
++                    const st = try decode(Tri, o, &seq, &d, &got, count, depth, rule, sm, stop);
+                     const equal = std.mem.eql(u32, ref.items, got.items);
+                     same = same and equal;
+                     const n_ref: f64 = @floatFromInt(ref.items.len - 1);
+diff --git a/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig b/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
+index 65d95232f..2b938ae41 100644
+--- a/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig
+@@ -71,7 +71,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             D.reductions = &reduced;
+             var first: mtp.Chain = .{};
+             var second: mtp.Chain = .{};
+-            try ops.draftMany(flow, &.{ &x, &y }, &.{ &.{11}, &.{12} }, &.{ 9, 10 }, &.{ 1, 1 }, &.{ 8, 8 }, &.{ null, null }, &.{ 0, 0 }, &.{ &first, &second }, null);
++            try ops.draftMany(flow, &.{ &x, &y }, &.{ &.{11}, &.{12} }, &.{ 9, 10 }, &.{ 1, 1 }, &.{ 8, 8 }, &.{ null, null }, &.{ .{ .c = 0 }, .{ .c = 0 } }, &.{ &first, &second }, null);
+             try t.expectEqual(@as(usize, 1), calls);
+             try t.expectEqual(@as(usize, 2), lanes);
+             try t.expectEqualSlices(u64, &.{ 0x3000, 0x3400 }, D.sources[0..D.best_calls]);
+@@ -81,7 +81,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             try t.expectEqual(h.ids[2], second.tokens[0]);
+             D.reset();
+             reduced[1] = f.reduction(-std.math.inf(f32), std.math.nan(f32), std.math.maxInt(i32));
+-            try t.expectError(error.ProposalNonfinite, ops.draftMany(flow, &.{ &x, &y }, &.{ &.{11}, &.{12} }, &.{ 9, 10 }, &.{ 1, 1 }, &.{ 8, 8 }, &.{ null, null }, &.{ 0, 0 }, &.{ &first, &second }, null));
++            try t.expectError(error.ProposalNonfinite, ops.draftMany(flow, &.{ &x, &y }, &.{ &.{11}, &.{12} }, &.{ 9, 10 }, &.{ 1, 1 }, &.{ 8, 8 }, &.{ null, null }, &.{ .{ .c = 0 }, .{ .c = 0 } }, &.{ &first, &second }, null));
+             try t.expectEqual(@as(usize, 2), calls);
+             try t.expectEqual(@as(usize, 2), D.best_calls);
+             try t.expectEqual(@as(usize, 0), second.n);
+@@ -324,7 +324,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 h.draw_batch.on = side == 1;
+                 D.reset();
+                 calls = 0;
+-                try ops.draftMany(flow, &refs, &nexts, &rows, &@as([8]usize, @splat(4)), &positions, &sms, &@as([8]f64, @splat(0)), &outs, null);
++                try ops.draftMany(flow, &refs, &nexts, &rows, &@as([8]usize, @splat(4)), &positions, &sms, &@as([8]mtp.Stop, @splat(.{ .c = 0 })), &outs, null);
+                 try t.expectEqual(@as(usize, 4), calls);
+                 for (outs) |out| try t.expectEqual(@as(usize, 4), out.n);
+                 if (side == 1) {
+diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
+index 1a93d4b4c..6302940d2 100644
+--- a/zig/src/families/flashnext/cuda_mtp_ops.zig
++++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
+@@ -235,12 +235,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     return @import("cuda_draw_batch.zig").NS(S).drawsMany(o.h, o.stream(), o.e.gpa, scores, ds, sms, masks, outs);
+                 }
+ 
+-                /// Python decode.draft: absorb the kept rows, then chain up to `count` drafts under mtp.Stop, the first kept.
+-                pub fn draft(o: Self, d: *Draft, next: []const u32, rows: u64, position: u64, count: usize, sm: ?Sampling, confidence: f64, out: *Chain, ahead: ?*ple_cache.Ahead) !void {
++                /// Python decode.draft: absorb the kept rows, then chain up to `count` drafts under `rule` (mtp.Stop), the first
++                /// kept. `rule` carries the chain's line and, with TF_FLASHNEXT_DRAFT_PROPOSE/_CONTINUE set, its split lines.
++                pub fn draft(o: Self, d: *Draft, next: []const u32, rows: u64, position: u64, count: usize, sm: ?Sampling, rule: mtp.Stop, out: *Chain, ahead: ?*ple_cache.Ahead) !void {
+                     out.n = 0;
+                     try o.absorb(d, next, rows, count > 0);
+                     if (ahead) |a| a.flush();
+-                    var stop: mtp.Stop = .{ .c = confidence };
++                    var stop = rule;
+                     var j: usize = 0;
+                     while (j < @min(count, max_chain)) : (j += 1) {
+                         const got = try o.pick(d, position + j, sm);
+@@ -331,8 +332,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 }
+ 
+                 /// Draft several lanes through the shared operator loop.
+-                pub fn draftMany(o: Self, ds: []const *Draft, nexts: []const []const u32, rows: []const u64, counts: []const usize, positions: []const u64, sms: []const ?Sampling, confidences: []const f64, outs: []const *Chain, ahead: ?*ple_cache.Ahead) !void {
+-                    return module.draftMany(o, ds, nexts, rows, counts, positions, sms, confidences, outs, ahead);
++                pub fn draftMany(o: Self, ds: []const *Draft, nexts: []const []const u32, rows: []const u64, counts: []const usize, positions: []const u64, sms: []const ?Sampling, rules: []const mtp.Stop, outs: []const *Chain, ahead: ?*ple_cache.Ahead) !void {
++                    return module.draftMany(o, ds, nexts, rows, counts, positions, sms, rules, outs, ahead);
+                 }
+ 
+                 /// One forward over the window `ids` from seq.fed: scores and streams.
+@@ -544,7 +545,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+ 
+         /// One shared head loop over its operator boundary: forward work, reductions, guarded picks and stop policy.
+-        pub fn draftMany(o: anytype, ds: []const *Draft, nexts: []const []const u32, rows: []const u64, counts: []const usize, positions: []const u64, sms: []const ?Sampling, confidences: []const f64, outs: []const *Chain, ahead: ?*ple_cache.Ahead) !void {
++        pub fn draftMany(o: anytype, ds: []const *Draft, nexts: []const []const u32, rows: []const u64, counts: []const usize, positions: []const u64, sms: []const ?Sampling, rules: []const mtp.Stop, outs: []const *Chain, ahead: ?*ple_cache.Ahead) !void {
+             const h = o.h;
+             const n_l = ds.len;
+             for (ds, outs) |d, out| {
+@@ -563,7 +564,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 n_act += 1;
+             };
+             var stops: [max_lanes]mtp.Stop = undefined;
+-            for (stops[0..ds.len], confidences) |*st, c| st.* = .{ .c = c };
++            for (stops[0..ds.len], rules) |*st, r| st.* = r;
+             var j: usize = 0;
+             var best_host: [max_lanes * 4]f32 = undefined;
+             var step_ds: [max_lanes]*Draft = undefined;
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 1c76ac4ee..bb311f348 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -363,6 +363,10 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_FACT_ROWS", .scope = .flashnext, .kind = .size, .only = &.{ 0, 64, 128 }, .forms = "0, 64 or 128 (default 64; 128 uses 128-pair items; 0 never takes the tiles)" },
+     .{ .name = "TF_FLASHNEXT_KV_PAGE_TEST", .scope = .flashnext, .kind = .size, .forms = "a page size the kernels take, whole blocks of the indexer's ratio up to the window (unset: off)" },
+     .{ .name = "TF_FLASHNEXT_CONFIDENCE", .scope = .flashnext, .kind = .signed_real, .forms = "a finite number (default -0.4)" },
++    .{ .name = "TF_FLASHNEXT_DRAFT_PROPOSE", .scope = .flashnext, .kind = .positive_real, .max = 1, .forms = "a finite number above 0 and at most 1 (unset: the running product's one line at -TF_FLASHNEXT_CONFIDENCE; set with TF_FLASHNEXT_DRAFT_CONTINUE, a draft is proposed while the product is at least this)" },
++    .{ .name = "TF_FLASHNEXT_DRAFT_CONTINUE", .scope = .flashnext, .kind = .positive_real, .max = 1, .forms = "a finite number above 0 and at most 1 (unset: the one line; set with TF_FLASHNEXT_DRAFT_PROPOSE at least this, the head runs another level while the product is at least this)" },
++    .{ .name = "TF_FLASHNEXT_DRAFT_DEPTH_SHARED", .scope = .flashnext, .kind = .size, .forms = "a whole draft count from 0 to the native size maximum (default 0, no cap; above 0, a round's chains are at most this while two or more streams draft in one call)" },
++    .{ .name = "TF_FLASHNEXT_PRODUCT_STREAMS", .scope = .flashnext, .kind = .size, .forms = "a whole stream count from 0 to the native size maximum (default the native maximum, the product rule at every width; above this many streams drafting in one call the per-draft rule at 0.5 takes over)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT", .scope = .flashnext, .kind = .word, .words = &.{"rows"}, .forms = "rows for the rows path (unset or blank keeps the plain path)" },
+     .{ .name = "TENSORFOLD_API_KEY", .scope = .chat, .kind = .path, .trim = " \t\n\r\x0b\x0c", .forms = "API keys split by commas, without control characters (checked here by tensorfold chat --url)" },
+     .{ .name = "TF_FLASHNEXT_DRAFT_HEAD", .scope = .flashnext, .kind = .word, .words = &.{ "bf16", "affine4", "int4" }, .forms = "bf16, affine4 or int4 (unset or blank keeps affine4, a bf16 language head's draft rows as 4-bit groups of 32; bf16 keeps the rows as stored; int4 keeps an INT4-AutoRound head's own codes)" },
+diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
+index db6fb8ea8..7b5299d28 100644
+--- a/zig/src/platform/environment_flashnext_test.zig
++++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
+     try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
+ }
+ 
+-test "Flash Next strict env: the table holds all 72 settings: 47 switches, 15 integers, 3 reals, 7 structured" {
++test "Flash Next strict env: the table holds all 76 settings: 47 switches, 17 integers, 5 reals, 7 structured" {
+     var counts: [4]usize = @splat(0);
+     for (e.rules) |r| if (r.scope == .flashnext) {
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_FLASHNEXT_") or std.mem.startsWith(u8, r.name, "FZ_") or std.mem.eql(u8, r.name, "TENSORFOLD_CHECKPOINT_SHA256"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 47, 15, 3, 7 }, counts);
++    try t.expectEqual([4]usize{ 47, 17, 5, 7 }, counts);
+ }
+ 
+ test "Flash Next strict env: FACT_ROWS takes exactly 0, 64 or 128 and refuses any other row count by name" {
+@@ -145,6 +145,29 @@ test "Flash Next strict env: the page test keeps 0 in the table while its reader
+     try t.expect((try e.value(?usize, name, null, null)) == null);
+ }
+ 
++test "Flash Next strict env: the two draft lines take a number above 0 and at most 1, and refuse the rest by name" {
++    for ([_][:0]const u8{ "TF_FLASHNEXT_DRAFT_PROPOSE", "TF_FLASHNEXT_DRAFT_CONTINUE" }) |name| {
++        for ([_][]const u8{ "0.05", "0.2", "1", "1e-3", "0.000001" }) |raw| try check(name, raw, true);
++        // 0 is under the rule's own floor, above 1 is past its ceiling, and junk is junk
++        for ([_][]const u8{ "0", "0.0", "-0.05", "1.0001", "2", "nan", "inf", "x", "0.4.1" }) |raw| try check(name, raw, false);
++        try t.expectEqual(@as(f64, 0.05), try e.value(f64, name, "0.05", 0));
++        // unset and blank read as unset: the one line stands
++        for ([_]?[]const u8{ null, "", " ", "\t", " \t\r\n" }) |raw| try t.expectEqual(@as(?f64, null), try e.value(?f64, name, raw, null));
++    }
++}
++
++test "Flash Next strict env: the shared depth cap and the width switch are whole counts from 0" {
++    for ([_][:0]const u8{ "TF_FLASHNEXT_DRAFT_DEPTH_SHARED", "TF_FLASHNEXT_PRODUCT_STREAMS" }) |name| {
++        try check(name, "0", true);
++        try check(name, "7", true);
++        try check(name, "8", true);
++        try t.expectEqual(@as(u64, 7), try e.value(u64, name, "7", 0));
++        for ([_][]const u8{ "-1", "1.5", "abc", "18446744073709551616" }) |raw| try check(name, raw, false);
++        // unset and blank read as unset: the reader's own default (no cap, the product at every width)
++        for ([_]?[]const u8{ null, "", " ", "\t" }) |raw| try t.expectEqual(@as(?u64, null), try e.value(?u64, name, raw, null));
++    }
++}
++
+ test "Flash Next strict env: the chain's confidence is any finite number, as its reader takes it" {
+     const name = "TF_FLASHNEXT_CONFIDENCE";
+     const Kept = struct { raw: []const u8, want: f64 };
+diff --git a/zig/tests/cuda/flashnext_mtp_parity_tests.zig b/zig/tests/cuda/flashnext_mtp_parity_tests.zig
+index 35f036f2a..e3384cd54 100644
+--- a/zig/tests/cuda/flashnext_mtp_parity_tests.zig
++++ b/zig/tests/cuda/flashnext_mtp_parity_tests.zig
+@@ -114,7 +114,7 @@ fn shape(gpu: check.Gpu, e: *prompt.Engine, ops: mtp.Ops(flash.Tri), stream: *cu
+     // each stream's head alone: its own pass, its own chain, its own rule and position
+     var alone_chains: [6]mtp.Chain = undefined;
+     for (widths, 0..) |w, i| {
+-        try ops.draft(&alone.drafts[i], nexts[i][0..w], rows[i], position(mode, i), count, rule(mode, i), confidence, &alone_chains[i], null);
++        try ops.draft(&alone.drafts[i], nexts[i][0..w], rows[i], position(mode, i), count, rule(mode, i), .{ .c = confidence }, &alone_chains[i], null);
+     }
+     // the same heads in one shared pass: one lane a stream
+     var ds: [6]*mtp.Draft = undefined;
+@@ -134,7 +134,7 @@ fn shape(gpu: check.Gpu, e: *prompt.Engine, ops: mtp.Ops(flash.Tri), stream: *cu
+         sms[i] = rule(mode, i);
+         outs[i] = &chains[i];
+     }
+-    const stops: [6]f64 = @splat(confidence);
++    const stops: [6]mtp.Stop = @splat(.{ .c = confidence });
+     try ops.draftMany(ds[0..n], nexts_s[0..n], rows_s[0..n], counts[0..n], positions[0..n], sms[0..n], stops[0..n], outs[0..n], null);
+     try stream.synchronize();
+     for (widths, 0..) |_, i| {

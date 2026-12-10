@@ -1,0 +1,262 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index eaef278d9..a15b41710 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -201,6 +201,13 @@ pub fn targets(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
+     const volta_controls = if (nvcc != null and catalog.anyImage(&.{volta_controls_k}, sms)) fatbin(b, nvcc.?, version.?, volta_controls_k, sms) else null;
+     const contract_images = @import("qwen_contract.zig").images(b, runner_exe, controls, volta_controls, h3_image, h3_image_fatbins, kernels, &images);
+     contract_images.dependOn(fatbin_step);
++    // `fatbins install native` is what an image build runs, and kernel-contract-limits opens these four by name:
++    // they must land in fatbin/ with the rest, or the audit stops at its first absent image (it stopped at h3,
++    // record 243 of 1,966). Installed here rather than only by kernel-contract-fatbins, which no image build runs.
++    if (controls) |file| fatbin_step.dependOn(&b.addInstallFile(file, "fatbin/contract_controls.fatbin").step);
++    if (h3_image) |file| fatbin_step.dependOn(&b.addInstallFile(file, "fatbin/h3.fatbin").step);
++    for ([_]struct { []const u8, ?std.Build.LazyPath }{ .{ "h3_image_decoder", h3_image_fatbins[0] }, .{ "h3_image_prompt", h3_image_fatbins[1] } }) |pair|
++        if (pair[1]) |f| fatbin_step.dependOn(&b.addInstallFile(f, b.fmt("fatbin/{s}.fatbin", .{pair[0]})).step);
+     @import("cuda_contract_deepseek.zig").images(b, runner_exe, contract_images, kernels, &images, prebuilt, nvcc, version, sms, opts.cuobjdump);
+     @import("fp8_mma_exact.zig").hostCompile(b, runner_exe);
+     @import("dsv41_serve.zig").install(b, target, optimize, cuda, nvcc != null or prebuilt != null);
+diff --git a/zig/src/core/contract/measurements/pending_133.zig b/zig/src/core/contract/measurements/pending_133.zig
+index 58610e48d..8e9a503da 100644
+--- a/zig/src/core/contract/measurements/pending_133.zig
++++ b/zig/src/core/contract/measurements/pending_133.zig
+@@ -171,4 +171,12 @@ pub const records = [_]Override{
+     .{ .name = "qmmf FP8G prompt 128x128 fp32 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 176, .static = 0, .bound = 256 }, .{ .regs = 176, .static = 0, .bound = 256 } } },
+     .{ .name = "qmmf FP8G prompt fused two-stage bf16", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 155, .static = 0, .bound = 128 }, .{ .regs = 155, .static = 0, .bound = 128 } } },
+     .{ .name = "qmmf FP8G prompt fused two-stage fp32", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 155, .static = 0, .bound = 128 }, .{ .regs = 155, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided fp8g 16", .usage = .{ .{ .regs = 92, .static = 0, .bound = 128 }, .{ .regs = 92, .static = 0, .bound = 128 }, .{ .regs = 92, .static = 0, .bound = 128 }, .{ .regs = 56, .static = 0, .bound = 128 }, .{ .regs = 56, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided fp8g 32", .usage = .{ .{ .regs = 116, .static = 0, .bound = 128 }, .{ .regs = 116, .static = 0, .bound = 128 }, .{ .regs = 116, .static = 0, .bound = 128 }, .{ .regs = 56, .static = 0, .bound = 128 }, .{ .regs = 56, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided fp8g 64", .usage = .{ .{ .regs = 164, .static = 0, .bound = 128 }, .{ .regs = 164, .static = 0, .bound = 128 }, .{ .regs = 164, .static = 0, .bound = 128 }, .{ .regs = 108, .static = 0, .bound = 128 }, .{ .regs = 108, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided bf16 32 cluster", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 48, .static = 0, .bound = 128 }, .{ .regs = 48, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided bf16 64 cluster", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 56, .static = 0, .bound = 128 }, .{ .regs = 56, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided bf16 64 fused", .usage = .{ .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 180, .static = 0, .bound = 128 }, .{ .regs = 138, .static = 0, .bound = 128 }, .{ .regs = 138, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided bf16 half16", .usage = .{ .{ .regs = 72, .static = 0, .bound = 128 }, .{ .regs = 72, .static = 0, .bound = 128 }, .{ .regs = 72, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf strided bf16 half16 cluster", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 40, .static = 0, .bound = 128 }, .{ .regs = 40, .static = 0, .bound = 128 } } },
+ };
+diff --git a/zig/src/core/contract/qmmf_ld_records.zig b/zig/src/core/contract/qmmf_ld_records.zig
+index c274cb10a..2ec640ec7 100644
+--- a/zig/src/core/contract/qmmf_ld_records.zig
++++ b/zig/src/core/contract/qmmf_ld_records.zig
+@@ -26,7 +26,13 @@ pub const records = [_]registry.CudaRecord{
+     .{ .launch = .{ .name = "qmmf strided bf16 half16 cluster", .symbol = "tf_qmmf_ld_bf16_16hc", .image = "qmmf", .threads = 128, .dynamic = 24576, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 48, 48, 48, 40, 40 }), .later_pending = true },
+ };
+ 
+-test "the strided records hold nvcc 13.0 resources and keep 13.2 and later pending" {
++/// The measured nvcc 13.3 receipt for a pending launch (measurements/pending_133.zig).
++fn receipt133(name: []const u8) ?[limits.sms.len]limits.Usage {
++    for (@import("measurements/pending_133.zig").records) |r| if (std.mem.eql(u8, r.name, name)) return r.usage;
++    return null;
++}
++
++test "the strided records hold nvcc 13.0 resources, 13.2 pending, 13.3 measured" {
+     try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, &records, true));
+     for (records) |record| {
+         // the rows are the 13.0 build's: a 13.0 gate compares them, 13.2 and later skip them
+@@ -36,7 +42,7 @@ test "the strided records hold nvcc 13.0 resources and keep 13.2 and later pendi
+             try std.testing.expectEqual(@as(u32, 0), u.static);
+             try std.testing.expectEqual(@as(u32, 128), u.bound);
+         }
+-        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |release|
+-            try std.testing.expectEqual(registry.none, registry.usageFor(record, release));
++        try std.testing.expectEqual(registry.none, registry.usageFor(record, .{ .major = 13, .minor = 2 }));
++        try std.testing.expectEqualDeep(receipt133(record.launch.name).?, registry.usageFor(record, .{ .major = 13, .minor = 3 }));
+     }
+ }
+diff --git a/zig/tests/cuda/contract_limits.zig b/zig/tests/cuda/contract_limits.zig
+index 0669eebd6..15aa4de9e 100644
+--- a/zig/tests/cuda/contract_limits.zig
++++ b/zig/tests/cuda/contract_limits.zig
+@@ -225,7 +225,47 @@ fn keep(a: std.mem.Allocator, line: *std.ArrayList(u8), r: registry.CudaRecord,
+     try line.print(a, ".{{ .regs = {d}, .static = {d}, .bound = {d} }}, ", .{ u.regs, u.static, u.bound });
+ }
+ 
+-pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
++/// The SMs an audit covers: every recorded target, or only those `sms` names ("121", "120,121").
++/// A narrowed audit says so on its summary line, so a restricted run can never read as a full one.
++const Scope = struct { at: [limits.sms.len]usize, len: usize, narrowed: bool };
++
++fn scope(sms: []const u8) !Scope {
++    var out: Scope = .{ .at = undefined, .len = 0, .narrowed = sms.len > 0 };
++    if (sms.len == 0) {
++        for (limits.sms, 0..) |_, i| {
++            out.at[out.len] = i;
++            out.len += 1;
++        }
++        return out;
++    }
++    var it = std.mem.tokenizeAny(u8, sms, ", ");
++    while (it.next()) |raw| {
++        const want = std.fmt.parseInt(u32, raw, 10) catch return error.InvalidSm;
++        const i = for (limits.sms, 0..) |t, idx| {
++            if (t.sm == want) break idx;
++        } else return error.UnknownSm;
++        for (out.at[0..out.len]) |seen| if (seen == i) return error.DuplicateSm;
++        out.at[out.len] = i;
++        out.len += 1;
++    }
++    if (out.len == 0) return error.InvalidSm;
++    return out;
++}
++
++/// Families this image does not build at all (DeepSeek-V4.1's, behind -Ddsv41-nvcc): named by the caller, so an
++/// absent image is either a declared non-scope or a build defect, never silently skipped.
++const Absent = struct {
++    images: []const u8,
++    skipped: usize = 0,
++
++    fn allows(self: Absent, fatbin: []const u8) bool {
++        var it = std.mem.tokenizeAny(u8, self.images, ", ");
++        while (it.next()) |name| if (std.mem.eql(u8, name, fatbin)) return true;
++        return false;
++    }
++};
++
++pub fn fatbins(gpu: check.Gpu, dir: []const u8, sms: []const u8, absent: []const u8) !void {
+     const a = gpu.gpa;
+     var n: usize = 0;
+     var said: ?limits.Nvcc = null;
+@@ -244,10 +284,12 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
+         for (limits.sms) |t| release = release or img.sm == t.sm;
+     }
+     if (!release and !thor and !volta) return error.NoKnownSmInFatbins;
++    const sc = try scope(sms);
++    var sk = Absent{ .images = absent };
+     if (release or thor) for (registry.all_cuda ++ registry.cuda_controls, 0..) |r, idx| {
+         const control = idx >= registry.all_cuda.len;
+-        const any_target = for (limits.sms, 0..) |target, index| {
+-            if (registry.targetDecision(r, target, r.usage[index]) == .applicable) break true;
++        const any_target = for (sc.at[0..sc.len]) |index| {
++            if (registry.targetDecision(r, limits.sms[index], r.usage[index]) == .applicable) break true;
+         } else false;
+         const thor_target = thor and r.launch.min_sm <= 110 and (r.launch.max_sm == 0 or r.launch.max_sm >= 110);
+         if (!control and !(release and any_target) and !thor_target) {
+@@ -256,9 +298,20 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
+         }
+         const path = try std.fmt.allocPrint(a, "{s}/{s}.fatbin", .{ dir, r.launch.image });
+         defer a.free(path);
+-        const bytes = std.Io.Dir.cwd().readFileAlloc(gpu.io, path, a, .limited(1 << 28)) catch |err| {
+-            std.debug.print("FAIL limits {s}: missing fatbin {s} (build fatbins and kernel-contract-fatbins)\n", .{ r.launch.name, path });
+-            return err;
++        // An absent image is this record's problem, not the run's end: report it and keep auditing, so one
++        // missing fatbin cannot hide every record after it (it did: h3 aborted the leg 9 audit at record 243).
++        const bytes = std.Io.Dir.cwd().readFileAlloc(gpu.io, path, a, .limited(1 << 28)) catch |err| switch (err) {
++            error.FileNotFound => {
++                if (sk.allows(r.launch.image)) {
++                    sk.skipped += 1;
++                    std.debug.print("N/A limits {s}: {s} is absent; the caller declared the {s} family out of scope\n", .{ r.launch.name, path, r.launch.image });
++                } else {
++                    n += 1;
++                    std.debug.print("FAIL limits {s}: {s} is absent (install it: zig build fatbins kernel-contract-fatbins)\n", .{ r.launch.name, path });
++                }
++                continue;
++            },
++            else => return err,
+         };
+         defer a.free(bytes);
+         const imgs = try contract.cubin.images(a, bytes);
+@@ -266,7 +319,8 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
+         const compiler: ?limits.Nvcc = if (imgs.len > 0) try contract.cubin.release(a, imgs[0].elf) else null;
+         var line: std.ArrayList(u8) = .empty;
+         defer line.deinit(a);
+-        if (release) for (limits.sms, 0..) |t, i| {
++        if (release) for (sc.at[0..sc.len]) |i| {
++            const t = limits.sms[i];
+             const decision = registry.targetDecision(r, t, r.usage[i]);
+             if (!control and decision != .applicable) {
+                 std.debug.print("N/A limits {s} sm_{d}: {t}\n", .{ r.launch.name, t.sm, decision });
+@@ -385,14 +439,69 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
+             if (problems != 0) std.debug.print("{s}", .{out.items});
+         }
+     };
++    if (sk.skipped > 0) std.debug.print("INFO limits: {d} record(s) skipped, their images declared out of scope: {s}\n", .{ sk.skipped, sk.images });
+     try check.expect(n == 0, "kernel-contract-limits: {d} problems", .{n});
+     if (volta and !release and !thor) {
+         check.pass("kernel-contract-limits: every registered launch fits sm_70 from compiled cubins, every control red", .{});
+     } else if (thor and !release and !volta) {
+         check.pass("kernel-contract-limits: every registered launch fits sm_110 from compiled cubins, every control red", .{});
++    } else if (sc.narrowed) {
++        var named: std.ArrayList(u8) = .empty;
++        defer named.deinit(a);
++        for (sc.at[0..sc.len], 0..) |i, k| {
++            if (k > 0) try named.appendSlice(a, ", ");
++            try named.print(a, "sm_{d}", .{limits.sms[i].sm});
++        }
++        check.pass("kernel-contract-limits: every registered launch fits {s} only (narrowed audit: sms={s}), every control red", .{ named.items, sms });
+     } else if (volta) {
+         check.pass("kernel-contract-limits: every registered launch fits sm_70 and the compiled release cubins, every control red", .{});
+     } else {
+         check.pass("kernel-contract-limits: every registered launch fits sm_80, sm_86, sm_89, sm_120 and sm_121, every control red", .{});
+     }
+ }
++
++test "scope: no SMS means every recorded target; a narrowed audit names only what it covered" {
++    const all = try scope("");
++    try std.testing.expect(!all.narrowed);
++    try std.testing.expectEqual(limits.sms.len, all.len);
++    for (all.at[0..all.len], 0..) |i, k| try std.testing.expectEqual(k, i);
++
++    const one = try scope("121");
++    try std.testing.expect(one.narrowed);
++    try std.testing.expectEqual(@as(usize, 1), one.len);
++    try std.testing.expectEqual(@as(u32, 121), limits.sms[one.at[0]].sm);
++
++    const two = try scope("120,121");
++    try std.testing.expectEqual(@as(usize, 2), two.len);
++    try std.testing.expectEqual(@as(u32, 120), limits.sms[two.at[0]].sm);
++    try std.testing.expectEqual(@as(u32, 121), limits.sms[two.at[1]].sm);
++
++    // an unknown, duplicate or empty target is refused rather than silently dropped
++    try std.testing.expectError(error.UnknownSm, scope("122"));
++    try std.testing.expectError(error.DuplicateSm, scope("121,121"));
++    try std.testing.expectError(error.InvalidSm, scope("121,ninety"));
++}
++
++test "absent families: a declared image is out of scope, an undeclared one is a defect" {
++    const sk = Absent{ .images = "dsv41_x3ld, dsv41_glue" };
++    try std.testing.expect(sk.allows("dsv41_x3ld"));
++    try std.testing.expect(sk.allows("dsv41_glue"));
++    try std.testing.expect(!sk.allows("h3"));
++    try std.testing.expect(!sk.allows("dsv41_x3gm"));
++    try std.testing.expect(!sk.allows(""));
++    // a prefix of a declared name is not declared
++    try std.testing.expect(!sk.allows("dsv41_x3l"));
++}
++
++test "a narrowed scope skips the SMs it did not name" {
++    const sc = try scope("121");
++    var seen: usize = 0;
++    for (sc.at[0..sc.len]) |i| {
++        try std.testing.expectEqual(@as(u32, 121), limits.sms[i].sm);
++        seen += 1;
++    }
++    try std.testing.expectEqual(@as(usize, 1), seen);
++    // the full scope still visits every target, so the sm_80/86/89/120 rows are never silently lost
++    const all = try scope("");
++    try std.testing.expectEqual(limits.sms.len, all.len);
++}
+diff --git a/zig/tests/cuda/main.zig b/zig/tests/cuda/main.zig
+index c0e02ab80..0f091aa74 100644
+--- a/zig/tests/cuda/main.zig
++++ b/zig/tests/cuda/main.zig
+@@ -458,7 +458,7 @@ fn run(gpu: check.Gpu, cmd: []const u8, rest: []const [:0]const u8) !void {
+     if (try ripple.run(gpu, cmd)) return;
+     if (std.mem.eql(u8, cmd, "qwen-pdl-stress")) return @import("contract_qwen_pdl.zig").run(gpu);
+     if (std.mem.eql(u8, cmd, "rope-yarn")) return @import("contract_qwen_rope_yarn.zig").run(gpu);
+-    if (std.mem.eql(u8, cmd, "kernel-contract-limits")) return @import("contract_limits.zig").fatbins(gpu, try arg(rest, 0));
++    if (std.mem.eql(u8, cmd, "kernel-contract-limits")) return @import("contract_limits.zig").fatbins(gpu, try arg(rest, 0), if (rest.len > 1) rest[1] else "", if (rest.len > 2) rest[2] else "");
+     if (std.mem.eql(u8, cmd, "pocket-contract")) return @import("contract_pocket.zig").run(gpu);
+     if (std.mem.eql(u8, cmd, "flashnext-modelopt-contract")) return @import("contract_flashnext_modelopt.zig").run(gpu);
+     if (std.mem.eql(u8, cmd, "moss-contract")) return @import("contract_moss_image.zig").run(gpu, rest);
+diff --git a/zig/tests/cuda/main_usage.zig b/zig/tests/cuda/main_usage.zig
+index 542204728..5b5bc1b40 100644
+--- a/zig/tests/cuda/main_usage.zig
++++ b/zig/tests/cuda/main_usage.zig
+@@ -200,7 +200,7 @@ pub const usage =
+     \\  qwen-pending              qwen35's pending kept rows: the slot scans and tf_q35k_apply_pend == tf_q35k_apply, red controls
+     \\  qwen-pdl-stress           int8 prompt -> head norms -> FP8 RoPE: fixed PDL launches == all-plain bytes on GB10
+     \\  rope-yarn                 YaRN rope in tf_q35_rope, tf_q35_rope8 and tf_q36m_norm_rope against float64, to 1M
+-    \\  kernel-contract-limits DIR   each registered launch against release SMs or sm_110 in DIR's fatbins
++    \\  kernel-contract-limits DIR [SMS] [ABSENT]   each registered launch against release SMs or sm_110 in DIR's fatbins; SMS (121, or 120,121) narrows the audit to those targets, ABSENT names images a declared out-of-scope family builds (comma-separated)
+     \\  pocket-contract           Nemotron's pocket kernels (learned neurons) through gates 1-4, controls red
+     \\  flashnext-modelopt-contract  Flash Next NVFP4's BF16 dense and FP8 MTP-expert downs through gates 1-4
+     \\  minimax-contract          MiniMax-M3.1-Flash's indexer and block-sparse attention through gates 1-4, controls red

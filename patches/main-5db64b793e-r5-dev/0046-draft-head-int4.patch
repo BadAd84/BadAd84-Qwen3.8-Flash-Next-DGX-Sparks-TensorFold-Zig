@@ -1,0 +1,872 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index 61d77589f..85cc49b80 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -405,8 +405,8 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     step.dependOn(train_readout_step);
+     b.step("test-flashnext-readout-fused-host", "The fused read-out's down tile choice and its refusals by name, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"fused read-out:"} })).step);
+     b.step("test-flashnext-part-rows-host", "The MTP head's fc_h lane fits part, and the default chunk stays under three gigabytes").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "fc_h lane fits part", "scratch at the default chunk" } })).step);
+-    b.step("test-flashnext-int4-host", "The INT4 port's packer tests and its published GPTQ config admitted through core.quant.gptq, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "shuffle puts input 2i", "packWords: a lane's word", "symmetric zero points and the kernel symbols", "INT4-AutoRound's published GPTQ config" } })).step);
+-    b.step("test-flashnext-draft-head-host", "The draft head's BF16 lane refuses a projection the drafter's recode changed, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"draft head format:"} })).step);
++    b.step("test-flashnext-int4-host", "The INT4 port's packer tests, the draft head's column gather and the head's row tiles, the chunked expert loader's packing, and its published GPTQ config admitted through core.quant.gptq, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "shuffle puts input 2i", "packWords: a lane's word", "symmetric zero points and the kernel symbols", "INT4-AutoRound's published GPTQ config", "draft head gather:", "head row tiles:", "chunked expert packing:" } })).step);
++    b.step("test-flashnext-draft-head-host", "The draft head's BF16 lane refuses a projection the drafter's recode changed and its three row codings are selectable, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "draft head format:", "draft head rows:" } })).step);
+     b.step("test-living-host", "Family-neutral learner, saved form and commit gate on host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.living })).step);
+     const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
+     b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 9eb2e830c..281728c72 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -140,6 +140,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                         if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
+                         {
+                             if (sk != 1) return error.UnexpectedTensor;
++                            // a padded draft head writes whole tiles into its staging, then copies the logical columns out
++                            if (m4.pad) |p| {
++                                if (m > p.rows) return error.UnexpectedTensor;
++                                try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, .{ .w = m4.w, .s = m4.s, .n = p.n, .k = m4.k, .gs = m4.gs }, p.buf, false, m);
++                                try ops.copyCols(self.k, self.stream, p.buf, p.n, out, m4.n, m4.n, m);
++                                return 1;
++                            }
+                             try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
+                             return 1;
+                         }
+@@ -600,4 +607,5 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ test {
+     // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
+     _ = @import("cuda_part_rows_test.zig");
++    _ = @import("cuda_int4_pad_lane_test.zig");
+ }
+diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
+index e7a42d88f..ad550d41e 100644
+--- a/zig/src/families/flashnext/cuda_int4.zig
++++ b/zig/src/families/flashnext/cuda_int4.zig
+@@ -20,8 +20,11 @@ pub const Experts = struct {
+     gs_down: u32 = 128,
+ };
+ 
++/// A padded column count's staging: the kernel writes whole n8 tiles here and the logical columns are copied out.
++pub const Pad = struct { buf: u64 = 0, n: u32 = 0, rows: u32 = 0 };
++
+ /// One packed matrix [n outputs, k inputs] (the head).
+-pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128 };
++pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128, pad: ?Pad = null };
+ 
+ pub const checkpoint_group = 128;
+ 
+@@ -467,6 +470,12 @@ pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride:
+     return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
+ }
+ 
++// The 17-row boundary is QInt4's served-16 receipt (docs/receipts/QInt4/RESULT.md, int4 lm_head at 17+ rows).
++/// The row tiles of a dense call: 1 up to 16 rows or when the head keeps 16-row items, else 2.
++pub fn denseTiles(head_mt: usize, rows: usize) usize {
++    return if (rows <= 16 or head_mt == 1) 1 else 2;
++}
++
+ /// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
+ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
+     if (rows == 0) return;
+@@ -474,7 +483,7 @@ pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat,
+         128 => if (f32_out) 1 else 2,
+         else => return error.Invalid,
+     };
+-    const mt: usize = if (rows <= 16 or k.head_mt == 1) 1 else 2;
++    const mt = denseTiles(k.head_mt, rows);
+     try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
+ }
+ 
+@@ -520,6 +529,13 @@ test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t +
+     }
+ }
+ 
++test "head row tiles: 2 only past 16 rows with TF_FLASHNEXT_HEAD_ROW_TILES=2" {
++    try std.testing.expectEqual(@as(usize, 1), denseTiles(1, 64));
++    try std.testing.expectEqual(@as(usize, 1), denseTiles(2, 16));
++    try std.testing.expectEqual(@as(usize, 2), denseTiles(2, 17));
++    try std.testing.expectEqual(@as(usize, 2), denseTiles(2, 32));
++}
++
+ test "symmetric zero points and the kernel symbols" {
+     var z: [20]u8 = @splat(0x77);
+     try std.testing.expect(zerosAreSymmetric(&z));
+diff --git a/zig/src/families/flashnext/cuda_int4_gather.zig b/zig/src/families/flashnext/cuda_int4_gather.zig
+new file mode 100644
+index 000000000..a42d52e5f
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_int4_gather.zig
+@@ -0,0 +1,192 @@
++//! The checkpoint's GPTQ rows gathered by id list into one packed int4 matrix (the draft head).
++const std = @import("std");
++const cuda = @import("cuda");
++const int4 = @import("cuda_int4.zig");
++
++/// A gathered matrix's columns: whole n8 tiles, in bounds, groups of 128 (a group of 64 has no kernel upstream: refused by name).
++fn check(src: int4.Source, cols: []const u32, k0: usize, k: usize, gs: usize) !void {
++    if (gs != int4.checkpoint_group) return error.UnsupportedGroup;
++    if (cols.len == 0 or cols.len % 8 != 0 or k == 0 or k % gs != 0 or k0 % gs != 0) return error.BadSlice;
++    if (k0 + k > src.k_full or src.k_full % int4.checkpoint_group != 0) return error.BadSlice;
++    for (cols) |c| if (c >= src.n_full) return error.BadSlice;
++    if (src.qweight.len != src.k_full / 8 * src.n_full * 4 or src.scales.len != src.k_full / int4.checkpoint_group * src.n_full * 2) return error.BadLength;
++}
++
++/// `ids` padded to whole n8 tiles: the last id repeats, so every packed column is one of the head's own rows.
++pub fn padCols(a: std.mem.Allocator, ids: []const u32) ![]u32 {
++    if (ids.len == 0) return error.BadSlice;
++    const n = (ids.len + 7) / 8 * 8;
++    const out = try a.alloc(u32, n);
++    @memcpy(out[0..ids.len], ids);
++    @memset(out[ids.len..], ids[ids.len - 1]);
++    return out;
++}
++
++/// The draft head's matrix: `n` logical columns the kernels write, and the staged tiles `pad` when they differ.
++pub fn draftMat(w: u64, s: u64, k: usize, n: usize, cols: usize, pad: ?int4.Pad) int4.Mat {
++    return .{ .w = w, .s = s, .n = @intCast(n), .k = @intCast(k), .gs = int4.checkpoint_group, .pad = if (cols != n) pad else null };
++}
++
++/// Columns `cols` of `src`, in their order, in the kernel's word order: [cols.len/8][k/gs][32][gs/32].
++pub fn packWords(src: int4.Source, cols: []const u32, k0: usize, k: usize, gs: usize, out: []u32) !void {
++    try check(src, cols, k0, k, gs);
++    if (out.len != int4.wordsOf(cols.len, k)) return error.BadLength;
++    const kg = k / gs;
++    const per = gs / 32;
++    var at: usize = 0;
++    for (0..cols.len / 8) |nt| for (0..kg) |g| for (0..32) |lane| {
++        const col = cols[nt * 8 + lane / 4];
++        const t = lane % 4;
++        for (0..per) |b| {
++            const kp = (k0 + g * gs + b * 32) / 8 + t;
++            out[at] = int4.shuffle(std.mem.readInt(u32, src.qweight[(kp * src.n_full + col) * 4 ..][0..4], .little));
++            at += 1;
++        }
++    };
++}
++
++/// Those columns' scales: fp16 bits [cols.len/8][k/gs][8].
++pub fn packScales(src: int4.Source, cols: []const u32, k0: usize, k: usize, gs: usize, out: []u16) !void {
++    try check(src, cols, k0, k, gs);
++    if (out.len != int4.scalesOf(cols.len, k, gs)) return error.BadLength;
++    const kg = k / gs;
++    var at: usize = 0;
++    for (0..cols.len / 8) |nt| for (0..kg) |g| for (0..8) |c| {
++        const col = cols[nt * 8 + c];
++        const row = (k0 + g * gs) / int4.checkpoint_group;
++        out[at] = std.mem.readInt(u16, src.scales[(row * src.n_full + col) * 2 ..][0..2], .little);
++        at += 1;
++    };
++}
++
++/// `src`'s rows at `ids` packed and uploaded: the matrix (logical `n`), its buffers, and the tile staging when padded.
++pub fn mat(gpa: std.mem.Allocator, d: *const cuda.Driver, src: int4.Source, ids: []const u32, rows: usize) !struct { mat: int4.Mat, w: cuda.DeviceBuffer, s: cuda.DeviceBuffer, pad: ?cuda.DeviceBuffer } {
++    const cols = try padCols(gpa, ids);
++    defer gpa.free(cols);
++    const words = try gpa.alloc(u32, int4.wordsOf(cols.len, src.k_full));
++    defer gpa.free(words);
++    try packWords(src, cols, 0, src.k_full, int4.checkpoint_group, words);
++    const scales = try gpa.alloc(u16, int4.scalesOf(cols.len, src.k_full, int4.checkpoint_group));
++    defer gpa.free(scales);
++    try packScales(src, cols, 0, src.k_full, int4.checkpoint_group, scales);
++    var wb = try cuda.DeviceBuffer.fromHost(d, std.mem.sliceAsBytes(words));
++    errdefer wb.free();
++    var sb = try cuda.DeviceBuffer.fromHost(d, std.mem.sliceAsBytes(scales));
++    errdefer sb.free();
++    var stage: ?cuda.DeviceBuffer = null;
++    if (cols.len != ids.len) {
++        stage = try cuda.DeviceBuffer.alloc(d, rows * cols.len * 2);
++        errdefer if (stage) |b| b.free();
++    }
++    const pad: ?int4.Pad = if (stage) |b| .{ .buf = b.ptr, .n = @intCast(cols.len), .rows = @intCast(rows) } else null;
++    return .{ .mat = draftMat(wb.ptr, sb.ptr, src.k_full, ids.len, cols.len, pad), .w = wb, .s = sb, .pad = stage };
++}
++
++// ---- host tests ----------------------------------------------------------------------------------------------------
++
++/// The weight a kernel reads at column `c`, input `kin` of a matrix packed by packWords and packScales.
++fn decoded(words: []const u32, scales: []const u16, k: usize, c: usize, kin: usize) f32 {
++    const gs = int4.checkpoint_group;
++    const g = kin / gs;
++    const off = kin % gs;
++    const j = off % 8;
++    const nib: usize = if (j % 2 == 0) j / 2 else j / 2 + 4;
++    const lane = 4 * (c % 8) + (off % 32) / 8;
++    const word = words[((c / 8 * (k / gs) + g) * 32 + lane) * (gs / 32) + off / 32];
++    const q: i32 = @as(i32, @intCast((word >> @intCast(4 * nib)) & 0xF)) - 8;
++    const sc: f16 = @bitCast(scales[(c / 8 * (k / gs) + g) * 8 + c % 8]);
++    return @as(f32, @floatFromInt(q)) * @as(f32, @floatCast(sc));
++}
++
++test "draft head gather: the packed columns decode to the checkpoint's rows" {
++    const gpa = std.testing.allocator;
++    const n_full = 16;
++    const k_full = 256;
++    const qw = try gpa.alloc(u8, k_full / 8 * n_full * 4);
++    defer gpa.free(qw);
++    var prng = std.Random.DefaultPrng.init(11);
++    prng.random().bytes(qw);
++    const sc = try gpa.alloc(u8, k_full / int4.checkpoint_group * n_full * 2);
++    defer gpa.free(sc);
++    for (0..sc.len / 2) |i| std.mem.writeInt(u16, sc[2 * i ..][0..2], @intCast(i + 1), .little);
++    const src: int4.Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
++    const cols = [_]u32{ 9, 0, 15, 3, 7, 1, 12, 5 };
++    const words = try gpa.alloc(u32, int4.wordsOf(cols.len, k_full));
++    defer gpa.free(words);
++    const scales = try gpa.alloc(u16, int4.scalesOf(cols.len, k_full, int4.checkpoint_group));
++    defer gpa.free(scales);
++    try packWords(src, &cols, 0, k_full, int4.checkpoint_group, words);
++    try packScales(src, &cols, 0, k_full, int4.checkpoint_group, scales);
++    for (0..cols.len) |c| for (0..k_full) |kin| {
++        try std.testing.expectEqual(int4.weight(src, cols[c], kin), decoded(words, scales, k_full, c, kin));
++    };
++}
++
++test "draft head gather: a production-shaped id list pads to whole n8 tiles and keeps its logical count" {
++    const gpa = std.testing.allocator;
++    const ids = try gpa.alloc(u32, 79_591); // the checkpoint's draft table: sorted, unique, 79,591 % 8 == 7
++    defer gpa.free(ids);
++    for (ids, 0..) |*id, i| id.* = @intCast(i * 3 + 1);
++    try std.testing.expectEqual(@as(usize, 7), ids.len % 8);
++    const cols = try padCols(gpa, ids);
++    defer gpa.free(cols);
++    try std.testing.expectEqual(@as(usize, 79_592), cols.len);
++    try std.testing.expectEqualSlices(u32, ids, cols[0..ids.len]);
++    try std.testing.expectEqual(ids[ids.len - 1], cols[cols.len - 1]);
++    const pad: int4.Pad = .{ .buf = 3, .n = @intCast(cols.len), .rows = 48 };
++    const m = draftMat(1, 2, 2_560, ids.len, cols.len, pad);
++    try std.testing.expectEqual(@as(u32, 79_591), m.n);
++    try std.testing.expectEqual(@as(u32, 79_592), m.pad.?.n);
++    try std.testing.expectEqual(@as(u32, 48), m.pad.?.rows);
++    const whole = draftMat(1, 2, 2_560, 8, 8, pad);
++    try std.testing.expectEqual(@as(u32, 8), whole.n);
++    try std.testing.expect(whole.pad == null);
++}
++
++test "draft head gather: a production-shaped list packs whole tiles and decodes to the checkpoint's rows" {
++    const gpa = std.testing.allocator;
++    const n_full = 32;
++    const k_full = 256;
++    const qw = try gpa.alloc(u8, k_full / 8 * n_full * 4);
++    defer gpa.free(qw);
++    var prng = std.Random.DefaultPrng.init(17);
++    prng.random().bytes(qw);
++    const sc = try gpa.alloc(u8, k_full / int4.checkpoint_group * n_full * 2);
++    defer gpa.free(sc);
++    for (0..sc.len / 2) |i| std.mem.writeInt(u16, sc[2 * i ..][0..2], @intCast(i + 3), .little);
++    const src: int4.Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
++    const ids = [_]u32{ 4, 0, 31, 7, 9, 2, 20, 13, 6, 25, 1, 30, 8, 11, 3, 19, 5, 28, 15, 22, 10, 17, 12 }; // 23 % 8 == 7
++    try std.testing.expectEqual(@as(usize, 7), ids.len % 8);
++    const cols = try padCols(gpa, &ids);
++    defer gpa.free(cols);
++    const words = try gpa.alloc(u32, int4.wordsOf(cols.len, k_full));
++    defer gpa.free(words);
++    const scales = try gpa.alloc(u16, int4.scalesOf(cols.len, k_full, int4.checkpoint_group));
++    defer gpa.free(scales);
++    try packWords(src, cols, 0, k_full, int4.checkpoint_group, words);
++    try packScales(src, cols, 0, k_full, int4.checkpoint_group, scales);
++    for (0..ids.len) |c| for (0..k_full) |kin| {
++        try std.testing.expectEqual(int4.weight(src, ids[c], kin), decoded(words, scales, k_full, c, kin));
++    };
++    // the pad column is the last id repeated: it lands in the staging tile, never in a logical column
++    for (0..k_full) |kin| try std.testing.expectEqual(int4.weight(src, ids[ids.len - 1], kin), decoded(words, scales, k_full, ids.len, kin));
++}
++
++test "draft head gather: the packer refuses a partial tile and a column past the head's rows" {
++    const gpa = std.testing.allocator;
++    const n_full = 16;
++    const k_full = 256;
++    const qw = try gpa.alloc(u8, k_full / 8 * n_full * 4);
++    defer gpa.free(qw);
++    @memset(qw, 0);
++    const sc = try gpa.alloc(u8, k_full / int4.checkpoint_group * n_full * 2);
++    defer gpa.free(sc);
++    @memset(sc, 0);
++    const src: int4.Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
++    var out: [8]u32 = undefined;
++    try std.testing.expectError(error.BadSlice, packWords(src, &[_]u32{ 0, 1, 2, 3, 4, 5, 6, n_full }, 0, k_full, int4.checkpoint_group, &out));
++    try std.testing.expectError(error.BadSlice, packWords(src, &[_]u32{ 0, 1, 2, 3 }, 0, k_full, int4.checkpoint_group, out[0..4]));
++    const padded = try padCols(gpa, &[_]u32{ 0, 1, 2, 3 });
++    defer gpa.free(padded);
++    try std.testing.expectEqual(@as(usize, 8), padded.len);
++}
+diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/flashnext/cuda_int4_load.zig
+index a98891f4c..daca24f43 100644
+--- a/zig/src/families/flashnext/cuda_int4_load.zig
++++ b/zig/src/families/flashnext/cuda_int4_load.zig
+@@ -7,6 +7,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const cuda = @import("cuda");
+         const wt = @import("cuda_prompt_wt.zig").NS(S);
+         const int4 = @import("cuda_int4.zig");
++
++        // The gather tests of the draft head's int4 coding, beside the packers they exercise.
++        test {
++            _ = @import("cuda_int4_gather.zig");
++        }
++
+         /// One layer's packed routed experts and the buffers behind them.
+         pub const Owned = struct {
+             up: cuda.DeviceBuffer,
+@@ -46,7 +52,104 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return .{ .qweight = qw.bytes, .scales = sc.bytes, .n_full = n, .k_full = k };
+         }
+ 
+-        /// Every routed expert of `prefix` whole, gate and up rows [E][2], down [E], groups of 128, one expert at a time.
++        /// The experts one staged chunk holds: its host staging stays small and its uploads are four a chunk.
++        pub const staged_experts: usize = 16;
++
++        /// The packers a chunk runs on: one a core, up to sixteen (the repack is the load's whole cost; W13/OTS-539: int4 load 168.6 s at 1, 116.2 s at 4, 90.5 s at 8, 78.1 s at 16, golden 6/6, host RAM +2 GiB).
++        pub const packers_max: usize = 16;
++
++        /// The experts of the chunk that starts at expert `x`. A usize by signature: `@min` of a comptime-known count and a
++        /// runtime one narrows to u5 under Zig 0.17, and then `n * 3` and `n * 2 * uw` wrap (to 16 and 0 in ReleaseFast), which
++        /// left a chunk's experts unpacked and its uploads empty (OTS-114's 0/6, OTS-127).
++        pub fn chunkLen(x: usize) usize {
++            return @min(staged_experts, wt.experts_n - x);
++        }
++
++        /// How many packers this host runs.
++        pub fn packers() usize {
++            return packersFor(std.Thread.getCpuCount());
++        }
++
++        var cpu_count_logged: std.atomic.Value(bool) = .init(false);
++
++        /// The packers for a core count read: one when the count could not be read, and the fallback is logged once.
++        fn packersFor(cpus: std.Thread.CpuCountError!usize) usize {
++            const n = cpus catch |err| {
++                if (!cpu_count_logged.swap(true, .monotonic)) std.log.warn("int4 loader: the core count is unreadable ({t}); packing on one thread", .{err});
++                return @min(1, packers_max);
++            };
++            return @min(n, packers_max);
++        }
++
++        test "packers: an unreadable core count packs on one thread, a readable one caps at packers_max" {
++            try std.testing.expectEqual(@as(usize, 1), packersFor(error.Unexpected));
++            try std.testing.expect(cpu_count_logged.load(.monotonic));
++            try std.testing.expectEqual(@min(@as(usize, 3), packers_max), packersFor(3));
++            try std.testing.expectEqual(packers_max, packersFor(packers_max + 100));
++        }
++
++        /// One staged chunk: its experts' sources, the host staging they pack into, and a worker's error slot.
++        pub const Pack = struct {
++            srcs: []const int4.Source, // [n][gate, up, down]
++            hw: []u32,
++            hs: []u16,
++            hdw: []u32,
++            hds: []u16,
++            uw: usize,
++            us: usize,
++            dw: usize,
++            ds: usize,
++            width: usize,
++            dims: usize,
++            next: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
++            errors: []?anyerror,
++
++            fn run(p: *Pack, me: usize) void {
++                const gu: int4.Slice = .{ .n0 = 0, .n = p.width, .k0 = 0, .k = p.dims, .gs = int4.checkpoint_group };
++                const dn: int4.Slice = .{ .n0 = 0, .n = p.dims, .k0 = 0, .k = p.width, .gs = int4.checkpoint_group };
++                while (true) {
++                    const i = p.next.fetchAdd(1, .monotonic);
++                    if (i >= p.srcs.len / 3) return;
++                    const gate = p.srcs[i * 3];
++                    const upx = p.srcs[i * 3 + 1];
++                    const downx = p.srcs[i * 3 + 2];
++                    int4.packWords(gate, gu, p.hw[i * 2 * p.uw ..][0..p.uw]) catch |e| return p.fail(me, e);
++                    int4.packScales(gate, gu, p.hs[i * 2 * p.us ..][0..p.us]) catch |e| return p.fail(me, e);
++                    int4.packWords(upx, gu, p.hw[(i * 2 + 1) * p.uw ..][0..p.uw]) catch |e| return p.fail(me, e);
++                    int4.packScales(upx, gu, p.hs[(i * 2 + 1) * p.us ..][0..p.us]) catch |e| return p.fail(me, e);
++                    int4.packWords(downx, dn, p.hdw[i * p.dw ..][0..p.dw]) catch |e| return p.fail(me, e);
++                    int4.packScales(downx, dn, p.hds[i * p.ds ..][0..p.ds]) catch |e| return p.fail(me, e);
++                }
++            }
++
++            fn fail(p: *Pack, me: usize, e: anyerror) void {
++                p.errors[me] = e;
++            }
++        };
++
++        /// One chunk's experts ([n][gate, up, down] sources) packed into the staging on `errors.len` workers; the staging
++        /// slices it filled come back. The result is byte for byte what packing the experts one at a time gives.
++        pub fn packChunk(srcs: []const int4.Source, hw: []u32, hs: []u16, hdw: []u32, hds: []u16, errors: []?anyerror, width: usize, dims: usize) !Pack {
++            const n = srcs.len / 3;
++            const uw = int4.wordsOf(width, dims);
++            const us = int4.scalesOf(width, dims, int4.checkpoint_group);
++            const dw = int4.wordsOf(dims, width);
++            const ds = int4.scalesOf(dims, width, int4.checkpoint_group);
++            @memset(errors, null);
++            var pack: Pack = .{ .srcs = srcs, .hw = hw[0 .. n * 2 * uw], .hs = hs[0 .. n * 2 * us], .hdw = hdw[0 .. n * dw], .hds = hds[0 .. n * ds], .uw = uw, .us = us, .dw = dw, .ds = ds, .width = width, .dims = dims, .errors = errors };
++            var threads: [packers_max]?std.Thread = @splat(null);
++            var live: usize = 0;
++            for (0..@min(errors.len, packers_max)) |w| {
++                threads[w] = std.Thread.spawn(.{}, Pack.run, .{ &pack, w }) catch null;
++                if (threads[w] != null) live += 1;
++            }
++            if (live == 0) pack.run(0); // no thread to be had: this thread packs the chunk
++            for (threads) |t| if (t) |th| th.join();
++            for (errors) |maybe| if (maybe) |err| return err;
++            return pack;
++        }
++
++        /// Every routed expert of `prefix`: packed on `packers()` workers a staged chunk at a time, four uploads a chunk.
+         pub fn experts(a: std.mem.Allocator, d: *const cuda.Driver, store: *wt.Store, prefix: []const u8) !Owned {
+             const e = wt.experts_n;
+             const dims = wt.dims;
+@@ -63,31 +166,36 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             errdefer down.free();
+             var down_s = try cuda.DeviceBuffer.alloc(d, e * ds * 2);
+             errdefer down_s.free();
+-            const hw = try a.alloc(u32, 2 * uw);
++            const chunk: usize = staged_experts;
++            const hw = try a.alloc(u32, chunk * 2 * uw);
+             defer a.free(hw);
+-            const hs = try a.alloc(u16, 2 * us);
++            const hs = try a.alloc(u16, chunk * 2 * us);
+             defer a.free(hs);
+-            const hdw = try a.alloc(u32, dw);
++            const hdw = try a.alloc(u32, chunk * dw);
+             defer a.free(hdw);
+-            const hds = try a.alloc(u16, ds);
++            const hds = try a.alloc(u16, chunk * ds);
+             defer a.free(hds);
++            const srcs = try a.alloc(int4.Source, chunk * 3);
++            defer a.free(srcs);
++            const nw = packers();
++            const errors = try a.alloc(?anyerror, nw);
++            defer a.free(errors);
+             var buf: [256]u8 = undefined;
+-            for (0..e) |x| {
+-                defer store.release();
+-                for ([_][]const u8{ "gate_proj", "up_proj" }, 0..) |proj, m| {
+-                    const src = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, x, proj }), width, dims);
+-                    const sl: int4.Slice = .{ .n0 = 0, .n = width, .k0 = 0, .k = dims, .gs = int4.checkpoint_group };
+-                    try int4.packWords(src, sl, hw[m * uw ..][0..uw]);
+-                    try int4.packScales(src, sl, hs[m * us ..][0..us]);
++            var x: usize = 0;
++            while (x < e) : (x += chunk) {
++                const n = chunkLen(x);
++                defer store.release(); // the chunk's planes leave once its packers are done
++                for (0..n) |i| {
++                    const at = x + i;
++                    for ([_][]const u8{ "gate_proj", "up_proj" }, 0..) |proj, m|
++                        srcs[i * 3 + m] = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, at, proj }), width, dims);
++                    srcs[i * 3 + 2] = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.down_proj", .{ prefix, at }), dims, width);
+                 }
+-                const src = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.down_proj", .{ prefix, x }), dims, width);
+-                const sl: int4.Slice = .{ .n0 = 0, .n = dims, .k0 = 0, .k = width, .gs = int4.checkpoint_group };
+-                try int4.packWords(src, sl, hdw);
+-                try int4.packScales(src, sl, hds);
+-                try up.upload(x * 2 * uw * 4, std.mem.sliceAsBytes(hw));
+-                try up_s.upload(x * 2 * us * 2, std.mem.sliceAsBytes(hs));
+-                try down.upload(x * dw * 4, std.mem.sliceAsBytes(hdw));
+-                try down_s.upload(x * ds * 2, std.mem.sliceAsBytes(hds));
++                const pack = try packChunk(srcs[0 .. n * 3], hw, hs, hdw, hds, errors, width, dims);
++                try up.upload(x * 2 * uw * 4, std.mem.sliceAsBytes(pack.hw));
++                try up_s.upload(x * 2 * us * 2, std.mem.sliceAsBytes(pack.hs));
++                try down.upload(x * dw * 4, std.mem.sliceAsBytes(pack.hdw));
++                try down_s.upload(x * ds * 2, std.mem.sliceAsBytes(pack.hds));
+             }
+             const ex: int4.Experts = .{ .up = up.ptr, .up_s = up_s.ptr, .down = down.ptr, .down_s = down_s.ptr, .count = @intCast(e), .width = @intCast(width), .dims = @intCast(dims), .gs_down = int4.checkpoint_group };
+             return .{ .up = up, .up_s = up_s, .down = down, .down_s = down_s, .ex = ex };
+@@ -112,6 +220,21 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return p;
+         }
+ 
++        /// The lm_head's rows at `ids` as one int4 matrix [ids.len, dims]: padded tiles stage, the logical columns copy out.
++        pub fn headGather(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, ids: []const u32, rows: usize) !wt.Q4 {
++            defer store.release();
++            const src = try source(store, "language_model.lm_head", wt.vocab, wt.dims);
++            const g = try @import("cuda_int4_gather.zig").mat(a, d, src, ids, rows);
++            var p = wt.Q4.empty(d);
++            p.w = g.w;
++            p.s = g.s;
++            p.n = ids.len;
++            p.k = wt.dims;
++            p.int4 = g.mat;
++            p.pad_w = g.pad;
++            return p;
++        }
++
+         /// The lm_head's rows at `ids` dequantized to BF16 ((q - 8) * scale rounded): the draft head's source (drafts only).
+         pub fn headRows(a: std.mem.Allocator, store: *wt.Store, ids: []const u32) ![]u8 {
+             defer store.release();
+@@ -127,5 +250,150 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             };
+             return out;
+         }
++
++        test "chunked expert packing: a chunk's staging equals packing its experts one at a time, byte for byte" {
++            const a = std.testing.allocator;
++            const width: usize = 128;
++            const dims: usize = 256;
++            const n: usize = 5;
++            var prng = std.Random.DefaultPrng.init(0x46);
++            const r = prng.random();
++            var srcs: [n * 3]int4.Source = undefined;
++            var owned: [n * 3 * 2][]u8 = undefined;
++            for (0..n * 3) |i| {
++                const down = i % 3 == 2;
++                const nn = if (down) dims else width;
++                const kk = if (down) width else dims;
++                const qw = try a.alloc(u8, kk / 8 * nn * 4);
++                const sc = try a.alloc(u8, kk / int4.checkpoint_group * nn * 2);
++                r.bytes(qw);
++                r.bytes(sc);
++                owned[i * 2] = qw;
++                owned[i * 2 + 1] = sc;
++                srcs[i] = .{ .qweight = qw, .scales = sc, .n_full = nn, .k_full = kk };
++            }
++            defer for (owned) |o| a.free(o);
++            const uw = int4.wordsOf(width, dims);
++            const us = int4.scalesOf(width, dims, int4.checkpoint_group);
++            const dw = int4.wordsOf(dims, width);
++            const ds = int4.scalesOf(dims, width, int4.checkpoint_group);
++            const hw = try a.alloc(u32, n * 2 * uw);
++            defer a.free(hw);
++            const hs = try a.alloc(u16, n * 2 * us);
++            defer a.free(hs);
++            const hdw = try a.alloc(u32, n * dw);
++            defer a.free(hdw);
++            const hds = try a.alloc(u16, n * ds);
++            defer a.free(hds);
++            const ew = try a.alloc(u32, n * 2 * uw);
++            defer a.free(ew);
++            const es = try a.alloc(u16, n * 2 * us);
++            defer a.free(es);
++            const edw = try a.alloc(u32, n * dw);
++            defer a.free(edw);
++            const eds = try a.alloc(u16, n * ds);
++            defer a.free(eds);
++            const gu: int4.Slice = .{ .n0 = 0, .n = width, .k0 = 0, .k = dims, .gs = int4.checkpoint_group };
++            const dn: int4.Slice = .{ .n0 = 0, .n = dims, .k0 = 0, .k = width, .gs = int4.checkpoint_group };
++            for (0..n) |i| { // the serial order: gate, up, down of one expert at a time
++                try int4.packWords(srcs[i * 3], gu, ew[i * 2 * uw ..][0..uw]);
++                try int4.packScales(srcs[i * 3], gu, es[i * 2 * us ..][0..us]);
++                try int4.packWords(srcs[i * 3 + 1], gu, ew[(i * 2 + 1) * uw ..][0..uw]);
++                try int4.packScales(srcs[i * 3 + 1], gu, es[(i * 2 + 1) * us ..][0..us]);
++                try int4.packWords(srcs[i * 3 + 2], dn, edw[i * dw ..][0..dw]);
++                try int4.packScales(srcs[i * 3 + 2], dn, eds[i * ds ..][0..ds]);
++            }
++            for ([_]usize{ 1, 2, 3, 8 }) |workers| {
++                var errors: [8]?anyerror = undefined;
++                @memset(hw, 0xAAAAAAAA);
++                @memset(hs, 0xAAAA);
++                @memset(hdw, 0xAAAAAAAA);
++                @memset(hds, 0xAAAA);
++                const p = try packChunk(&srcs, hw, hs, hdw, hds, errors[0..workers], width, dims);
++                try std.testing.expectEqualSlices(u32, ew, p.hw);
++                try std.testing.expectEqualSlices(u16, es, p.hs);
++                try std.testing.expectEqualSlices(u32, edw, p.hdw);
++                try std.testing.expectEqualSlices(u16, eds, p.hds);
++            }
++        }
++
++        test "chunked expert packing: the real checkpoint's layer, chunked against one at a time (TF_OTS127_CKPT)" {
++            const dir = if (std.c.getenv("TF_OTS127_CKPT")) |v| std.mem.span(v) else return error.SkipZigTest;
++            const a = std.testing.allocator;
++            var store = try wt.Store.open(a, std.testing.io, dir);
++            defer store.deinit();
++            const prefix = "language_model.model.layers.0.mlp";
++            const width = wt.moe_w;
++            const dims = wt.dims;
++            const uw = int4.wordsOf(width, dims);
++            const us = int4.scalesOf(width, dims, int4.checkpoint_group);
++            const dw = int4.wordsOf(dims, width);
++            const ds = int4.scalesOf(dims, width, int4.checkpoint_group);
++            const chunk = staged_experts;
++            const hw = try a.alloc(u32, chunk * 2 * uw);
++            defer a.free(hw);
++            const hs = try a.alloc(u16, chunk * 2 * us);
++            defer a.free(hs);
++            const hdw = try a.alloc(u32, chunk * dw);
++            defer a.free(hdw);
++            const hds = try a.alloc(u16, chunk * ds);
++            defer a.free(hds);
++            const ew = try a.alloc(u32, 2 * uw);
++            defer a.free(ew);
++            const es = try a.alloc(u16, 2 * us);
++            defer a.free(es);
++            const edw = try a.alloc(u32, dw);
++            defer a.free(edw);
++            const eds = try a.alloc(u16, ds);
++            defer a.free(eds);
++            const srcs = try a.alloc(int4.Source, chunk * 3);
++            defer a.free(srcs);
++            var errors: [packers_max]?anyerror = undefined;
++            const gu: int4.Slice = .{ .n0 = 0, .n = width, .k0 = 0, .k = dims, .gs = int4.checkpoint_group };
++            const dn: int4.Slice = .{ .n0 = 0, .n = dims, .k0 = 0, .k = width, .gs = int4.checkpoint_group };
++            var buf: [256]u8 = undefined;
++            var bad: usize = 0;
++            var x: usize = 0;
++            while (x < 64) : (x += chunk) { // the first four chunks
++                for (0..chunk) |i| {
++                    for ([_][]const u8{ "gate_proj", "up_proj" }, 0..) |proj, m|
++                        srcs[i * 3 + m] = try source(&store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, x + i, proj }), width, dims);
++                    srcs[i * 3 + 2] = try source(&store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.down_proj", .{ prefix, x + i }), dims, width);
++                }
++                const p = try packChunk(srcs, hw, hs, hdw, hds, errors[0..packers()], width, dims);
++                store.release();
++                for (0..chunk) |i| { // the serial path: one expert's planes at a time
++                    defer store.release();
++                    for ([_][]const u8{ "gate_proj", "up_proj" }, 0..) |proj, m| {
++                        const s = try source(&store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, x + i, proj }), width, dims);
++                        try int4.packWords(s, gu, ew[m * uw ..][0..uw]);
++                        try int4.packScales(s, gu, es[m * us ..][0..us]);
++                    }
++                    const s = try source(&store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.down_proj", .{ prefix, x + i }), dims, width);
++                    try int4.packWords(s, dn, edw);
++                    try int4.packScales(s, dn, eds);
++                    if (!std.mem.eql(u32, ew, p.hw[i * 2 * uw ..][0 .. 2 * uw]) or !std.mem.eql(u16, es, p.hs[i * 2 * us ..][0 .. 2 * us]) or
++                        !std.mem.eql(u32, edw, p.hdw[i * dw ..][0..dw]) or !std.mem.eql(u16, eds, p.hds[i * ds ..][0..ds]))
++                    {
++                        bad += 1;
++                        std.debug.print("expert {d} differs\n", .{x + i});
++                    }
++                }
++            }
++            std.debug.print("compared {d} experts, {d} differ\n", .{ x, bad });
++            try std.testing.expectEqual(@as(usize, 0), bad);
++        }
++
++        test "chunked expert packing: every chunk's expert count is a usize that survives its x3 and x2 products" {
++            try std.testing.expect(@TypeOf(chunkLen(0)) == usize);
++            var total: usize = 0;
++            var x: usize = 0;
++            while (x < wt.experts_n) : (x += staged_experts) {
++                const n = chunkLen(x);
++                total += n;
++            }
++            try std.testing.expectEqual(wt.experts_n, total);
++            try std.testing.expectEqual(@as(usize, 48), chunkLen(0) * 3);
++        }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_int4_pad_lane_test.zig b/zig/src/families/flashnext/cuda_int4_pad_lane_test.zig
+new file mode 100644
+index 000000000..a657ebe6d
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_int4_pad_lane_test.zig
+@@ -0,0 +1,81 @@
++//! Pass.lane on a padded int4 matrix (the draft head): the kernel writes whole n8 tiles into the staging, then the logical
++//! columns are copied out. A lane without that staging would run the kernel on the logical width straight into `out`.
++const std = @import("std");
++const cuda = @import("cuda");
++const flashnext_geom = @import("cuda_shape.zig");
++const parts = @import("cuda_batch_state.zig").NS(flashnext_geom.flashnext);
++const batch = @import("cuda_batch.zig").NS(flashnext_geom.flashnext);
++const prompt_wt = @import("cuda_prompt_wt.zig").NS(flashnext_geom.flashnext);
++
++const int4_id = 0x100;
++const copy_id = 0x200;
++
++const Rec = struct {
++    var launches: usize = 0;
++    var int4_n: c_int = 0;
++    var int4_out: u64 = 0;
++    var copy_src: u64 = 0;
++    var copy_dst: u64 = 0;
++    var copy_width: c_int = 0;
++
++    fn arg(comptime T: type, args: ?[*]?*anyopaque, i: usize) T {
++        return @as(*const T, @ptrCast(@alignCast(args.?[i].?))).*;
++    }
++
++    fn launch(f: cuda.abi.Function, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: cuda.abi.Stream, args: ?[*]?*anyopaque, _: ?[*]?*anyopaque) callconv(.c) c_int {
++        launches += 1;
++        switch (@intFromPtr(f)) {
++            // fn_int4: x, x_stride, slots, w, scales, k, n, items, counts, members, rows, out, out_stride, ...
++            int4_id => {
++                int4_n = arg(c_int, args, 6);
++                int4_out = arg(u64, args, 11);
++            },
++            // fn_copy_cols: src, src_pitch, dst, dst_pitch, width
++            copy_id => {
++                copy_src = arg(u64, args, 0);
++                copy_dst = arg(u64, args, 2);
++                copy_width = arg(c_int, args, 4);
++            },
++            else => unreachable,
++        }
++        return 0;
++    }
++};
++
++fn handle(d: *const cuda.Driver, id: usize) cuda.Function {
++    return .{ .d = d, .handle = @ptrFromInt(id) };
++}
++
++test "a padded int4 head: the lane's kernel writes the staging at the padded width and the logical columns are copied out" {
++    var d: cuda.Driver = undefined;
++    d.api.cuLaunchKernel = Rec.launch;
++    var k: parts.Kernels = undefined;
++    k.int4.fns = @splat(@splat(@splat(handle(&d, int4_id))));
++    k.int4.blocks = @splat(@splat(@splat(1)));
++    k.int4.head_mt = 1;
++    k.copy_cols = handle(&d, copy_id);
++    var s: parts.Scratch = undefined;
++    var p: batch.Pass(void) = .{ .gpa = std.testing.allocator, .io = undefined, .stream = .{ .d = &d, .handle = null }, .tri = {}, .k = &k, .s = &s, .m = undefined, .seq = undefined, .hooks = undefined };
++    const z: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0, .len = 0 };
++    // 60 logical columns packed as 64 (whole n8 tiles x 4), staged at 0x4000, copied out to 0x8000
++    const head: prompt_wt.Q4 = .{ .w = z, .s = z, .b = z, .n = 60, .k = 128, .int4 = .{ .w = 0x1000, .s = 0x2000, .n = 60, .k = 128, .pad = .{ .buf = 0x4000, .n = 64, .rows = 4 } } };
++    Rec.launches = 0;
++    const res = try p.lane(0x10000, 0, head, 0x8000, 0, 3, 1);
++    try std.testing.expectEqual(@as(usize, 1), res);
++    try std.testing.expectEqual(@as(usize, 2), Rec.launches);
++    try std.testing.expectEqual(@as(c_int, 64), Rec.int4_n);
++    try std.testing.expectEqual(@as(u64, 0x4000), Rec.int4_out);
++    try std.testing.expectEqual(@as(u64, 0x4000), Rec.copy_src);
++    try std.testing.expectEqual(@as(u64, 0x8000), Rec.copy_dst);
++    try std.testing.expectEqual(@as(c_int, 60), Rec.copy_width);
++}
++
++test "an int4 head in groups other than 128 is refused by the lane, not run on the dense path" {
++    var d: cuda.Driver = undefined;
++    var k: parts.Kernels = undefined;
++    var s: parts.Scratch = undefined;
++    var p: batch.Pass(void) = .{ .gpa = std.testing.allocator, .io = undefined, .stream = .{ .d = &d, .handle = null }, .tri = {}, .k = &k, .s = &s, .m = undefined, .seq = undefined, .hooks = undefined };
++    const z: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0, .len = 0 };
++    const head: prompt_wt.Q4 = .{ .w = z, .s = z, .b = z, .n = 64, .k = 128, .int4 = .{ .w = 0x1000, .s = 0x2000, .n = 64, .k = 128, .gs = 64 } };
++    try std.testing.expectError(error.UnsupportedGroup, p.lane(0x10000, 0, head, 0x8000, 0, 3, 1));
++}
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index 34d58a518..f4d73ff97 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -339,7 +339,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 errdefer h.artifact.deinit();
+                 h.ids = h.artifact.ids();
+                 h.service = try lanes.proposal_head.Service.legacy(gpa, &h.artifact);
+-                h.draft = try head_load.draft(gpa, driver, &store, &h.artifact, role);
++                h.draft = try head_load.draft(gpa, driver, &store, &h.artifact, role, max_rows);
+                 errdefer h.draft.free();
+                 if (!storedRows(&h.draft)) return error.DraftHeadFormat;
+                 h.module = try cuda.Module.load(driver, cuda.kernels.flashnext_mtp);
+diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
+index 55aa66e18..6d6e0fd9f 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draft.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
+@@ -499,5 +499,17 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         test "the draft head's rows are 4-bit unless the environment asks for the exact rows" {
+             try std.testing.expectEqual(.affine4, @import("cuda_mtp_load.zig").NS(S).default_mode);
+         }
++        test "draft head rows: bf16, affine4 and int4 are selectable and another coding is refused" {
++            const load = @import("cuda_mtp_load.zig").NS(S);
++            try std.testing.expectEqual(.affine4, try load.modeOf(null));
++            try std.testing.expectEqual(.bf16, try load.modeOf("bf16"));
++            try std.testing.expectEqual(.affine4, try load.modeOf("affine4"));
++            try std.testing.expectEqual(.int4, try load.modeOf("int4"));
++            try std.testing.expectError(error.BadDraftHead, load.modeOf("fp8"));
++        }
++
++        test {
++            _ = @import("cuda_int4_load.zig").NS(S); // its gather tests live beside the packers
++        }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_mtp_load.zig b/zig/src/families/flashnext/cuda_mtp_load.zig
+index 39706d0ad..819b0884d 100644
+--- a/zig/src/families/flashnext/cuda_mtp_load.zig
++++ b/zig/src/families/flashnext/cuda_mtp_load.zig
+@@ -13,26 +13,38 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const environment = @import("sys").environment;
+ 
+         /// How a bf16 language head's draft rows are held; the order is the setting's accepted words.
+-        pub const Mode = enum { bf16, affine4 };
++        pub const Mode = enum { bf16, affine4, int4 };
+ 
+         /// What an unset or blank TF_FLASHNEXT_DRAFT_HEAD selects: the rows as 4-bit affine groups of 32.
+         pub const default_mode: Mode = .affine4;
+ 
+         /// The setting's text as its reader takes it: unset/blank is the default.
+         fn parse(raw: ?[]const u8) !Mode {
+-            return @fromBackingInt(@intCast(try environment.value(u1, name, raw, @backingInt(default_mode))));
++            return @fromBackingInt(@intCast(try environment.value(u2, name, raw, @backingInt(default_mode))));
+         }
+ 
+         pub fn mode() !Mode {
+-            return @fromBackingInt(@intCast(try environment.read(u1, name, @backingInt(default_mode))));
++            return @fromBackingInt(@intCast(try environment.read(u2, name, @backingInt(default_mode))));
+         }
+ 
+-        pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode) !wt.Q4 {
++        /// TF_FLASHNEXT_DRAFT_HEAD as plain text: `bf16`, `affine4` (the default) or `int4` (the checkpoint's own codes); tests drive it.
++        pub fn modeOf(value: ?[]const u8) !Mode {
++            const v = value orelse return default_mode;
++            if (std.mem.eql(u8, v, "bf16")) return .bf16;
++            if (std.mem.eql(u8, v, "affine4")) return .affine4;
++            if (std.mem.eql(u8, v, "int4")) return .int4;
++            return error.BadDraftHead;
++        }
++
++        pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode, rows_max: usize) !wt.Q4 {
+             const ids = artifact.ids();
+             const affine = role == .affine4;
+-            if (@import("cuda_int4_load.zig").NS(S).headIsInt4(store)) {
+-                // INT4-AutoRound: the GPTQ head's rows dequantized (drafts only propose; the verify keeps the target's tokens)
+-                const rows = try @import("cuda_int4_load.zig").NS(S).headRows(a, store, ids);
++            const int4_load = @import("cuda_int4_load.zig").NS(S);
++            if (role == .int4 and !int4_load.headIsInt4(store)) return error.DraftHeadNotInt4;
++            if (int4_load.headIsInt4(store)) {
++                // INT4-AutoRound: int4 keeps the GPTQ head's own codes, the other codings re-code its dequantized rows
++                if (role == .int4) return int4_load.headGather(a, d, store, ids, rows_max);
++                const rows = try int4_load.headRows(a, store, ids);
+                 defer a.free(rows);
+                 if (affine) return quantized(a, d, rows, ids.len);
+                 return projection.dense(a, d, .{ .dtype = .bf16, .rank = 2, .shape = .{ ids.len, wt.dims, 1, 1, 1 }, .bytes = rows });
+diff --git a/zig/src/families/flashnext/cuda_projection.zig b/zig/src/families/flashnext/cuda_projection.zig
+index 4f960fe95..dad97d6a1 100644
+--- a/zig/src/families/flashnext/cuda_projection.zig
++++ b/zig/src/families/flashnext/cuda_projection.zig
+@@ -22,6 +22,8 @@ pub const Projection = struct {
+     affine8: ?cuda.qlinear.AffineN = null,
+     /// INT4-AutoRound's GPTQ int4 matrix (the lm_head): words in `w`, scales in `s`; fn_int4.cu runs it
+     int4: ?@import("cuda_int4.zig").Mat = null,
++    /// The tile staging an int4 matrix with more packed than logical columns writes through (the draft head's pad).
++    pad_w: ?cuda.DeviceBuffer = null,
+     /// rows [at, at + n) of the output held as BF16 beside a block-FP8 `native` whose rows there are zero
+     tail: ?Tail = null,
+     tail_w: ?cuda.DeviceBuffer = null,
+@@ -49,6 +51,7 @@ pub const Projection = struct {
+             self.parts_len = 0;
+         }
+         if (self.tail_w) |*t| t.free();
++        if (self.pad_w) |*p| p.free();
+     }
+ 
+     pub fn empty(d: *const cuda.Driver) Projection {
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 4665e493d..347b96e63 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -362,7 +362,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_CONFIDENCE", .scope = .flashnext, .kind = .signed_real, .forms = "a finite number (default -0.4)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT", .scope = .flashnext, .kind = .word, .words = &.{"rows"}, .forms = "rows for the rows path (unset or blank keeps the plain path)" },
+     .{ .name = "TENSORFOLD_API_KEY", .scope = .chat, .kind = .path, .trim = " \t\n\r\x0b\x0c", .forms = "API keys split by commas, without control characters (checked here by tensorfold chat --url)" },
+-    .{ .name = "TF_FLASHNEXT_DRAFT_HEAD", .scope = .flashnext, .kind = .word, .words = &.{ "bf16", "affine4" }, .forms = "bf16 or affine4 (unset or blank keeps affine4, a bf16 language head's draft rows as 4-bit groups of 32; bf16 keeps the rows as stored)" },
++    .{ .name = "TF_FLASHNEXT_DRAFT_HEAD", .scope = .flashnext, .kind = .word, .words = &.{ "bf16", "affine4", "int4" }, .forms = "bf16, affine4 or int4 (unset or blank keeps affine4, a bf16 language head's draft rows as 4-bit groups of 32; bf16 keeps the rows as stored; int4 keeps an INT4-AutoRound head's own codes)" },
+     // Family rank and prompt settings below are read through their own family's startup scope.
+     .{ .name = "TF_GLM_INDEX_CUDA", .scope = .glm, .kind = .word, .words = &.{ "1", "0", "scores" }, .forms = "1 (both kernels), 0 (neither) or scores (scores only; unset or blank is both)" },
+     .{ .name = "TF_GLM_KV_HOST_GIB", .scope = .glm, .kind = .real, .forms = "a finite GiB amount of at least 0 (unset or blank uses one full window and 16 rows a page)" },
+diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
+index ad7028124..67fec6777 100644
+--- a/zig/src/platform/environment_flashnext_test.zig
++++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -174,6 +174,7 @@ test "Flash Next strict env: the draft head keeps bf16 and affine4 in the reader
+     const name = "TF_FLASHNEXT_DRAFT_HEAD";
+     try check(name, "bf16", true);
+     try check(name, "affine4", true);
++    try check(name, "int4", true);
+     // the words' order is the reader's: bf16 is 0 and affine4 is 1, its default
+     try t.expectEqual(@as(u1, 0), try e.value(u1, name, "bf16", 1));
+     try t.expectEqual(@as(u1, 1), try e.value(u1, name, "affine4", 0));
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 36cdcc470..ec37c9dbe 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -626,6 +626,7 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .raw = "64", .n = 64 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "128", .n = 128 },
+ } ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.

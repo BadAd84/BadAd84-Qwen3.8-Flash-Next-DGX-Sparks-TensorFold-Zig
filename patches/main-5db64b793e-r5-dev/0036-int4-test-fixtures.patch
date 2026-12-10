@@ -1,0 +1,23 @@
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index d6df4976b..eb98fd5ef 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -135,11 +135,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+                 /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); the slices.
+                 pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !usize {
+-                    // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows
++                    // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows, for the group sizes the kernel builds
+                     if (w.int4) |m4| {
+-                        if (sk != 1) return error.UnexpectedTensor;
+-                        try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
+-                        return 1;
++                        if (m4.gs != @import("cuda_int4.zig").checkpoint_group) return error.UnsupportedGroup;
++                        {
++                            if (sk != 1) return error.UnexpectedTensor;
++                            try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
++                            return 1;
++                        }
+                     }
+                     if (w.tail) |t| {
+                         // block-FP8 rows with zero codes where the BF16 tail goes, then the tail's rows copied into place

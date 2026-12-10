@@ -1,0 +1,14 @@
+diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
+index 261ba4392..55aa66e18 100644
+--- a/zig/src/families/flashnext/cuda_mtp_draft.zig
++++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
+@@ -495,5 +495,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 try std.testing.expectEqual(saved[1], Draft.Layout.of(.half).saved);
+             }
+         }
++
++        test "the draft head's rows are 4-bit unless the environment asks for the exact rows" {
++            try std.testing.expectEqual(.affine4, @import("cuda_mtp_load.zig").NS(S).default_mode);
++        }
+     };
+ }

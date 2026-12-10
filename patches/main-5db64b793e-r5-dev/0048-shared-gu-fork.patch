@@ -1,0 +1,761 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index 85cc49b80..eaef278d9 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -407,6 +407,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     b.step("test-flashnext-part-rows-host", "The MTP head's fc_h lane fits part, and the default chunk stays under three gigabytes").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "fc_h lane fits part", "scratch at the default chunk" } })).step);
+     b.step("test-flashnext-int4-host", "The INT4 port's packer tests, the draft head's column gather and the head's row tiles, the chunked expert loader's packing, and its published GPTQ config admitted through core.quant.gptq, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "shuffle puts input 2i", "packWords: a lane's word", "symmetric zero points and the kernel symbols", "INT4-AutoRound's published GPTQ config", "draft head gather:", "head row tiles:", "chunked expert packing:" } })).step);
+     b.step("test-flashnext-draft-head-host", "The draft head's BF16 lane refuses a projection the drafter's recode changed and its three row codings are selectable, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "draft head format:", "draft head rows:" } })).step);
++    b.step("test-flashnext-shared-gu-host", "The stitched [gate; up] shared expert's K-slice equality and the early fork's row cap, gates and launch order, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "stitched [gate; up]", "TF_FLASHNEXT_SHARED_EARLY_ROWS", "the early fork takes", "the early fork's side stream" } })).step);
+     b.step("test-living-host", "Family-neutral learner, saved form and commit gate on host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.living })).step);
+     const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
+     b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
+diff --git a/zig/kernels/cuda/flashnext_hc.cu b/zig/kernels/cuda/flashnext_hc.cu
+index 126476dc9..97dde764a 100644
+--- a/zig/kernels/cuda/flashnext_hc.cu
++++ b/zig/kernels/cuda/flashnext_hc.cu
+@@ -446,6 +446,14 @@ extern "C" __global__ void fn_shared_swiglu(const __nv_bfloat16* GATE, const __n
+     ACT[at] = __float2bfloat16_rn(__fmul_rn(bsilu(bf(GATE[at])), bf(UP[at])));
+ }
+ 
++// The stitched [gate; up] rows: gate then up a row; the same bf16 steps as fn_shared_swiglu, so act rows are its bytes.
++extern "C" __global__ void fn_shared_swiglu_gu(const __nv_bfloat16* GU, __nv_bfloat16* ACT, int W) {
++    const int r = blockIdx.x, j = blockIdx.y * blockDim.x + threadIdx.x;
++    if (j >= W) return;
++    const long long g = static_cast<long long>(r) * 2 * W + j;
++    ACT[static_cast<long long>(r) * W + j] = __float2bfloat16_rn(__fmul_rn(bsilu(bf(GU[g])), bf(GU[g + W])));
++}
++
+ // Write only the final reserved slot; routed slots retain their FP32 partial sums.
+ extern "C" __global__ void fn_shared_scatter(const float* SHARED, float* Y, int D, int SLOTS) { flashnext_pdl::enter();
+     const int r = blockIdx.x, j = blockIdx.y * blockDim.x + threadIdx.x;
+diff --git a/zig/src/core/contract/flashnext_shared_pending.zig b/zig/src/core/contract/flashnext_shared_pending.zig
+new file mode 100644
+index 000000000..08d82c848
+--- /dev/null
++++ b/zig/src/core/contract/flashnext_shared_pending.zig
+@@ -0,0 +1,14 @@
++//! The stitched shared expert's SwiGLU: binding-derived launch, compiled usage on the five recorded SMs.
++const std = @import("std");
++const registry = @import("registry.zig");
++
++/// fn_shared_swiglu_gu's usage, glue image, nvcc 13.3: sm_80..121 in limits.sms order, 1,024 reserved shared left out.
++pub const records = [_]registry.CudaRecord{
++    .{ .launch = .{ .name = "flashnext_hc fn_shared_swiglu_gu", .symbol = "fn_shared_swiglu_gu", .image = "flashnext_hc", .threads = 256 }, .usage = .{ .{ .regs = 22, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 23, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 }, .{ .regs = 20, .static = 0, .bound = 0 } } },
++};
++
++test "the stitched SwiGLU's record names its launch and carries a measured row for every recorded SM" {
++    try std.testing.expectEqualStrings("fn_shared_swiglu_gu", records[0].launch.symbol);
++    try std.testing.expectEqual(@as(u32, 256), records[0].launch.threads);
++    for (records[0].usage) |u| try std.testing.expect(u.regs > 0);
++}
+diff --git a/zig/src/core/contract/registry_joins.zig b/zig/src/core/contract/registry_joins.zig
+index 1d8b1bc49..4322d880b 100644
+--- a/zig/src/core/contract/registry_joins.zig
++++ b/zig/src/core/contract/registry_joins.zig
+@@ -92,6 +92,7 @@ pub const cuda_pending = @import("qmmf_sk1_pending.zig").records ++
+     @import("qwen_prompt_coop_records.zig").records ++
+     @import("qwen_int8_tiles_records.zig").records ++
+     @import("flashnext_tile_records.zig").pending ++
++    @import("flashnext_shared_pending.zig").records ++
+     @import("int4_records.zig").records ++
+     @import("exl3_prompt_pending.zig").records ++
+     @import("nemotron_draw_records.zig").records ++
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 281728c72..7f4527521 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -24,6 +24,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const split_lane = @import("cuda_split_lane.zig").NS(S);
+         const gdn_launch = @import("cuda_batch_gdn_launch.zig").NS(S);
+         const loop_pass = @import("cuda_loop_pass.zig").NS(S);
++        const side = @import("cuda_batch_side.zig").NS(S);
+ 
+         const layers_n = wt.layers_n;
+         const linear_n = wt.linear_n;
+@@ -441,15 +442,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     const s = self.s;
+                     const n = self.rows;
+                     const pairs = n * s.slots;
++                    const e = experts_n + 1;
++                    const plan: cuda.grouped.Plan = .{ .members = s.members, .items = s.items, .counts = s.counts, .rank = s.rank, .hist = s.hist };
+                     try self.copy(keep.moe_x, s.mixed, n * dims * 2);
++                    // the native prefix (y's zeros, then the early fork) runs before the router: the fork's side stream waits
++                    const native = lw.native_experts;
++                    var forked: ?side.Side = null;
++                    if (native) |*x| forked = try moe_native.prefix(self, x, n);
+                     try self.tri.routerMany(s.mixed, lw.router.ptr, s.router_l, dims, n);
+                     if (self.lora) |at| try loop_pass.router(self, at);
+                     try self.tri.topkMany(s.router_l, s.picks, s.wts, n, s.slots);
+                     try self.copy(keep.moe_ids, s.picks, pairs * 4);
+                     try self.copy(keep.moe_wts, s.wts, pairs * 4);
+-                    const e = experts_n + 1;
+-                    const plan: cuda.grouped.Plan = .{ .members = s.members, .items = s.items, .counts = s.counts, .rank = s.rank, .hist = s.hist };
+-                    if (lw.native_experts) |*native| return hc.moeRunPromptAware(self, native, n, pairs, plan, keep);
++                    if (native) |*x| return hc.moeRunPromptAware(self, x, n, pairs, plan, keep, forked);
+ 
+                     if (n >= 64) {
+                         // prompt rows on 64-pair factored tiles, expert_rows' bits
+diff --git a/zig/src/families/flashnext/cuda_batch_hc.zig b/zig/src/families/flashnext/cuda_batch_hc.zig
+index 6a4da94d6..bec6eea56 100644
+--- a/zig/src/families/flashnext/cuda_batch_hc.zig
++++ b/zig/src/families/flashnext/cuda_batch_hc.zig
+@@ -45,10 +45,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+ 
+         /// moe_native.run after taking the prompt rows' shared-direct decision: the write-back reads the output in place.
+-        pub fn moeRunPromptAware(pass: anytype, native: anytype, n: usize, pairs: usize, plan: anytype, keep: anytype) !void {
++        pub fn moeRunPromptAware(pass: anytype, native: anytype, n: usize, pairs: usize, plan: anytype, keep: anytype, forked: anytype) !void {
+             if (pass.hooks.prompt and (knobs.sharedDirect() catch false) and (pass.hooks.logits == .none or pass.hooks.streams != 0) and
+                 pass.hooks.moe_add == null and pass.m.pocket == null and keep.moe_branch == 0 and native.world == 1) pass.shared_direct = true;
+-            return @import("cuda_moe_native.zig").NS(S).run(pass, native, n, pairs, plan);
++            return @import("cuda_moe_native.zig").NS(S).run(pass, native, n, pairs, plan, forked);
+         }
+ 
+         /// The pass's pending writeback with hc_w's normalize in the same launch: the normed rows readoutNative reads.
+diff --git a/zig/src/families/flashnext/cuda_batch_seq_state.zig b/zig/src/families/flashnext/cuda_batch_seq_state.zig
+new file mode 100644
+index 000000000..f7d9a7867
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_batch_seq_state.zig
+@@ -0,0 +1,31 @@
++const flashnext_geom = @import("cuda_shape.zig");
++
++pub fn NS(comptime S: flashnext_geom.Shape) type {
++    return struct {
++        //! A sequence's device state one batched pass reads and leaves as the row-by-row path would.
++        const cuda = @import("cuda");
++
++        pub const SeqState = struct {
++            /// The sequence's generation (Seq.gen), for graph keys; 0 for the draft head's own views.
++            gen: u64 = 0,
++            media: ?@import("cuda_media.zig").NS(S).View = null,
++            conv: []cuda.DeviceBuffer,
++            state: []cuda.DeviceBuffer,
++            kc: []cuda.DeviceBuffer,
++            vc: []cuda.DeviceBuffer,
++            ikc: []cuda.DeviceBuffer,
++            /// Each attention layer's pooled indexer keys [cap / 4, 128] bf16.
++            pooled: []cuda.DeviceBuffer,
++            tail: cuda.DeviceBuffer,
++            history: *[2]i64,
++            /// Tokens the caches hold.
++            cap: usize,
++            /// Block scores for an attention block's rows [min(rows, att_rows), scoreStride(cap)] fp32 (the engine's).
++            scores: u64,
++            /// The attention caches' pages (pt 0: kc, vc, ikc and pooled are contiguous rows).
++            pg: @import("cuda_glue.zig").NS(S).Pg = .{},
++            /// The format of kc and vc (cuda_kv.zig): bf16 rows, or --kv-cache fp8's codes and scales.
++            kv: @import("cuda_kv.zig").NS(S).Kv = .bf16,
++        };
++    };
++}
+diff --git a/zig/src/families/flashnext/cuda_batch_side.zig b/zig/src/families/flashnext/cuda_batch_side.zig
+index ccc9afc9e..cc5702175 100644
+--- a/zig/src/families/flashnext/cuda_batch_side.zig
++++ b/zig/src/families/flashnext/cuda_batch_side.zig
+@@ -15,6 +15,25 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return @import("sys").environment.read(bool, "TF_FLASHNEXT_SHARED_SIDE", true) catch true;
+         }
+ 
++        /// TF_FLASHNEXT_SHARED_EARLY_ROWS: 0 (never) or the largest decode window forked before the router; needs SHARED_SIDE.
++        pub fn earlyRows(v: ?usize, side: bool) !usize {
++            const n = v orelse 0;
++            if (n > @import("batch_meta.zig").max_rows) {
++                std.log.warn("TF_FLASHNEXT_SHARED_EARLY_ROWS={d} refused: decode window rows 0..{d} (0: never)", .{ n, @import("batch_meta.zig").max_rows });
++                return error.BadSetting;
++            }
++            if (n > 0 and !side) {
++                std.log.warn("TF_FLASHNEXT_SHARED_EARLY_ROWS={d} refused: the early fork runs on the shared expert's side stream, which TF_FLASHNEXT_SHARED_SIDE=0 turns off", .{n});
++                return error.BadSetting;
++            }
++            return n;
++        }
++
++        /// Whether moeBlock forks this pass's shared expert before the router: decode only, rank 0, at most `cap` rows.
++        pub fn early(native: anytype, cap: usize, prompt: bool, n: usize) bool {
++            return cap != 0 and !prompt and n <= cap and native.rank == 0 and native.world == 1;
++        }
++
+         /// The shared expert's stream and the two points it forks and joins at.
+         pub const Side = struct {
+             stream: cuda.Stream,
+@@ -40,22 +59,28 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn run(pass: anytype, st: cuda.Stream, native: anytype, n: usize) !void {
+             const s = pass.s;
+             const glue = pass.tri.own orelse return error.NativeGlueRequired;
+-            if (native.shared[0].native != null and native.shared[1].native != null) {
+-                const many = [_]cuda.qmmf.Many{
+-                    .{ .w = native.shared[0].native.?, .out = s.shared_gate },
+-                    .{ .w = native.shared[1].native.?, .out = s.shared_up },
+-                };
+-                if (cuda.qmmf.manyEligible(pass.k.native_lane, n, &many)) {
+-                    try pass.k.native_lane.matmulMany(st, s.mixed, dims, n, &many, s.native_part);
++            if (native.shared_fused) {
++                // the stitched [gate; up] weight: one GEMM reads the MoE input once and writes both halves a row
++                try pass.k.projectionMatmul(st, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
++                try glue.sharedSwiGLUGu(st, s.shared_gate, s.shared_act, n, native.shared_width);
++            } else {
++                if (native.shared[0].native != null and native.shared[1].native != null) {
++                    const many = [_]cuda.qmmf.Many{
++                        .{ .w = native.shared[0].native.?, .out = s.shared_gate },
++                        .{ .w = native.shared[1].native.?, .out = s.shared_up },
++                    };
++                    if (cuda.qmmf.manyEligible(pass.k.native_lane, n, &many)) {
++                        try pass.k.native_lane.matmulMany(st, s.mixed, dims, n, &many, s.native_part);
++                    } else {
++                        try pass.k.nativeMatmul(st, s.mixed, dims, n, native.shared[0].native.?, s.shared_gate, s.native_part, .bf16);
++                        try pass.k.nativeMatmul(st, s.mixed, dims, n, native.shared[1].native.?, s.shared_up, s.native_part, .bf16);
++                    }
+                 } else {
+-                    try pass.k.nativeMatmul(st, s.mixed, dims, n, native.shared[0].native.?, s.shared_gate, s.native_part, .bf16);
+-                    try pass.k.nativeMatmul(st, s.mixed, dims, n, native.shared[1].native.?, s.shared_up, s.native_part, .bf16);
++                    try pass.k.projectionMatmul(st, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
++                    try pass.k.projectionMatmul(st, s.mixed, dims, n, native.shared[1], s.shared_up, s.native_part, .bf16);
+                 }
+-            } else {
+-                try pass.k.projectionMatmul(st, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
+-                try pass.k.projectionMatmul(st, s.mixed, dims, n, native.shared[1], s.shared_up, s.native_part, .bf16);
++                try glue.sharedSwiGLU(st, s.shared_gate, s.shared_up, s.shared_act, n, native.shared_width);
+             }
+-            try glue.sharedSwiGLU(st, s.shared_gate, s.shared_up, s.shared_act, n, native.shared_width);
+             try down(pass, st, s.shared_act, native, n);
+         }
+ 
+@@ -90,5 +115,30 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             if (side) |x| return pass.stream.wait(x.join);
+             if (native.rank == 0) try run(pass, pass.stream, native, n);
+         }
++
++        test "TF_FLASHNEXT_SHARED_EARLY_ROWS is 0..a decode window's rows and needs the side stream; anything else refused" {
++            const max_rows = @import("batch_meta.zig").max_rows;
++            try std.testing.expectEqual(@as(usize, 0), try earlyRows(null, true));
++            try std.testing.expectEqual(@as(usize, 0), try earlyRows(null, false));
++            try std.testing.expectEqual(@as(usize, 0), try earlyRows(0, false));
++            try std.testing.expectEqual(@as(usize, 6), try earlyRows(6, true));
++            try std.testing.expectEqual(max_rows, try earlyRows(max_rows, true));
++            try std.testing.expectError(error.BadSetting, earlyRows(max_rows + 1, true));
++            try std.testing.expectError(error.BadSetting, earlyRows(6, false));
++            try std.testing.expectError(error.BadSetting, earlyRows(1, false));
++        }
++
++        test "the early fork takes decode windows of at most the cap on one GPU's rank 0, never a prompt pass, never at 0" {
++            const Fake = struct { rank: usize, world: usize };
++            for ([_]usize{ 0, 1, 2, 6, 7, 64 }) |n| try std.testing.expect(!early(Fake{ .rank = 0, .world = 1 }, 0, false, n)); // 0 is never, at any n
++            for ([_]usize{ 1, 2, 5, 6 }) |n| try std.testing.expect(early(Fake{ .rank = 0, .world = 1 }, 6, false, n));
++            for ([_]usize{ 7, 8, 32, 64 }) |n| try std.testing.expect(!early(Fake{ .rank = 0, .world = 1 }, 6, false, n));
++            for ([_]usize{ 1, 6, 4096 }) |n| try std.testing.expect(!early(Fake{ .rank = 0, .world = 1 }, 6, true, n));
++            try std.testing.expect(early(Fake{ .rank = 0, .world = 1 }, 64, false, 64));
++            try std.testing.expect(early(Fake{ .rank = 0, .world = 1 }, 1, false, 1));
++            try std.testing.expect(!early(Fake{ .rank = 0, .world = 1 }, 1, false, 2));
++            try std.testing.expect(!early(Fake{ .rank = 1, .world = 1 }, 6, false, 1)); // the side stream is rank 0's
++            try std.testing.expect(!early(Fake{ .rank = 0, .world = 2 }, 6, false, 1)); // a rank's cut is not forked
++        }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index 108326c10..be64f6070 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -306,6 +306,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             shared_up: u64 = 0,
+             shared_act: u64 = 0,
+             shared_out: u64 = 0,
++            /// TF_FLASHNEXT_SHARED_EARLY_ROWS: decode windows of at most this many rows fork their shared expert early.
++            shared_early_rows: usize = 0,
+             tail: u64 = 0, // a block-FP8 projection's BF16 tail [cap, wt.attn_tail_n], copied into place
+             y: u64 = 0,
+             branch: u64 = 0,
+@@ -470,8 +472,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 s.counts = try s.add(gpa, d, 8);
+                 s.rank = try s.add(gpa, d, pairs * 4);
+                 s.hist = try s.add(gpa, d, nblk * (experts_n + 1) * 4);
+-                s.shared_gate = try s.add(gpa, d, cap * z.shared * 2);
+-                s.shared_up = try s.add(gpa, d, cap * z.shared * 2);
++                // one buffer: a stitched weight's [gate; up] rows, or a split rank's gate and up halves end to end
++                s.shared_gate = try s.add(gpa, d, cap * 2 * z.shared * 2);
++                s.shared_up = s.shared_gate + cap * z.shared * 2;
+                 s.shared_act = try s.add(gpa, d, cap * z.shared * 2);
+                 s.shared_out = try s.add(gpa, d, cap * dims * 4);
+                 s.moe_act = try s.add(gpa, d, sizes.moeActBytes(cap, z.slots));
+@@ -500,6 +503,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 try stream.synchronize();
+                 s.host = try cuda.HostBuffer.alloc(d, hostAt(cap)[5]);
+                 s.staging = .{ .q = .{ .stream = stream, .event = try cuda.Event.init(d, false) } };
++                s.shared_early_rows = try shared.earlyRows(try @import("sys").environment.read(usize, "TF_FLASHNEXT_SHARED_EARLY_ROWS", 0), shared.on());
++                if (s.shared_early_rows > 0) std.log.info("shared expert: forked before the router in decode windows of at most {d} rows (TF_FLASHNEXT_SHARED_EARLY_ROWS)", .{s.shared_early_rows});
+                 if (shared.on()) s.side = try shared.Side.init(d); // last: a refused allocation above never makes a stream
+                 return s;
+             }
+@@ -519,28 +524,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         };
+ 
+         /// A sequence's state the pass reads and leaves as the row-by-row path would.
+-        pub const SeqState = struct {
+-            /// The sequence's generation (Seq.gen), for graph keys; 0 for the draft head's own views.
+-            gen: u64 = 0,
+-            media: ?@import("cuda_media.zig").NS(S).View = null,
+-            conv: []cuda.DeviceBuffer,
+-            state: []cuda.DeviceBuffer,
+-            kc: []cuda.DeviceBuffer,
+-            vc: []cuda.DeviceBuffer,
+-            ikc: []cuda.DeviceBuffer,
+-            /// Each attention layer's pooled indexer keys [cap / 4, 128] bf16.
+-            pooled: []cuda.DeviceBuffer,
+-            tail: cuda.DeviceBuffer,
+-            history: *[2]i64,
+-            /// Tokens the caches hold.
+-            cap: usize,
+-            /// Block scores for an attention block's rows [min(rows, att_rows), scoreStride(cap)] fp32 (the engine's).
+-            scores: u64,
+-            /// The attention caches' pages (pt 0: kc, vc, ikc and pooled are contiguous rows).
+-            pg: @import("cuda_glue.zig").NS(S).Pg = .{},
+-            /// The format of kc and vc (cuda_kv.zig): bf16 rows, or --kv-cache fp8's codes and scales.
+-            kv: @import("cuda_kv.zig").NS(S).Kv = .bf16,
+-        };
++        pub const SeqState = @import("cuda_batch_seq_state.zig").NS(S).SeqState;
+ 
+         pub const scoreStride = sizes.scoreStride;
+         pub const scoreBytes = sizes.scoreBytes;
+diff --git a/zig/src/families/flashnext/cuda_glue.zig b/zig/src/families/flashnext/cuda_glue.zig
+index ce239b42b..19593f5be 100644
+--- a/zig/src/families/flashnext/cuda_glue.zig
++++ b/zig/src/families/flashnext/cuda_glue.zig
+@@ -50,6 +50,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             dense_mix8: cuda.Function, // fn_hc_dense_mix's bits, a warp a 32-column group, eight a block
+             dense_mix: cuda.Function,
+             shared_swiglu: cuda.Function,
++            shared_swiglu_gu: cuda.Function,
+             shared_scatter: cuda.Function,
+             down: cuda.Function,
+             reduce_act: cuda.Function,
+@@ -159,6 +160,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     .dense_mix8 = try g.hc.function("fn_hc_dense_mix8"),
+                     .dense_mix = try g.hc.function("fn_hc_dense_mix"),
+                     .shared_swiglu = try g.hc.function("fn_shared_swiglu"),
++                    .shared_swiglu_gu = try g.hc.function("fn_shared_swiglu_gu"),
+                     .shared_scatter = try g.hc.function("fn_shared_scatter"),
+                     .down = try g.hc.function("fn_hc_down"),
+                     .reduce_act = try g.hc.function("fn_hc_reduce_act"),
+@@ -449,6 +451,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 try g.go(g.f.shared_swiglu, s, .{ rows, cdiv(width, 256), 1 }, 256, 0, &a);
+             }
+ 
++            /// The stitched [gate; up] rows of one fused weight at `gu`: the same SwiGLU read at the fused row stride.
++            pub fn sharedSwiGLUGu(g: *const Glue, s: cuda.Stream, gu: u64, act: u64, rows: usize, width: usize) !void {
++                var a: cuda.Args = .{};
++                ptrs(&a, &.{ gu, act });
++                ints(&a, &.{width});
++                try g.go(g.f.shared_swiglu_gu, s, .{ rows, cdiv(width, 256), 1 }, 256, 0, &a);
++            }
++
+             pub fn sharedScatter(g: *const Glue, s: cuda.Stream, shared: u64, out: u64, rows: usize, dims: usize, slots: usize) !void {
+                 if (slots == 0) return error.RowShape;
+                 var a: cuda.Args = .{};
+diff --git a/zig/src/families/flashnext/cuda_mixed_experts.zig b/zig/src/families/flashnext/cuda_mixed_experts.zig
+index 6eae376b9..fdcb4fc4c 100644
+--- a/zig/src/families/flashnext/cuda_mixed_experts.zig
++++ b/zig/src/families/flashnext/cuda_mixed_experts.zig
+@@ -32,11 +32,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             rank: usize,
+             world: usize,
+             split_shared: bool = false,
+-            /// The shared expert's intermediate width: its gate_proj's rows.
+-            shared_width: usize = wt.moe_w,
+-
+             /// INT4-AutoRound's GPTQ int4 routed experts (fn_int4.cu); `experts` then holds no buffers
+             int4: ?int4_load.Owned = null,
++            /// The shared expert's intermediate width, as its gate_proj stores it (INT4-AutoRound: 1280, its MTP layer 640)
++            shared_width: usize = wt.moe_w,
++            /// True: shared[0] is the stitched [gate; up] weight and shared[1] holds nothing; a split rank's cut keeps the two.
++            shared_fused: bool = false,
+ 
+             pub fn free(self: *Owned) void {
+                 if (self.exl3) |*e| e.deinit();
+@@ -71,15 +72,41 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             }
+             // The shared branch participates exactly once in the sum across ranks.
+             if (rank == 0 or split) {
+-                for ([_][]const u8{ "gate_proj", "up_proj", "down_proj" }, 0..) |name, i| {
+-                    const n = if (i == 2) wt.dims else width;
+-                    const k = if (i == 2) width else wt.dims;
+-                    const key = try std.fmt.bufPrint(&buf, "{s}.shared_expert.{s}", .{ prefix, name });
+-                    shared[i] = if (split) try projections.loadCut(a, d, store, key, n, k, try routed.Cut.init(n, world, rank), .rows) else try projections.load(a, d, store, key, n, k);
+-                    if (shared[i].native == null) return error.UnsupportedQuantization;
++                if (split) {
++                    for ([_][]const u8{ "gate_proj", "up_proj", "down_proj" }, 0..) |name, i| {
++                        const n = if (i == 2) wt.dims else width;
++                        const k = if (i == 2) width else wt.dims;
++                        const key = try std.fmt.bufPrint(&buf, "{s}.shared_expert.{s}", .{ prefix, name });
++                        shared[i] = try projections.loadCut(a, d, store, key, n, k, try routed.Cut.init(n, world, rank), .rows);
++                        if (shared[i].native == null) return error.UnsupportedQuantization;
++                    }
++                } else {
++                    // [gate; up] as one weight: a GEMM row holds gate|up; the SwiGLU reads the fused row stride
++                    shared[0] = try projections.loadStitched(a, d, store, try std.fmt.bufPrint(&buf, "{s}.shared_expert", .{prefix}), &.{ ".gate_proj", ".up_proj" }, 2 * width, wt.dims);
++                    if (shared[0].native == null) return error.UnsupportedQuantization;
++                    const key = try std.fmt.bufPrint(&buf, "{s}.shared_expert.down_proj", .{prefix});
++                    shared[2] = try projections.load(a, d, store, key, wt.dims, width);
++                    if (shared[2].native == null) return error.UnsupportedQuantization;
+                 }
+             }
+-            return .{ .experts = e, .shared = shared, .rank = rank, .world = world, .split_shared = split, .shared_width = width, .int4 = q4 };
++            return .{
++                .experts = e,
++                .shared = shared,
++                .rank = rank,
++                .world = world,
++                .split_shared = split,
++                .int4 = q4,
++                .shared_width = width,
++                .shared_fused = !split,
++            };
++        }
++
++        test "the stitched gate|up keeps the two weights' K slices, so its sums are their bits" {
++            // the fused weight's slices come from its shape alone (qmmf.splitK), so its sums are the two weights' bits
++            for ([_]usize{ wt.moe_w, wt.shared_w }) |width| {
++                // gate and up are the same shape, so one comparison covers both halves of the fused weight
++                try std.testing.expectEqual(cuda.qmmf.splitK(2 * width, wt.dims), cuda.qmmf.splitK(width, wt.dims));
++            }
+         }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
+index 62e724fd5..8dbbb81bb 100644
+--- a/zig/src/families/flashnext/cuda_moe_native.zig
++++ b/zig/src/families/flashnext/cuda_moe_native.zig
+@@ -14,8 +14,22 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const dims = wt.dims;
+         const experts_n = wt.experts_n;
+ 
+-        /// moeBlockKeep's native layer: each routed pair's fp32 row into y [pairs, dims], the shared slot's on rank 0.
+-        pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, plan: cuda.grouped.Plan) !void {
++        /// y's zeros before the routed partials and the shared slot; moeBlock clears before forking the shared expert.
++        pub fn clearY(self: anytype, native: *const mixed.Owned, n: usize) !void {
++            const s = self.s;
++            const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
++            if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
++        }
++
++        /// The native block's prefix before the router: y's zeros, then (TF_FLASHNEXT_SHARED_EARLY_ROWS) the early fork.
++        pub fn prefix(self: anytype, native: *const mixed.Owned, n: usize) !?shared.Side {
++            try clearY(self, native, n);
++            if (!shared.early(native, self.s.shared_early_rows, self.hooks.prompt, n)) return null;
++            return shared.fork(self, native, n);
++        }
++
++        /// moeBlockKeep's native layer: routed fp32 rows into y, the shared slot's on rank 0; `forked` is the early fork.
++        pub fn run(self: anytype, native: *const mixed.Owned, n: usize, pairs: usize, plan: cuda.grouped.Plan, forked: ?shared.Side) !void {
+             const s = self.s;
+             if (native.exl3) |*el| {
+                 const ek = if (self.k.exl3) |*t| t else return error.UnsupportedQuantization;
+@@ -96,9 +110,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const item_pairs = pairs - @as(usize, @intFromBool(routed_only)) * n;
+             const skip: i32 = @intCast(owned.count);
+             const picks = if (native.world == 1) s.picks else try ownPicks(self, s.picks, s.picks_ep, pairs, owned.first, owned.count);
+-            const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
+-            if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
+-            const side = try shared.fork(self, native, n);
++            const side = forked orelse try shared.fork(self, native, n);
+             if (native.int4) |q| {
+                 // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
+                 // forms are decided before the plan is made: a prompt gate/up routes 64-pair items (the prompt down reuses
+diff --git a/zig/src/families/flashnext/cuda_shared_split.zig b/zig/src/families/flashnext/cuda_shared_split.zig
+index 6bb2dd6c1..11eb2e76e 100644
+--- a/zig/src/families/flashnext/cuda_shared_split.zig
++++ b/zig/src/families/flashnext/cuda_shared_split.zig
+@@ -13,9 +13,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const dims = wt.dims;
+             const glue = self.tri.own orelse return error.NativeGlueRequired;
+             const width = if (native.split_shared) native.shared_width / 2 else native.shared_width;
+-            try self.k.projectionMatmul(self.stream, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
+-            try self.k.projectionMatmul(self.stream, s.mixed, dims, n, native.shared[1], s.shared_up, s.native_part, .bf16);
+-            try glue.sharedSwiGLU(self.stream, s.shared_gate, s.shared_up, s.shared_act, n, width);
++            if (native.shared_fused) {
++                // the stitched [gate; up] weight: one GEMM, its SwiGLU at the fused row stride; the same bits as the two
++                try self.k.projectionMatmul(self.stream, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
++                try glue.sharedSwiGLUGu(self.stream, s.shared_gate, s.shared_act, n, native.shared_width);
++            } else {
++                try self.k.projectionMatmul(self.stream, s.mixed, dims, n, native.shared[0], s.shared_gate, s.native_part, .bf16);
++                try self.k.projectionMatmul(self.stream, s.mixed, dims, n, native.shared[1], s.shared_up, s.native_part, .bf16);
++                try glue.sharedSwiGLU(self.stream, s.shared_gate, s.shared_up, s.shared_act, n, width);
++            }
+             var input = s.shared_act;
+             if (native.split_shared) {
+                 const c = self.m.collective orelse return error.TensorParallelUnavailable;
+diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
+index bd6ddd0e0..c49020166 100644
+--- a/zig/src/families/flashnext/cuda_split_lane_test.zig
++++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
+@@ -25,12 +25,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const prompt_id = 0x700;
+         const affine8_gemv_id = 0x800;
+         const affine8_fold_id = 0x801;
++        const fork_id = 0xA00;
++        const join_id = 0xB00;
+         const x_at: u64 = 0x10_0000;
+         const part_at: u64 = 0x2000_0000;
+         const native_part_at: u64 = 0x4000_0000;
+ 
+-        /// One recorded call: a launch's function and the arguments that place it, a memset, or a rank sum.
+-        const Call = struct { kind: enum { launch, memset, sum, gather }, f: usize = 0, a: [6]i64 = @splat(0) };
++        /// One recorded call: a launch's arguments, a memset, a rank sum, the router/top-k steps, or a fork's event points.
++        const Call = struct { kind: Kind, f: usize = 0, a: [6]i64 = @splat(0) };
++        const Kind = enum { launch, memset, sum, gather, router, topk, fork, wait };
+ 
+         const Rec = struct {
+             var calls: [64]Call = undefined;
+@@ -91,6 +94,16 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             fn abort(_: nccl.Comm) callconv(.c) c_int {
+                 return 0;
+             }
++
++            fn eventRecord(ev: cuda.abi.Event, _: cuda.abi.Stream) callconv(.c) c_int {
++                push(.{ .kind = .fork, .f = @intFromPtr(ev) });
++                return 0;
++            }
++
++            fn streamWait(_: cuda.abi.Stream, ev: cuda.abi.Event, _: c_uint) callconv(.c) c_int {
++                push(.{ .kind = .wait, .f = @intFromPtr(ev) });
++                return 0;
++            }
+         };
+ 
+         const Rig = struct {
+@@ -261,6 +274,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         const SharedGlue = struct {
+             pub fn sharedSwiGLU(_: *SharedGlue, _: cuda.Stream, _: u64, _: u64, _: u64, _: usize, _: usize) !void {}
++            pub fn sharedSwiGLUGu(_: *SharedGlue, _: cuda.Stream, _: u64, _: u64, _: usize, _: usize) !void {}
+             pub fn sharedScatter(_: *SharedGlue, _: cuda.Stream, input: u64, output: u64, rows: usize, width: usize, slots: usize) !void {
+                 Rec.push(.{ .kind = .launch, .f = 0x600, .a = .{ @intCast(input), @intCast(output), @intCast(rows), @intCast(width), @intCast(slots), 0 } });
+             }
+@@ -295,12 +309,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 native.rank = rank;
+                 native.split_shared = split;
+                 native.shared_width = wt.moe_w;
++                native.shared_fused = !split;
+                 const width: usize = if (split) wt.moe_w / 2 else wt.moe_w;
+                 const columns: usize = if (split) dims / 2 else dims;
+-                for (0..3) |i| {
+-                    native.shared[i].native = cuda.modelopt.bf16Weight(0x2000, if (i == 2) columns else width, if (i == 2) wt.moe_w else dims);
+-                    native.shared[i].affine8 = null;
++                for (0..3) |i| native.shared[i].affine8 = null;
++                // unsplit: shared[0] is the stitched [gate; up] weight of twice the rows and shared[1] holds nothing
++                if (split) {
++                    native.shared[0].native = cuda.modelopt.bf16Weight(0x2000, width, dims);
++                    native.shared[1].native = cuda.modelopt.bf16Weight(0x2000, width, dims);
++                } else {
++                    native.shared[0].native = cuda.modelopt.bf16Weight(0x2000, 2 * width, dims);
++                    native.shared[1].native = null;
+                 }
++                native.shared[2].native = cuda.modelopt.bf16Weight(0x2000, columns, wt.moe_w);
+                 var self: Self = .{ .k = &r.k, .s = &r.s, .m = r.pass(n, true).m, .stream = .{ .d = &r.d, .handle = null }, .tri = .{ .own = &glue } };
+                 Rec.n = 0;
+                 try @import("cuda_shared_split.zig").NS(S).run(&self, &native, n);
+@@ -351,10 +372,11 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             native.rank = 0;
+             native.split_shared = false;
+             native.shared_width = wt.moe_w;
+-            for (0..3) |i| {
+-                native.shared[i].native = cuda.modelopt.bf16Weight(0x2000, if (i == 2) dims else wt.moe_w, if (i == 2) wt.moe_w else dims);
+-                native.shared[i].affine8 = null;
+-            }
++            for (0..3) |i| native.shared[i].affine8 = null;
++            native.shared_fused = true;
++            native.shared[0].native = cuda.modelopt.bf16Weight(0x2000, 2 * wt.moe_w, dims);
++            native.shared[1].native = null;
++            native.shared[2].native = cuda.modelopt.bf16Weight(0x2000, dims, wt.moe_w);
+             native.shared[2].native.?.npad += 1;
+             var self: Self = .{ .k = &r.k, .s = &r.s, .m = r.pass(64, true).m, .stream = .{ .d = &r.d, .handle = null }, .tri = .{ .own = &glue } };
+             Rec.n = 0;
+@@ -383,5 +405,109 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             native.shared[2].affine8.?.n = dims / 2;
+             try std.testing.expectError(error.UnexpectedTensor, @import("cuda_batch_side.zig").NS(S).down(&self, self.stream, r.s.shared_act, &native, 1));
+         }
++
++        /// The mock Tri moeBlockKeep drives: its router and top-k steps record where they sit in the launch order.
++        const OrderTri = struct {
++            own: ?*SharedGlue,
++
++            pub fn routerMany(_: OrderTri, _: u64, _: u64, _: u64, _: usize, _: usize) !void {
++                Rec.push(.{ .kind = .router });
++            }
++            pub fn topkMany(_: OrderTri, _: u64, _: u64, _: u64, _: usize, _: usize) !void {
++                Rec.push(.{ .kind = .topk });
++            }
++        };
++
++        test "moeBlockKeep: the early fork's side stream launches before the router at 6 and after it at 0" {
++            if (builtin.os.tag == .windows) return error.SkipZigTest;
++            var r: Rig = undefined;
++            try r.init();
++            defer r.deinit();
++            r.k.bf16 = null;
++            r.d.api.cuEventRecord = Rec.eventRecord;
++            r.d.api.cuStreamWaitEvent = Rec.streamWait;
++            for (&r.k.native_lane.shared_down) |*f| f.* = .{ .d = &r.d, .handle = @ptrFromInt(strided_id) };
++            var glue: SharedGlue = .{};
++            r.s.mixed = x_at;
++            r.s.shared_gate = 0x9000_0000;
++            r.s.shared_up = 0x9100_0000;
++            r.s.shared_act = 0x9200_0000;
++            r.s.shared_out = 0x9300_0000;
++            r.s.y = 0x9400_0000;
++            r.s.router_l = 0x9600_0000;
++            r.s.picks = 0x9700_0000;
++            r.s.wts = 0x9800_0000;
++            r.s.members = 0x9900_0000;
++            r.s.items = 0x9910_0000;
++            r.s.counts = 0x9920_0000;
++            r.s.rank = 0x9930_0000;
++            r.s.hist = 0x9940_0000;
++            const z: cuda.DeviceBuffer = .{ .d = &r.d, .ptr = 0, .len = 0 };
++            r.s.side = .{
++                .stream = .{ .d = &r.d, .handle = null },
++                .fork = .{ .d = &r.d, .handle = @ptrFromInt(fork_id) },
++                .join = .{ .d = &r.d, .handle = @ptrFromInt(join_id) },
++            };
++            const m: parts.Model = .{ .table_w = 0, .table_s = 0, .table_b = 0, .layers = &.{}, .mixer = undefined, .head = undefined, .ngram = undefined };
++            var native: @import("cuda_mixed_experts.zig").NS(S).Owned = .{
++                .experts = .{ .up = z, .down = z, .up_scale = z, .down_scale = z, .width = wt.moe_w, .dims = dims, .count = 0, .format = .bf16 },
++                .shared = @splat(wt.Q4.empty(&r.d)),
++                .rank = 0,
++                .world = 1,
++                .shared_width = wt.moe_w,
++                .shared_fused = true,
++            };
++            native.shared[0].native = cuda.modelopt.bf16Weight(0x2000, 2 * wt.moe_w, dims);
++            native.shared[2].native = cuda.modelopt.bf16Weight(0x2000, dims, wt.moe_w);
++            var lw: Layer = undefined;
++            lw.router = z;
++            lw.native_experts = native;
++            for ([_]usize{ 0, 6 }) |rows_cap| {
++                r.s.shared_early_rows = rows_cap;
++                var p: batch.Pass(OrderTri) = .{
++                    .gpa = std.testing.allocator,
++                    .io = undefined,
++                    .stream = .{ .d = &r.d, .handle = null },
++                    .tri = .{ .own = &glue },
++                    .k = &r.k,
++                    .s = &r.s,
++                    .m = m,
++                    .seq = undefined,
++                    .hooks = .{},
++                    .rows = 6,
++                };
++                Rec.n = 0;
++                // the routed experts' format is not built here, so the block stops after the prefix, the router and top-k
++                try std.testing.expectError(error.UnsupportedQuantization, p.moeBlockKeep(&lw, .{}));
++                var fork_at: ?usize = null;
++                var router_at: ?usize = null;
++                var gu_at: ?usize = null;
++                for (recorded(), 0..) |c, i| {
++                    if (c.kind == .fork and fork_at == null) fork_at = i;
++                    if (c.kind == .router and router_at == null) router_at = i;
++                    if (c.kind == .launch and c.f == qmmf_id and c.a[0] == x_at and gu_at == null) gu_at = i;
++                }
++                const forked = fork_at orelse return error.TestExpectedFork;
++                const routed = router_at orelse return error.TestExpectedRouter;
++                if (rows_cap == 6) {
++                    // the fork's event and its side-stream gate|up precede the router: gate|up overlaps router and top-k
++                    try std.testing.expect(forked < routed);
++                    const gu = gu_at orelse return error.TestExpectedGateUp;
++                    try std.testing.expect(gu < routed);
++                } else {
++                    // 0 is the engine's order: the router runs first, the shared expert forks after top-k
++                    try std.testing.expect(routed < forked);
++                    const gu = gu_at orelse return error.TestExpectedGateUp;
++                    try std.testing.expect(routed < gu);
++                }
++                // world 1 writes every y row in full, so no memset precedes the writers; the fork's side stream waits first
++                for (recorded()) |c| try std.testing.expect(c.kind != .memset);
++                var waited = false;
++                for (recorded()) |c| {
++                    if (c.kind == .wait) waited = true;
++                    if (c.kind == .launch and c.f == qmmf_id and c.a[0] == x_at) try std.testing.expect(waited);
++                }
++            }
++        }
+     };
+ }
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 347b96e63..574ae75d4 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -326,6 +326,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_SAMPLED_HEADS", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
+     .{ .name = "TF_FLASHNEXT_SHARED_SIDE", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
+     .{ .name = "TF_FLASHNEXT_ROUTED_PLAN", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 0; 1 excludes the shared-only item from one-rank CUDA routed plans)" },
++    .{ .name = "TF_FLASHNEXT_SHARED_EARLY_ROWS", .scope = .flashnext, .kind = .size, .forms = "a whole nonnegative native-size decode-row cap (0: never; the largest decode window that forks its shared expert before the router; needs TF_FLASHNEXT_SHARED_SIDE)" },
+     .{ .name = "TF_FLASHNEXT_HC_FUSE", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
+     .{ .name = "TF_FLASHNEXT_READOUT_FUSED", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (default 1)" },
+     .{ .name = "TF_FLASHNEXT_KEEP_LATE", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (unset or blank leaves it unset)" },
+diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
+index 67fec6777..db6fb8ea8 100644
+--- a/zig/src/platform/environment_flashnext_test.zig
++++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
+     try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
+ }
+ 
+-test "Flash Next strict env: the table holds all 71 settings: 47 switches, 14 integers, 3 reals, 7 structured" {
++test "Flash Next strict env: the table holds all 72 settings: 47 switches, 15 integers, 3 reals, 7 structured" {
+     var counts: [4]usize = @splat(0);
+     for (e.rules) |r| if (r.scope == .flashnext) {
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_FLASHNEXT_") or std.mem.startsWith(u8, r.name, "FZ_") or std.mem.eql(u8, r.name, "TENSORFOLD_CHECKPOINT_SHA256"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 47, 14, 3, 7 }, counts);
++    try t.expectEqual([4]usize{ 47, 15, 3, 7 }, counts);
+ }
+ 
+ test "Flash Next strict env: FACT_ROWS takes exactly 0, 64 or 128 and refuses any other row count by name" {
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index ec37c9dbe..c2fa7fcd8 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -627,6 +627,7 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "128", .n = 128 },
++    .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "2", .n = 2 },
+ } ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.
+diff --git a/zig/tests/cuda/flashnext_shared_tests.zig b/zig/tests/cuda/flashnext_shared_tests.zig
+index 1077d0e4d..38da64198 100644
+--- a/zig/tests/cuda/flashnext_shared_tests.zig
++++ b/zig/tests/cuda/flashnext_shared_tests.zig
+@@ -120,6 +120,29 @@ pub fn run(gpu: check.Gpu) !void {
+         const want = if (slot == slots - 1) all_out[(i / (slots * d)) * d + i % d] else @as(f32, 0.375);
+         try check.expect(actual == want, "shared scatter preserves routed slots and copies exact FP32 values", .{});
+     }
++    // The stitched [gate; up] weight at the MXFP8 stage shapes: proves the stitch's layout, not the FP8G receipt.
++    const fused_codes = try a.alloc(u8, (gw.n + uw.n) * gw.k);
++    const fused_scales = try a.alloc(u8, (gw.n + uw.n) * gw.k / 32);
++    @memcpy(fused_codes[0..gw.codes.len], gw.codes);
++    @memcpy(fused_codes[gw.codes.len..], uw.codes);
++    @memcpy(fused_scales[0..gw.scales.len], gw.scales);
++    @memcpy(fused_scales[gw.scales.len..], uw.scales);
++    var fused = try (Weight{ .codes = fused_codes, .scales = fused_scales, .n = gw.n + uw.n, .k = gw.k }).upload(a, gpu.d);
++    defer fused.free();
++    const gu = try r.out(most * 2 * w * 2);
++    const fused_act = try r.out(most * w * 2);
++    const fused_out = try r.out(most * d * 4);
++    const sentinel_gu = try a.alloc(f32, most * slots * d);
++    @memset(sentinel_gu, 0.375);
++    const y_gu = try r.dev(std.mem.sliceAsBytes(sentinel_gu));
++    try lane.matmul(r.s, dx, d, most, fused.native.?, gu, temp);
++    try glue.sharedSwiGLUGu(r.s, gu, fused_act, most, w);
++    try lane.matmulF32(r.s, fused_act, w, most, down.native.?, fused_out, temp);
++    try glue.sharedScatter(r.s, fused_out, y_gu, most, d, slots);
++    const fused_rows = try r.back(u16, fused_act, most * w);
++    try std.testing.expectEqualSlices(u16, all_act, fused_rows);
++    const fused_y = try r.back(f32, y_gu, most * slots * d);
++    try std.testing.expectEqualSlices(f32, scattered, fused_y);
+     try std.testing.expectError(error.RowShape, glue.sharedScatter(r.s, out, y, most, d, 0));
+-    r.report("MXFP8 shared expert, BF16 projection/activation seams, FP32 down, reserved-slot scatter; rows 1/7/17 equal");
++    r.report("MXFP8 shared expert, BF16 projection/activation seams, FP32 down, reserved-slot scatter; rows 1/7/17 equal; the stitched [gate; up] weight's act and y slot byte-equal to the two weights' at the MXFP8 stage shapes (not the FP8G receipt)");
+ }

@@ -1,0 +1,949 @@
+diff --git a/zig/build/qmmf_prompt_host.zig b/zig/build/qmmf_prompt_host.zig
+index 20feb9cf7..8cae69d4c 100644
+--- a/zig/build/qmmf_prompt_host.zig
++++ b/zig/build/qmmf_prompt_host.zig
+@@ -54,4 +54,12 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, core: *std.Build.Module, st
+     }) }));
+     b.step("test-qmmf-stride-host", "The lane's strided entries and their refusals without a GPU").dependOn(&stride_host.step);
+     step.dependOn(&stride_host.step);
++    const fp8_tiles_contract = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
++        .root_source_file = b.path("zig/tests/cuda/contract_qmmf_fp8_tiles.zig"),
++        .target = host,
++        .link_libc = true,
++        .imports = &.{ .{ .name = "cuda", .module = cuda }, .{ .name = "core", .module = core } },
++    }), .filters = &.{"block FP8 prompt tiles"} }));
++    b.step("test-qmmf-fp8-tiles-contract-host", "Block-FP8 prompt tile registrations, served-shape selection and stress sums without a GPU").dependOn(&fp8_tiles_contract.step);
++    step.dependOn(&fp8_tiles_contract.step);
+ }
+diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
+index fe9440148..336daa12b 100644
+--- a/zig/kernels/cuda/qmmf.cu
++++ b/zig/kernels/cuda/qmmf.cu
+@@ -560,6 +560,25 @@ BF16_PROMPT_N64(false)
+ BF16_PROMPT_N64(true)
+ #undef BF16_PROMPT_N64
+ 
++// Block-FP8 prompt tiles (qmmf.zig Mode.wide / Mode.pfuse, TF_FLASHNEXT_FP8_PROMPT_TILES): a block reads two
++// 64-column tiles of words and scales, and its per-output MMA and scale sequence and slice order are the 64x64
++// tile's, so the same bytes. The one-slice 128x128 tile on 2 x 4 warps in 3 stages, and the fused prompt form in 2
++// stages (half the shared memory a block, so more blocks a multiprocessor).
++#define FP8G_PROMPT_WIDE(F32) \
++    template __global__ void qmmf_kernel<FP8G, 128, 128, 2, 4, 3, F32, false, false>( \
++        const __nv_bfloat16* __restrict__, const unsigned char* __restrict__, const uint8_t* __restrict__, float, \
++        void* __restrict__, float* __restrict__, int, int, int, int, int, int, int);
++FP8G_PROMPT_WIDE(false)
++FP8G_PROMPT_WIDE(true)
++#undef FP8G_PROMPT_WIDE
++#define FP8G_PROMPT_FUSED2(F32) \
++    template __global__ void qmmf_kernel<FP8G, 64, 64, 1, 4, 2, F32, false, true>( \
++        const __nv_bfloat16* __restrict__, const unsigned char* __restrict__, const uint8_t* __restrict__, float, \
++        void* __restrict__, float* __restrict__, int, int, int, int, int, int, int);
++FP8G_PROMPT_FUSED2(false)
++FP8G_PROMPT_FUSED2(true)
++#undef FP8G_PROMPT_FUSED2
++
+ // Unsplit K32 needs no inter-slice partial buffer or bulk-copy barrier storage.
+ struct PromptK32Tile {
+     static constexpr int THREADS = 256, MT = 4, NT = 4;
+diff --git a/zig/kernels/cuda/qmmf_body.cuh b/zig/kernels/cuda/qmmf_body.cuh
+index 812be9d26..b2921950c 100644
+--- a/zig/kernels/cuda/qmmf_body.cuh
++++ b/zig/kernels/cuda/qmmf_body.cuh
+@@ -8,7 +8,8 @@
+ #ifdef TF_QMMF_STRIDED
+     static_assert(BN == 64 || BN == 32, "a block reads one 64-column tile of words and scales, or its half");
+ #else
+-    static_assert(BN == 64 || BN == 32 || ((MODE == BF16 || MODE == FP4 || MODE == MXFP8) && BN == 128), "packed column tiles");
++    // A block reads whole 64-column tiles of words and scales: the packed prompt tiles read two (FP4, MXFP8, FP8G and BF16).
++    static_assert(BN == 64 || BN == 32 || ((MODE == BF16 || MODE == FP4 || MODE == MXFP8 || MODE == FP8G) && BN == 128), "packed column tiles");
+ #endif
+     extern __shared__ __align__(128) unsigned char buf[];
+     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+@@ -107,6 +108,7 @@
+             cp16(pw + c * 16, w + (static_cast<size_t>(n0 / 64 + t) * KG + g) * TILE_BYTES + off * 16);
+         }
+         if constexpr (T::S > 0) {
++            // each 64-column tile's scales: [npad/64][K/64][64][4|2] holds them tile by tile
+             unsigned char* ps = pw + T::W;
+             constexpr int SCALE_TILE = (MODE == FP4 || MODE == FP8G) ? 64 * 4 : 64 * 2;
+             for (int c = tid; c < T::S / 16; c += T::THREADS) {
+diff --git a/zig/src/core/contract/measurements/pending_133.zig b/zig/src/core/contract/measurements/pending_133.zig
+index d2b9bf405..58610e48d 100644
+--- a/zig/src/core/contract/measurements/pending_133.zig
++++ b/zig/src/core/contract/measurements/pending_133.zig
+@@ -163,4 +163,12 @@ pub const records = [_]Override{
+     .{ .name = "qmmf shared down 16 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 38, .static = 0, .bound = 128 } } },
+     .{ .name = "qmmf shared down 32 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 56, .static = 0, .bound = 128 } } },
+     .{ .name = "qmmf shared down 64 stride", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 72, .static = 0, .bound = 128 } } },
++    // OTS-692 (production 0024's block-FP8 prompt tiles): nvcc 13.3 on forge, the five-SM fatbin's sm_12x rows by
++    // cuobjdump --dump-resource-usage; sm_120 and sm_121 agree and the wide tile takes 176 registers, the fused
++    // form 155, at __launch_bounds__(WM * WN * 32) and no static shared. The kernels exist in every SM's cubin but
++    // are only served from sm_120 (qmmf_prompt_records.zig min_sm), so the rows below stay 0.
++    .{ .name = "qmmf FP8G prompt 128x128 bf16 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 176, .static = 0, .bound = 256 }, .{ .regs = 176, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf FP8G prompt 128x128 fp32 unsplit", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 176, .static = 0, .bound = 256 }, .{ .regs = 176, .static = 0, .bound = 256 } } },
++    .{ .name = "qmmf FP8G prompt fused two-stage bf16", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 155, .static = 0, .bound = 128 }, .{ .regs = 155, .static = 0, .bound = 128 } } },
++    .{ .name = "qmmf FP8G prompt fused two-stage fp32", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 155, .static = 0, .bound = 128 }, .{ .regs = 155, .static = 0, .bound = 128 } } },
+ };
+diff --git a/zig/src/core/contract/qmmf_prompt_records.zig b/zig/src/core/contract/qmmf_prompt_records.zig
+index 622e55eb1..04492e959 100644
+--- a/zig/src/core/contract/qmmf_prompt_records.zig
++++ b/zig/src/core/contract/qmmf_prompt_records.zig
+@@ -49,9 +49,39 @@ fn mxRecord(comptime name: []const u8, comptime symbol: []const u8, comptime dyn
+     }, .usage = usage(regs), .later_pending = true };
+ }
+ 
++/// The block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES, production 0024): the one-slice 128x128 tile on 2 x 4
++/// warps in 3 stages and the fused form in 2 stages, bf16 and fp32 out.
++fn fp8Tile(comptime wide: bool, comptime out_f32: bool) registry.CudaRecord {
++    return .{
++        .launch = .{
++            .name = if (wide) "qmmf FP8G prompt 128x128 " ++ (if (out_f32) "fp32" else "bf16") ++ " unsplit" else "qmmf FP8G prompt fused two-stage " ++ (if (out_f32) "fp32" else "bf16"),
++            .symbol = std.fmt.comptimePrint("_ZN7tf_qmmf11qmmf_kernelILi3ELi{d}ELi{d}ELi{d}ELi{d}ELi{d}ELb{d}ELb0ELb{d}EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .{
++                if (wide) 128 else 64, if (wide) 128 else 64, if (wide) 2 else 1, 4, if (wide) 3 else 2, @intFromBool(out_f32), @intFromBool(!wide),
++            }),
++            .image = "qmmf",
++            .threads = if (wide) 256 else 128,
++            .dynamic = if (wide) 75264 else 25088,
++            .opt_in = true,
++            .min_sm = 120,
++        },
++        // nvcc 13.3 on forge, five-SM fatbin (cuobjdump --dump-resource-usage, OTS-692): the wide tile 176 registers
++        // and the fused form 155 on both sm_12x targets, __launch_bounds__(WM * WN * 32) the bound, no static shared.
++        // The kernels exist in every SM's cubin (the template is unconditional) but are only served from sm_120.
++        .usage = .{
++            .{ .regs = 0, .static = 0, .bound = 0 },
++            .{ .regs = 0, .static = 0, .bound = 0 },
++            .{ .regs = 0, .static = 0, .bound = 0 },
++            .{ .regs = if (wide) 176 else 155, .static = 0, .bound = if (wide) 256 else 128 },
++            .{ .regs = if (wide) 176 else 155, .static = 0, .bound = if (wide) 256 else 128 },
++        },
++        .later_pending = true,
++    };
++}
++
+ pub const records = [_]registry.CudaRecord{
+-    record(false, false),                                                             record(false, true),                                                             record(true, false),                                                                         record(true, true),                                                                         k32(false), k32(true),
+-    mxRecord("qmmf MXFP8 prompt 128x128 bf16", "tf_qmmf_prompt_mx_bf16", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 fp32", "tf_qmmf_prompt_mx_f32", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 two-stage bf16", "tf_qmmf_prompt_mx2_bf16", 49664, 128), mxRecord("qmmf MXFP8 prompt 128x128 two-stage fp32", "tf_qmmf_prompt_mx2_f32", 49664, 128),
++    record(false, false),                                                             record(false, true),                                                             record(true, false),                                                                         record(true, true),                                                                         k32(false),           k32(true),
++    mxRecord("qmmf MXFP8 prompt 128x128 bf16", "tf_qmmf_prompt_mx_bf16", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 fp32", "tf_qmmf_prompt_mx_f32", 74496, 175), mxRecord("qmmf MXFP8 prompt 128x128 two-stage bf16", "tf_qmmf_prompt_mx2_bf16", 49664, 128), mxRecord("qmmf MXFP8 prompt 128x128 two-stage fp32", "tf_qmmf_prompt_mx2_f32", 49664, 128), fp8Tile(true, false), fp8Tile(true, true),
++    fp8Tile(false, false),                                                            fp8Tile(false, true),
+ };
+ 
+ /// nvcc 13.3's receipt for a launch of this file, from the limits audit on the GB10 (measurements/pending_133.zig).
+@@ -91,7 +121,7 @@ test "qmmf prompt K32 records hold nvcc 13.0 usage and keep 13.2 pending, 13.3's
+ }
+ 
+ test "qmmf MXFP8 prompt records hold nvcc 13.0 usage on sm_12x, 13.2 pending, 13.3's receipt" {
+-    for (records[6..]) |r| {
++    for (records[6..10]) |r| {
+         try std.testing.expectEqual(@as(u32, 256), r.launch.threads);
+         try std.testing.expect(r.launch.opt_in and !r.geometry_pending);
+         try std.testing.expect(registry.usageFor(r, .{ .major = 13, .minor = 0 })[4].regs > 0);
+@@ -100,5 +130,29 @@ test "qmmf MXFP8 prompt records hold nvcc 13.0 usage on sm_12x, 13.2 pending, 13
+     }
+     try std.testing.expectEqual(@as(u32, 74496), records[6].launch.dynamic);
+     try std.testing.expectEqual(@as(u32, 49664), records[8].launch.dynamic);
+-    try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, records[6..], true));
++    try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, records[6..10], true));
++}
++
++test "qmmf FP8G prompt tile records hold nvcc 13.3's usage on sm_12x and stay pending below it" {
++    for (records[10..]) |r| {
++        try std.testing.expect(r.launch.opt_in and !r.geometry_pending and r.later_pending);
++        try std.testing.expectEqual(@as(u32, 120), r.launch.min_sm);
++        // 13.3's receipt is the only measurement: the record holds it (the pre-13.2 compilers see the same numbers,
++        // there is no 13.0 or 13.1 build of these kernels), 13.2 stays pending, sm_80/86/89 sit below the minimum
++        try std.testing.expectEqualDeep(r.usage, registry.usageFor(r, .{ .major = 13, .minor = 0 }));
++        try std.testing.expectEqual(registry.none, registry.usageFor(r, .{ .major = 13, .minor = 2 }));
++        const measured = registry.usageFor(r, .{ .major = 13, .minor = 3 });
++        for (measured[0..3]) |u| try std.testing.expectEqual(@as(u32, 0), u.regs);
++        for (measured[3..]) |u| {
++            try std.testing.expect(u.regs > 0);
++            try std.testing.expectEqual(@as(u32, 0), u.static);
++            try std.testing.expectEqual(r.launch.threads, u.bound);
++        }
++        try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, &.{r}, true));
++        try std.testing.expectEqualDeep(measured, registry.usageFor(r, .{ .major = 13, .minor = 3 }));
++    }
++    // the wide tile takes two 64-column tiles at 256 threads, the fused form one at 128
++    try std.testing.expectEqual(@as(u32, 75264), records[10].launch.dynamic);
++    try std.testing.expectEqual(@as(u32, 25088), records[12].launch.dynamic);
++    try std.testing.expectEqual(@as(u32, 128), records[12].launch.threads);
+ }
+diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
+index a122a180f..c823e5d6b 100644
+--- a/zig/src/cuda/qmmf.zig
++++ b/zig/src/cuda/qmmf.zig
+@@ -211,6 +211,49 @@ pub fn promptKsSymbol(comptime out: Out) [:0]const u8 {
+     return std.fmt.comptimePrint("_ZN7tf_qmmf11qmmf_kernelILi4ELi128ELi64ELi2ELi4ELi3ELb{d}ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .{@intFromBool(out == .f32)});
+ }
+ 
++// ---- Block-FP8 prompt tiles (production 0024, TF_FLASHNEXT_FP8_PROMPT_TILES) -------------------------------------
++
++/// TF_FLASHNEXT_FP8_PROMPT_TILES=1: FP8G prompt calls from `fp8_prompt_rows` rows take the 128x128 one-slice tile
++/// and the fused prompt form in two stages instead of the stock 64x64 four-stage kernels. Default 0.
++pub var fp8_prompt_tiles: bool = false;
++/// The prompt tiles' row floor (production 0024's `tile_rows`): below it the decode tiles are the better shape.
++pub const fp8_prompt_rows: usize = 256;
++/// The wide tile's column floor (production 0024's `tile_n`): one-slice shapes of this many columns or more.
++pub const fp8_prompt_n: usize = 8192;
++/// The fused prompt form's column floor: below it two stages lose. Production measured -18% on the MTP layer's hc
++/// down (n 324 over K 10240, 192 blocks) at 2048 rows, and +12-18% on out_proj and the shared expert (n 2560).
++pub const fp8_prompt_fuse_n: usize = 2048;
++
++/// `Tile<FP8G, bm, cols, wm, wn, stages>::SMEM` (qmmf.cu): `stages` of `bm` input rows, `cols` weight columns and
++/// their fp32 scales, or the cluster partials, whichever is larger.
++pub fn fp8PromptShared(bm: u32, cols: u32, wm: u32, wn: u32, stages: u32) u32 {
++    const stage = (bm * 128 + cols * group + cols * 4 + 127) / 128 * 128;
++    const partials = (bm / wm / 16) * (cols / wn / 8) * 4 * (wm * wn * 32) * 4;
++    return @max(stages * stage, partials);
++}
++/// The one-slice 128x128 tile on 2 x 4 warps in 3 stages, and the fused prompt form in 2 stages.
++pub const fp8_wide_shared: u32 = fp8PromptShared(128, 128, 2, 4, 3);
++pub const fp8_fused2_shared: u32 = fp8PromptShared(64, 64, 1, 4, 2);
++
++pub fn fp8WideSymbol(comptime out: Out) [:0]const u8 {
++    return std.fmt.comptimePrint("_ZN7tf_qmmf11qmmf_kernelILi3ELi128ELi128ELi2ELi4ELi3ELb{d}ELb0ELb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .{@intFromBool(out == .f32)});
++}
++
++pub fn fp8Fused2Symbol(comptime out: Out) [:0]const u8 {
++    return std.fmt.comptimePrint("_ZN7tf_qmmf11qmmf_kernelILi3ELi64ELi64ELi1ELi4ELi2ELb{d}ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .{@intFromBool(out == .f32)});
++}
++
++/// The prompt tile a call takes when `fp8_prompt_tiles` is on: `wide` on a one-slice shape of `fp8_prompt_n`+
++/// columns from `fp8_prompt_rows` rows, `pfuse` on the fused prompt form at `fp8_prompt_fuse_n`+ columns. Null
++/// keeps the stock 64x64 kernels (the setting off, a decode shape, or a column count under its floor).
++pub const Fp8Prompt = enum { wide, pfuse };
++
++pub fn fp8Prompt(m: usize, w: Weight, p: Plan) ?Fp8Prompt {
++    if (!fp8_prompt_tiles or w.mode != .fp8g or m < fp8_prompt_rows) return null;
++    if (p.sk == 1) return if (w.n >= fp8_prompt_n and w.npad % 128 == 0) .wide else null;
++    return if (p.fused and w.n >= fp8_prompt_fuse_n) .pfuse else null;
++}
++
+ /// Large FP4, MXFP8 and BF16 grids use 128x128 prompt tiles; packed rows align to 128 columns.
+ pub fn promptEligible(m: usize, w: Weight) bool {
+     return m >= prompt_rows and (w.mode == .bf16 or w.mode == .mxfp8 or w.mode == .fp4) and w.n >= 128 and
+@@ -251,6 +294,9 @@ pub const Lane = struct {
+     prompt_mx2: [2]Function = undefined, // by Out: the same tile, two stages, two blocks an SM (mx2_tile)
+     prompt_k32: ?[2]Function = null, // Out; unsplit BF16 prompt calls, loadPrompt() fills it on sm_12x
+     prompt_ks: ?[2]Function = null, // Out; the 64-column fused prompt tile, loadPrompt() fills it on sm_12x
++    /// Out; the block-FP8 prompt tiles (fp8_prompt_tiles): the one-slice 128x128 tile and the fused 2-stage form.
++    fp8_wide: ?[2]Function = null,
++    fp8_fused2: ?[2]Function = null,
+     prompt_sms: usize = 0, // the device's SMs: the tile runs when its blocks fill more than half of them
+     bf16_narrow8: ?Function = null, // BF16 N<=8 split-K FP32 narrow tail GEMM (sm_80+)
+     bf16_narrow48_wk4: ?Function = null, // BF16 N<=48 SK=4 fused narrow tail GEMM (sm_80+)
+@@ -591,18 +637,21 @@ pub const Lane = struct {
+         const fp4_wide = try @import("qmmf_wide.zig").checked(l, x, ldx, m, w, y, out, part);
+         const set = (if (out == .f32) l.f32_fns else l.fns)[modeIndex(w.mode)];
+         const ti: usize = if (p.bm == 16) 0 else if (p.bm == 32) 1 else 2;
++        // the block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES): a loaded tile, the shape's floors and the mode
++        const fp8t = fp8Prompt(m, w, p);
++        const fp8_prompt = fp8t != null and (if (fp8t.? == .wide) l.fp8_wide != null else l.fp8_fused2 != null);
+         const k32 = prompt and w.mode == .bf16 and p.sk == 1 and l.prompt_k32 != null;
+         // prompt_ks_n: the captured prompt matmul's 64-column block on the fused K-slice tile, same sums and bits
+         const ks = prompt and w.mode == .bf16 and p.fused and prompt_ks_n == 64 and l.prompt_ks != null;
+-        const bm: usize = if (prompt) 128 else p.bm;
++        const bm: usize = if (fp8_prompt) (if (fp8t.? == .wide) 128 else 64) else if (prompt) 128 else p.bm;
+         const rows_t = (m + bm - 1) / bm;
+         const hm = halfModeIndex(w.mode);
+         // fuse_split_n: a cluster call this wide on the fused form (row tile 64: the fused instance), one block a tile
+         const fs = fp4_wide == null and l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and (hm != null or w.mode == .fp4);
+         const hn = if (l.half_n != null) @import("qmmf_half.zig").index(w.mode) else null;
+         const half = (hm != null or hn != null) and p.bm == 16 and !p.fused and !fs and rows_t * ((w.n + bn - 1) / bn) * p.sk < l.half_below;
+-        const f = if (fp4_wide) |wide| wide else if (k32) l.prompt_k32.?[@backingInt(out)] else if (ks) l.prompt_ks.?[@backingInt(out)] else if (prompt) (if (w.mode == .bf16) l.prompt.?[@backingInt(out)][@intFromBool(p.fused)] else l.prompt_quant.?[@intFromBool(w.mode == .mxfp8)][@backingInt(out)][@intFromBool(p.fused)]) else if (half) (if (hm) |i| l.half[i] else l.half_n.?[hn.?])[@backingInt(out)][@intFromBool(p.cluster)] else if (fs) (if (p.bm == 64) set[6] else if (hm) |i| l.fuse_s[i][@backingInt(out)][@intFromBool(p.bm == 32)] else l.fuse_s_fp4[@backingInt(out)][@intFromBool(p.bm == 32)]) else if (p.fused) set[6] else set[ti * 2 + @intFromBool(p.cluster)];
+-        const cols: usize = if (ks) 64 else if (fp4_wide != null or prompt) 128 else if (half) 32 else bn;
++        const f = if (fp4_wide) |wide| wide else if (fp8_prompt) (if (fp8t.? == .wide) l.fp8_wide.?[@backingInt(out)] else l.fp8_fused2.?[@backingInt(out)]) else if (k32) l.prompt_k32.?[@backingInt(out)] else if (ks) l.prompt_ks.?[@backingInt(out)] else if (prompt) (if (w.mode == .bf16) l.prompt.?[@backingInt(out)][@intFromBool(p.fused)] else l.prompt_quant.?[@intFromBool(w.mode == .mxfp8)][@backingInt(out)][@intFromBool(p.fused)]) else if (half) (if (hm) |i| l.half[i] else l.half_n.?[hn.?])[@backingInt(out)][@intFromBool(p.cluster)] else if (fs) (if (p.bm == 64) set[6] else if (hm) |i| l.fuse_s[i][@backingInt(out)][@intFromBool(p.bm == 32)] else l.fuse_s_fp4[@backingInt(out)][@intFromBool(p.bm == 32)]) else if (p.fused) set[6] else set[ti * 2 + @intFromBool(p.cluster)];
++        const cols: usize = if (fp8_prompt) (if (fp8t.? == .wide) 128 else 64) else if (ks) 64 else if (fp4_wide != null or prompt) 128 else if (half) 32 else bn;
+         const band = if (ks and prompt_ks_group != 0) prompt_ks_group else @max(1, @min(rows_t, (12 << 20) / (bm * w.k * 2)));
+         var args: launch_.Args = .{};
+         args.add(x);
+@@ -619,11 +668,11 @@ pub const Lane = struct {
+         args.add(@as(i32, @intCast(if (m == 1) w.k else ldx)));
+         args.add(@as(i32, @intCast(band)));
+         try launch_.launch(f, .{
+-            .grid = .{ .x = @intCast(rows_t * ((w.n + cols - 1) / cols)), .y = 1, .z = if (p.fused or fs) 1 else p.sk },
+-            .block = .{ .x = if (prompt) 256 else threads, .y = 1, .z = 1 },
+-            .shared = if (fp4_wide != null) @import("qmmf_wide.zig").shared else if (k32) prompt_k32_shared else if (ks) prompt_ks_shared else if (prompt) quant.promptShared(w.mode) else if (half) halfShared(w.mode) else sharedBytes(w.mode, p.bm),
++            .grid = .{ .x = @intCast(rows_t * ((w.n + cols - 1) / cols)), .y = 1, .z = if (p.fused or fs or fp8_prompt) 1 else p.sk },
++            .block = .{ .x = if (prompt or (fp8_prompt and fp8t.? == .wide)) 256 else threads, .y = 1, .z = 1 },
++            .shared = if (fp4_wide != null) @import("qmmf_wide.zig").shared else if (fp8_prompt) (if (fp8t.? == .wide) fp8_wide_shared else fp8_fused2_shared) else if (k32) prompt_k32_shared else if (ks) prompt_ks_shared else if (prompt) quant.promptShared(w.mode) else if (half) halfShared(w.mode) else sharedBytes(w.mode, p.bm),
+             .cluster = if (p.cluster and !fs) .{ .x = 1, .y = 1, .z = p.sk } else null,
+-            .pdl = l.pdl and !prompt, // the prompt entries do not wait
++            .pdl = l.pdl and !prompt and !fp8_prompt, // the prompt entries do not wait
+         }, s, &args);
+     }
+ 
+@@ -726,6 +775,162 @@ test "the two-stage prompt tile fits two blocks in an SM" {
+     try std.testing.expectEqual(@as(u32, 49664), prompt_mx2_shared);
+ }
+ 
++test "block-FP8 prompt tiles: shared bytes, instance names and the floors production sets" {
++    // Tile<FP8G, 128, 128, 2, 4, 3>::SMEM: 3 x align128(128 x 128 + 128 x 64 + 128 x 4) = 3 x 25088
++    try std.testing.expectEqual(@as(u32, 75264), fp8_wide_shared);
++    // Tile<FP8G, 64, 64, 1, 4, 2>::SMEM: 2 x align128(64 x 128 + 64 x 64 + 64 x 4) = 2 x 12544, half the stock tile
++    try std.testing.expectEqual(@as(u32, 25088), fp8_fused2_shared);
++    try std.testing.expectEqual(sharedBytes(.fp8g, 64) / 2, fp8_fused2_shared);
++    // the wide tile's partials (4 x 4 x 4 x 256 x 4 = 65536) stay under its three stages, so the stages set SMEM
++    try std.testing.expectEqual(@as(u32, 65536), (128 / 2 / 16) * (128 / 4 / 8) * 4 * (2 * 4 * 32) * 4);
++    try std.testing.expectEqual(@as(u32, 25088), fp8_wide_shared / 3);
++    try std.testing.expectEqual(@as(u32, 16384), (64 / 1 / 16) * (64 / 4 / 8) * 4 * (1 * 4 * 32) * 4);
++    try std.testing.expectEqualStrings("_ZN7tf_qmmf11qmmf_kernelILi3ELi128ELi128ELi2ELi4ELi3ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", fp8WideSymbol(.bf16));
++    try std.testing.expectEqualStrings("_ZN7tf_qmmf11qmmf_kernelILi3ELi128ELi128ELi2ELi4ELi3ELb1ELb0ELb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", fp8WideSymbol(.f32));
++    try std.testing.expectEqualStrings("_ZN7tf_qmmf11qmmf_kernelILi3ELi64ELi64ELi1ELi4ELi2ELb0ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", fp8Fused2Symbol(.bf16));
++    try std.testing.expectEqualStrings("_ZN7tf_qmmf11qmmf_kernelILi3ELi64ELi64ELi1ELi4ELi2ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", fp8Fused2Symbol(.f32));
++    // production's floors (0024): tile_rows 256, tile_n 8192, and the fused form's fuse_n 2048
++    try std.testing.expectEqual(@as(usize, 256), fp8_prompt_rows);
++    try std.testing.expectEqual(@as(usize, 8192), fp8_prompt_n);
++    try std.testing.expectEqual(@as(usize, 2048), fp8_prompt_fuse_n);
++}
++
++test "block-FP8 prompt tiles take only their shapes, and only with the setting on" {
++    const wide = Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 16480, .k = 2560, .npad = 16512 };
++    const split = try pinned(Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 2560, .k = 6144, .npad = 2560 }, 8);
++    const narrow = try pinned(Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 324, .k = 10240, .npad = 384 }, 8);
++    const off = struct {
++        fn f(m: usize, w: Weight) ?Fp8Prompt {
++            const keep = fp8_prompt_tiles;
++            fp8_prompt_tiles = false;
++            defer fp8_prompt_tiles = keep;
++            return fp8Prompt(m, w, planFor(m, w, true));
++        }
++    }.f;
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), off(2048, wide));
++    fp8_prompt_tiles = true;
++    defer fp8_prompt_tiles = false;
++    // the row floor: 255 rows keep the stock tile, 256 take the wide one on a one-slice shape
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(255, wide, planFor(255, wide, true)));
++    try std.testing.expectEqual(@as(?Fp8Prompt, .wide), fp8Prompt(256, wide, planFor(256, wide, true)));
++    // the column floor on a one-slice shape (2560 columns over K 640 is one slice): under 8192 keeps the stock tile
++    const one_slice: Weight = .{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 2560, .k = 640, .npad = 2560 };
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(2048, one_slice, planFor(2048, one_slice, true)));
++    var at_floor = one_slice;
++    at_floor.n = 8192;
++    at_floor.npad = 8192;
++    try std.testing.expectEqual(@as(u32, 1), planFor(2048, at_floor, true).sk);
++    try std.testing.expectEqual(@as(?Fp8Prompt, .wide), fp8Prompt(2048, at_floor, planFor(2048, at_floor, true)));
++    // npad must be whole 128-column tiles: the wide block reads two 64-column tiles
++    var odd = wide;
++    odd.npad = 16513;
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(2048, odd, planFor(2048, odd, true)));
++    // the fused form from 256 rows at 2048+ columns; the MTP layer's hc down (n 324) keeps the stock tile
++    try std.testing.expectEqual(@as(?Fp8Prompt, .pfuse), fp8Prompt(2048, split, planFor(2048, split, true)));
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(255, split, planFor(255, split, true)));
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(2048, narrow, planFor(2048, narrow, true)));
++    // another mode never takes them
++    var bf16 = wide;
++    bf16.mode = .bf16;
++    try std.testing.expectEqual(@as(?Fp8Prompt, null), fp8Prompt(2048, bf16, planFor(2048, bf16, true)));
++}
++
++test "block-FP8 prompt dispatch: the wide tile's grid, block and shared bytes, the fused form one block a tile" {
++    const Trace = struct {
++        var grid: u32 = 0;
++        var g_z: u32 = 0;
++        var block: u32 = 0;
++        var shared: u32 = 0;
++        var id: usize = 0;
++        var sk: i32 = 0;
++        var pdl: bool = false;
++        fn run(f: abi.Function, gx: c_uint, _: c_uint, z: c_uint, bx: c_uint, _: c_uint, _: c_uint, sm: c_uint, _: abi.Stream, args: ?[*]?*anyopaque, _: ?[*]?*anyopaque) callconv(.c) abi.Result {
++            grid = gx;
++            g_z = z;
++            block = bx;
++            shared = sm;
++            id = @intFromPtr(f);
++            sk = @as(*const i32, @ptrCast(@alignCast(args.?[9].?))).*;
++            return abi.success;
++        }
++        fn ex(c: *const abi.LaunchConfig, f: abi.Function, args: ?[*]?*anyopaque, extra: ?[*]?*anyopaque) callconv(.c) abi.Result {
++            const r = run(f, c.grid_x, c.grid_y, c.grid_z, c.block_x, c.block_y, c.block_z, c.shared_bytes, c.stream, args, extra);
++            if (c.attrs) |attrs| for (attrs[0..c.num_attrs]) |at| if (at.id == .programmatic_stream_serialization) {
++                pdl = at.value.int == 1;
++            };
++            return r;
++        }
++    };
++    var d: Driver = .{ .lib = undefined, .api = undefined };
++    d.api.cuLaunchKernel = Trace.run;
++    d.api.cuLaunchKernelEx = Trace.ex;
++    const base: Function = .{ .d = &d, .handle = @ptrFromInt(10) };
++    const fused: Function = .{ .d = &d, .handle = @ptrFromInt(21) };
++    const wide_bf16: Function = .{ .d = &d, .handle = @ptrFromInt(40) };
++    const wide_f32: Function = .{ .d = &d, .handle = @ptrFromInt(41) };
++    const fused2_bf16: Function = .{ .d = &d, .handle = @ptrFromInt(42) };
++    const fused2_f32: Function = .{ .d = &d, .handle = @ptrFromInt(43) };
++    var lane: Lane = .{
++        .mod = undefined,
++        .fns = @splat(@splat(base)),
++        .f32_fns = @splat(@splat(base)),
++        .reduce = @splat(base),
++        .half = @splat(@splat(@splat(base))),
++        .half_below = 0,
++        .fp8_wide = .{ wide_bf16, wide_f32 },
++        .fp8_fused2 = .{ fused2_bf16, fused2_f32 },
++        .clusters = false,
++        .pdl = true,
++    };
++    for (&lane.fns) |*set| set[6] = fused;
++    for (&lane.f32_fns) |*set| set[6] = fused;
++    const s: Stream = .{ .d = &d, .handle = null };
++    fp8_prompt_tiles = true;
++    defer fp8_prompt_tiles = false;
++    // a one-slice shape: 128-row, 128-column blocks, 256 threads, 75264 bytes, the same K slice count
++    const wide = Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 16480, .k = 2560, .npad = 16512 };
++    for ([_]Out{ .bf16, .f32 }) |out| for ([_]usize{ 256, 300, 4218 }) |m| {
++        try lane.matmulOut(s, 0, wide.k, m, wide, 0, out, 0);
++        try std.testing.expectEqual(@as(usize, if (out == .f32) 41 else 40), Trace.id);
++        try std.testing.expectEqual((m + 127) / 128 * ((wide.n + 127) / 128), Trace.grid);
++        try std.testing.expectEqual(@as(u32, 1), Trace.g_z);
++        try std.testing.expectEqual(@as(u32, 256), Trace.block);
++        try std.testing.expectEqual(fp8_wide_shared, Trace.shared);
++        try std.testing.expectEqual(@as(i32, 1), Trace.sk);
++        try std.testing.expect(!Trace.pdl); // the prompt entries do not wait
++    };
++    // the fused prompt form: one block a 64-column tile sums its slices, 128 threads, 25088 bytes
++    const split = try pinned(Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 2560, .k = 6144, .npad = 2560 }, 8);
++    for ([_]Out{ .bf16, .f32 }) |out| {
++        try lane.matmulOut(s, 0, split.k, 4218, split, 0, out, 0);
++        try std.testing.expectEqual(@as(usize, if (out == .f32) 43 else 42), Trace.id);
++        try std.testing.expectEqual((4218 + 63) / 64 * ((split.n + 63) / 64), Trace.grid);
++        try std.testing.expectEqual(@as(u32, 1), Trace.g_z);
++        try std.testing.expectEqual(@as(u32, 128), Trace.block);
++        try std.testing.expectEqual(fp8_fused2_shared, Trace.shared);
++        try std.testing.expectEqual(@as(i32, 8), Trace.sk);
++    }
++    // with the setting off the same calls take the stock 64x64 kernels, at 4 stages
++    fp8_prompt_tiles = false;
++    try lane.matmulOut(s, 0, wide.k, 4218, wide, 0, .bf16, 0);
++    try std.testing.expectEqual(@as(usize, 10), Trace.id);
++    try std.testing.expectEqual(sharedBytes(.fp8g, 64), Trace.shared);
++    try std.testing.expectEqual(@as(u32, 128), Trace.block);
++    try std.testing.expectEqual(@as(u32, 1), Trace.g_z);
++    try lane.matmulOut(s, 0, split.k, 4218, split, 0, .bf16, 0);
++    try std.testing.expectEqual(@as(usize, 21), Trace.id);
++    try std.testing.expectEqual(sharedBytes(.fp8g, 64), Trace.shared);
++    try std.testing.expectEqual(@as(u32, 1), Trace.g_z);
++    // a lane that never loaded the tiles (sm_89, or a lane built by hand) falls back rather than launch a null
++    fp8_prompt_tiles = true;
++    var bare = lane;
++    bare.fp8_wide = null;
++    bare.fp8_fused2 = null;
++    try bare.matmulOut(s, 0, wide.k, 4218, wide, 0, .bf16, 0);
++    try std.testing.expectEqual(@as(usize, 10), Trace.id);
++    try std.testing.expectEqual(sharedBytes(.fp8g, 64), Trace.shared);
++}
++
+ test {
+     _ = @import("qmmf_many.zig");
+     _ = @import("qmmf_quant.zig");
+diff --git a/zig/src/cuda/qmmf_prompt.zig b/zig/src/cuda/qmmf_prompt.zig
+index c3a9a7e01..a90e3f821 100644
+--- a/zig/src/cuda/qmmf_prompt.zig
++++ b/zig/src/cuda/qmmf_prompt.zig
+@@ -26,6 +26,18 @@ pub fn loadPrompt(l: *q.Lane, d: *const Driver) !void {
+         try f.allowDynamicShared(q.prompt_ks_shared);
+         ks[oi] = f;
+     }
++    var wide: [2]Function = undefined;
++    inline for (.{ q.Out.bf16, q.Out.f32 }, 0..) |out, oi| {
++        const f = try l.mod.function(q.fp8WideSymbol(out));
++        try f.allowDynamicShared(q.fp8_wide_shared);
++        wide[oi] = f;
++    }
++    var fused2: [2]Function = undefined;
++    inline for (.{ q.Out.bf16, q.Out.f32 }, 0..) |out, oi| {
++        const f = try l.mod.function(q.fp8Fused2Symbol(out));
++        try f.allowDynamicShared(q.fp8_fused2_shared);
++        fused2[oi] = f;
++    }
+     var dev: abi.Device = 0;
+     try d.check(d.api.cuCtxGetDevice(&dev), "cuCtxGetDevice");
+     var sms: c_int = 0;
+@@ -34,6 +46,8 @@ pub fn loadPrompt(l: *q.Lane, d: *const Driver) !void {
+     l.prompt_quant = try quant.loadPrompt(l.mod);
+     l.prompt_k32 = k32;
+     l.prompt_ks = ks;
++    l.fp8_wide = wide;
++    l.fp8_fused2 = fused2;
+     l.prompt_sms = @intCast(@max(sms, 1));
+ }
+ 
+diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
+index a1f9bec79..0edac622d 100644
+--- a/zig/src/families/flashnext/cuda_knobs.zig
++++ b/zig/src/families/flashnext/cuda_knobs.zig
+@@ -77,6 +77,12 @@ pub fn promptGemm2() sys.environment.Error!bool {
+     return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
+ }
+ 
++/// TF_FLASHNEXT_FP8_PROMPT_TILES=1: block-FP8 prompt calls take the 128x128 one-slice tile and the fused form in two
++/// stages (cuda/qmmf.zig `fp8_prompt_tiles`), the stock 64x64 kernels' bits. Default 0.
++pub fn fp8PromptTiles() sys.environment.Error!bool {
++    return sys.environment.read(bool, "TF_FLASHNEXT_FP8_PROMPT_TILES", false);
++}
++
+ /// TF_FLASHNEXT_READOUT_FUSE=1: a decode read-out's reduce, act and mix run in its down's and up's epilogues.
+ pub fn readoutFuse() sys.environment.Error!bool {
+     return sys.environment.read(bool, "TF_FLASHNEXT_READOUT_FUSE", false);
+diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
+index 6ed8487ee..40e28fced 100644
+--- a/zig/src/families/flashnext/cuda_prompt.zig
++++ b/zig/src/families/flashnext/cuda_prompt.zig
+@@ -135,6 +135,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 cuda.qmmf.prompt_ks_n = try knobs.promptKsN();
+                 cuda.qmmf.prompt_ks_group = try knobs.promptKsGroup();
+                 if (cuda.qmmf.prompt_ks_n != 0) std.log.info("prompt matmuls: the fused K-slice tile on {d}-column blocks, {d} row tiles a band (TF_FLASHNEXT_PROMPT_KS_N)", .{ cuda.qmmf.prompt_ks_n, cuda.qmmf.prompt_ks_group });
++                cuda.qmmf.fp8_prompt_tiles = try knobs.fp8PromptTiles();
++                if (cuda.qmmf.fp8_prompt_tiles) std.log.info("block-FP8 prompt calls from {d} rows: one-slice shapes of {d}+ columns on 128x128 tiles, the fused form in 2 stages from {d} columns (TF_FLASHNEXT_FP8_PROMPT_TILES=1)", .{ cuda.qmmf.fp8_prompt_rows, cuda.qmmf.fp8_prompt_n, cuda.qmmf.fp8_prompt_fuse_n });
+                 const busy = try chunkRows();
+                 const chunk = try chunks.soloRows(busy, false);
+                 const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 297862e21..1c76ac4ee 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -153,6 +153,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_N", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size column block (0 keeps the engine's 128-column prompt tile; 64 takes the captured prompt matmul's 64-column fused tile)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row-tile band (0 keeps the launcher's own sweep; read only when PROMPT_KS_N selects the 64-column tile)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_GEMM2", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
++    .{ .name = "TF_FLASHNEXT_FP8_PROMPT_TILES", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 takes the block-FP8 prompt tiles from 256 rows: a 128x128 tile on one-slice shapes of 8192+ columns, the fused form in 2 stages at 2048+; default 0 keeps the stock 64x64 kernels)" },
+     .{ .name = "TF_FLASHNEXT_READOUT_FUSE", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+     .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the decode rounds' piece)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index c165b3603..e2c9c5c2b 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -613,6 +613,8 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "0", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "1024", .n = 1024 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_GEMM2", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_FP8_PROMPT_TILES", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_FP8_PROMPT_TILES", .raw = "1", .n = 1 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .raw = "1", .n = 1 },
+     .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "1024", .n = 1024 },
+     .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "0", .n = 0 },
+diff --git a/zig/tests/cuda/contract_qmmf_fp8_tiles.zig b/zig/tests/cuda/contract_qmmf_fp8_tiles.zig
+new file mode 100644
+index 000000000..62507d7e5
+--- /dev/null
++++ b/zig/tests/cuda/contract_qmmf_fp8_tiles.zig
+@@ -0,0 +1,369 @@
++//! Block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES) against the stock 64x64 kernels: every byte equal.
++//!
++//! The two tiles are replacements, not approximations: a block reads two 64-column tiles of words and scales and
++//! walks the same per-output MMA and scale sequence in the same K-slice order, so a row's bits are the stock
++//! kernel's at every row count. This is the checkpoint's port of production 0024's `fp8-tiles-check`, as the
++//! contract's gates 1-4 plus a planted control (a 1.5x tensor scale posing as the stock kernel).
++const std = @import("std");
++const cuda = @import("cuda");
++const core = @import("core");
++const contract = core.contract;
++const c = contract.spec;
++const g = contract.gates;
++const Dense = contract.dense.Dense;
++const Rig = @import("contract_rig.zig").Rig;
++const check = @import("check.zig");
++
++pub const Kind = enum { wide, pfuse };
++
++fn depth(shape: c.Shape) usize {
++    return shape.k / 16 + 24;
++}
++
++/// The block-FP8 prompt shapes the checkpoint serves: the wide one-slice projections from 256 rows (gdn qkvz,
++/// attention qkv at 16384 and 13312 columns) and the fused ones (out_proj, the shared expert at 2560), then the
++/// floors and the narrow MTP layer's hc down, which must keep the stock tile.
++const served_wide = [_]c.Shape{
++    .{ .rows = 256, .n = 16384, .k = 2560 },
++    .{ .rows = 300, .n = 13312, .k = 2560 },
++    .{ .rows = 1024, .n = 8192, .k = 2560 },
++    .{ .rows = 2049, .n = 8192, .k = 2560 },
++};
++const served_pfuse = [_]c.Shape{
++    .{ .rows = 256, .n = 2560, .k = 6144 },
++    .{ .rows = 300, .n = 2560, .k = 2560 },
++    .{ .rows = 1024, .n = 2560, .k = 6144 },
++    .{ .rows = 2049, .n = 2560, .k = 6144 },
++};
++
++pub fn spec(kind: Kind, format: cuda.qmmf.Out, control: bool) c.Spec {
++    const fused = kind == .pfuse;
++    return .{
++        .name = if (control) switch (kind) {
++            .wide => "control: block FP8 prompt wide tile at a 1.5x tensor scale against the stock 64x64 kernel",
++            .pfuse => "control: block FP8 prompt fused form at a 1.5x tensor scale against the stock 64x64 kernel",
++        } else switch (kind) {
++            .wide => switch (format) {
++                .bf16 => "cuda block FP8 prompt wide 128x128 tile",
++                .f32 => "cuda block FP8 prompt wide 128x128 tile, fp32 out",
++            },
++            .pfuse => switch (format) {
++                .bf16 => "cuda block FP8 prompt fused form, 2 stages",
++                .f32 => "cuda block FP8 prompt fused form, 2 stages, fp32 out",
++            },
++        },
++        .accum = .f32,
++        .depth = depth,
++        .out = switch (format) {
++            .bf16 => .bf16,
++            .f32 => .f32,
++        },
++        // both tiles replace the stock 64x64 kernels' bits; the controls too, so the shapes gate's byte comparison is
++        // what they must fail (only the tile's own call carries the 1.5x scale, the stock side never does)
++        .replaces = "the stock 64x64 block-FP8 prompt kernel with identical pinned K slices",
++        .tiles = .{ .{ .size = 256 }, .{ .size = if (fused) 2048 else 8192, .step = 256 }, .{} },
++        .served = if (fused) &served_pfuse else &served_wide,
++    };
++}
++
++/// Pin the K slices so the stock call takes the plan the tile replaces at any row count: one slice for the wide
++/// tile, the shape's own split (the fused plan) for the fused form.
++fn pinSlices(kind: Kind, w: cuda.qmmf.Weight) !cuda.qmmf.Weight {
++    return cuda.qmmf.pinned(w, if (kind == .wide) 1 else cuda.qmmf.splitK(w.n, w.k));
++}
++
++/// The stress fill's codes (gate 4): small exact e4m3 magnitudes (0.5 to 6) in the first K half, the same codes with the
++/// sign bit set in the second, so a column's terms cancel against `Dense.fillX(.stress)`'s mirrored x to a small
++/// exact integer that fp16 and bf16 sums miss. Block scales stay at exactly 1.0.
++fn stressCodes(codes: []u8, n: usize, k: usize) void {
++    const magnitudes = [_]u8{ 0x00, 0x30, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c }; // 0 0.5 1 1.5 2 3 4 6
++    for (0..n) |j| for (0..k / 2) |i| {
++        const code = magnitudes[1 + (i * 7 + j * 3) % 7];
++        codes[j * k + i] = code;
++        codes[j * k + k / 2 + i] = code | 0x80;
++    };
++}
++
++/// The float weights the codes and 128x128 block scales stand for: the reference's `w`.
++fn denseWeights(d: Dense, codes: []const u8, inv: []const f32) void {
++    const n = d.shape.n;
++    const k = d.shape.k;
++    for (0..n) |j| for (0..k) |i| {
++        d.w[j * k + i] = core.quant.fp8.e4m3(codes[j * k + i]) * inv[(j / 128) * (k / 128) + i / 128];
++    };
++}
++
++pub const Product = struct {
++    rig: Rig,
++    lane: *cuda.qmmf.Lane,
++    kind: Kind,
++    format: cuda.qmmf.Out = .bf16,
++    /// The gate a planted control must fail: the shapes gate compares bits, so a 1.5x scale fails it.
++    control: ?c.Gate = null,
++    d: ?Dense = null,
++    weight: cuda.qmmf.Weight = undefined,
++    x: u64 = 0,
++    out: u64 = 0,
++    base: u64 = 0,
++    part: u64 = 0,
++
++    pub fn deinit(self: *Product) void {
++        if (self.d) |d| d.deinit();
++        self.rig.deinit();
++    }
++
++    pub fn kernel(self: *Product) g.Kernel {
++        return .{ .spec = spec(self.kind, self.format, self.control != null), .ctx = self, .vt = &vt, .control = self.control };
++    }
++
++    const vt = g.hooks(Product);
++
++    fn width(self: *const Product) usize {
++        return if (self.format == .f32) 4 else 2;
++    }
++
++    /// Whether the lane's own dispatch takes the tile this product tests: the wide one on a one-slice shape of
++    /// 8192+ columns from 256 rows, the fused one on a fused prompt shape of 2048+ columns.
++    fn takes(self: *const Product, shape: c.Shape) bool {
++        const p = cuda.qmmf.planFor(shape.rows, self.weight, self.lane.clusters);
++        const want: cuda.qmmf.Fp8Prompt = if (self.kind == .wide) .wide else .pfuse;
++        return if (cuda.qmmf.fp8Prompt(shape.rows, self.weight, p)) |got| got == want else false;
++    }
++
++    pub fn prepare(self: *Product, shape: c.Shape, fill: g.Fill, seed: u64) !bool {
++        if (self.d) |d| d.deinit();
++        self.d = null;
++        self.rig.reset();
++        self.part = 0;
++        if (shape.rows == 0 or shape.n < 128 or shape.k % 128 != 0) return false;
++        const a = self.rig.gpu.gpa;
++        const d = try Dense.init(a, shape, 1);
++        self.d = d;
++        d.fillX(fill, seed, 16);
++        try self.prepareWeight(shape, fill, seed);
++        self.x = try self.rig.input(std.mem.sliceAsBytes(d.x));
++        const bytes = self.lane.partBytes(shape.rows, self.weight);
++        if (bytes > 0) self.part = try self.rig.scratch(bytes);
++        self.out = try self.rig.output(shape.rows * shape.n * self.width());
++        self.base = try self.rig.scratch(shape.rows * shape.n * self.width());
++        if (self.kind == .pfuse and self.weight.sk <= 1) return false; // no fused plan at this shape
++        if ((if (self.kind == .wide) self.lane.fp8_wide else self.lane.fp8_fused2) == null) return error.PromptTileNotLoaded;
++        // From the floor the lane's own dispatch must pick the tile: a shape it does not take proves nothing about
++        // the tile (comparing two stock calls), so it is a legal refusal for an edge shape; gate 3 fails a refused
++        // *served* shape by itself and names it. The gates' shrunk shapes sit under the floor, where `run` launches
++        // the instance directly (`forced`).
++        if (shape.rows >= cuda.qmmf.fp8_prompt_rows and !self.takes(shape)) return false;
++        return true;
++    }
++
++    /// Random block-FP8 weights at the checkpoint's shapes: e4m3 codes without NaN, fp32 128x128 block scales
++    /// 2^-9 to 2^-4 (as production's check), packed the loader's way.
++    fn prepareWeight(self: *Product, shape: c.Shape, fill: g.Fill, seed: u64) !void {
++        var arena = std.heap.ArenaAllocator.init(self.rig.gpu.gpa);
++        defer arena.deinit();
++        const a = arena.allocator();
++        const d = self.d.?;
++        const n = shape.n;
++        const k = shape.k;
++        const npad = cuda.fp8.padded(n);
++        var prng = std.Random.DefaultPrng.init(seed ^ 0xf8f8);
++        const random = prng.random();
++        const codes = try a.alloc(u8, n * k);
++        if (fill == .stress) {
++            stressCodes(codes, n, k);
++        } else {
++            random.bytes(codes);
++            // no e4m3 NaN code (0x7F / 0xFF): one in a column would make every output of it NaN and the compare vacuous
++            for (codes) |*code| if ((code.* & 0x7F) == 0x7F) {
++                code.* ^= 0x01;
++            };
++        }
++        const inv = try a.alloc(f32, ((n + 127) / 128) * (k / 128));
++        for (inv) |*v| v.* = if (fill == .stress) 1.0 else std.math.ldexp(@as(f32, 1.0) + random.float(f32), -9 + @as(i32, random.intRangeLessThan(i32, 0, 5)));
++        denseWeights(d, codes, inv);
++        const tiles = try a.alloc(u8, npad * k);
++        cuda.fp8.packCodes(tiles, codes, n, k);
++        const scales = try a.alloc(f32, npad * (k / 64));
++        cuda.fp8.packScales(scales, inv, n, k);
++        const packed_weight = cuda.fp8.weight(try self.rig.input(tiles), try self.rig.input(std.mem.sliceAsBytes(scales)), n, k);
++        self.weight = try pinSlices(self.kind, packed_weight);
++    }
++
++    /// The instance itself, as `matmulOut` launches it for the tile, for the shapes under the floor the gates shrink to.
++    fn forced(self: *Product, w: cuda.qmmf.Weight, dest: u64) !void {
++        const shape = self.d.?.shape;
++        const wide = self.kind == .wide;
++        const bm: usize = if (wide) 128 else 64;
++        const rows_t = (shape.rows + bm - 1) / bm;
++        const band: usize = @max(1, @min(rows_t, (12 << 20) / (bm * shape.k * 2)));
++        var args: cuda.Args = .{};
++        args.add(self.x);
++        args.add(w.codes);
++        args.add(w.scales);
++        args.add(w.scale);
++        args.add(dest);
++        args.add(@as(u64, 0));
++        for ([_]usize{ shape.rows, shape.n, shape.k, w.sk, w.npad, shape.k, band }) |v| args.add(@as(i32, @intCast(v)));
++        const fns = if (wide) self.lane.fp8_wide.? else self.lane.fp8_fused2.?;
++        try cuda.launch.launch(fns[@backingInt(self.format)], .{
++            .grid = .{ .x = @intCast(rows_t * ((w.n + bm - 1) / bm)) },
++            .block = .{ .x = if (wide) 256 else 128 },
++            .shared = if (wide) cuda.qmmf.fp8_wide_shared else cuda.qmmf.fp8_fused2_shared,
++        }, self.rig.s, &args);
++    }
++
++    /// The tile's call. A planted control runs it at a 1.5x tensor scale; only here, never on the stock side.
++    pub fn run(self: *Product) !void {
++        const shape = self.d.?.shape;
++        var w = self.weight;
++        if (self.control != null) w.scale = 1.5;
++        if (shape.rows >= cuda.qmmf.fp8_prompt_rows) {
++            try self.lane.matmulOut(self.rig.s, self.x, shape.k, shape.rows, w, self.out, self.format, self.part);
++        } else {
++            try self.forced(w, self.out);
++        }
++        try self.rig.s.synchronize();
++    }
++
++    /// The stock 64x64 kernels' bytes on the same inputs: the tile off for this call.
++    pub fn replaced(self: *Product) ![]const u8 {
++        const keep = cuda.qmmf.fp8_prompt_tiles;
++        cuda.qmmf.fp8_prompt_tiles = false;
++        defer cuda.qmmf.fp8_prompt_tiles = keep;
++        const shape = self.d.?.shape;
++        try self.lane.matmulOut(self.rig.s, self.x, shape.k, shape.rows, self.weight, self.base, self.format, self.part);
++        try self.rig.s.synchronize();
++        return self.rig.bytes(self.base, self.count() * self.width());
++    }
++
++    pub fn count(self: *Product) usize {
++        return self.d.?.outputs();
++    }
++
++    pub fn reference(self: *Product, want: []f64, magnitude: []f64) !void {
++        try self.d.?.reference(want, magnitude);
++    }
++
++    pub fn simulate(self: *Product, accumulator: c.Accum, order: g.Order, out: []f64) !void {
++        try self.d.?.simulate(accumulator, order, out);
++    }
++};
++
++pub const Registrations = struct {
++    products: [6]Product,
++    pub fn init(gpu: check.Gpu, s: cuda.Stream, lane: *cuda.qmmf.Lane) Registrations {
++        var r: Registrations = undefined;
++        for ([_]Kind{ .wide, .pfuse }, 0..) |kind, ki| for ([_]cuda.qmmf.Out{ .bf16, .f32 }, 0..) |format, fi| {
++            r.products[ki * 2 + fi] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = lane, .kind = kind, .format = format };
++        };
++        r.products[4] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = lane, .kind = .wide, .format = .bf16, .control = .shapes };
++        r.products[5] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = lane, .kind = .pfuse, .format = .bf16, .control = .shapes };
++        return r;
++    }
++    pub fn deinit(self: *Registrations) void {
++        for (&self.products) |*p| p.deinit();
++    }
++    pub fn append(self: *Registrations, cap: u32, a: std.mem.Allocator, kernels: *std.ArrayList(g.Kernel)) !void {
++        if (cap / 10 != 12) return;
++        for (&self.products) |*p| try kernels.append(a, p.kernel());
++    }
++};
++
++pub fn run(gpu: check.Gpu) !void {
++    const cap = try gpu.ctx.capability();
++    try check.expect(cap / 10 == 12, "block-FP8 prompt tiles need sm_12x", .{});
++    var s = try cuda.Stream.init(gpu.d, false);
++    defer s.deinit();
++    var lane = try cuda.qmmf.Lane.load(gpu.d, cap / 10);
++    defer lane.unload();
++    try lane.loadPrompt(gpu.d);
++    const keep = cuda.qmmf.fp8_prompt_tiles;
++    defer cuda.qmmf.fp8_prompt_tiles = keep;
++    cuda.qmmf.fp8_prompt_tiles = true;
++    var regs = Registrations.init(gpu, s, &lane);
++    defer regs.deinit();
++    var kernels: std.ArrayList(g.Kernel) = .empty;
++    defer kernels.deinit(gpu.gpa);
++    try regs.append(cap, gpu.gpa, &kernels);
++    var tally: g.Tally = .{};
++    try g.runAll(gpu.gpa, kernels.items, 0xf8f8, &tally);
++    std.debug.print("SUMMARY block-FP8 prompt tiles gates 1-4: {d} pass, {d} fail; {d} controls red, {d} missed\n", .{ tally.passed, tally.failed, tally.caught, tally.missed });
++    try check.expect(tally.problems() == 0, "block-FP8 prompt tiles contract failed", .{});
++}
++
++test "block FP8 prompt tiles register both tiles and formats plus two planted controls" {
++    const a = std.testing.allocator;
++    var lane: cuda.qmmf.Lane = undefined;
++    var regs = Registrations.init(undefined, undefined, &lane);
++    var kernels: std.ArrayList(g.Kernel) = .empty;
++    defer kernels.deinit(a);
++    try regs.append(89, a, &kernels);
++    try std.testing.expectEqual(@as(usize, 0), kernels.items.len);
++    try regs.append(121, a, &kernels);
++    try std.testing.expectEqual(@as(usize, 6), kernels.items.len);
++    for (kernels.items[0..4]) |k| {
++        try std.testing.expect(k.spec.replaces != null and k.vt.replaced != null);
++        try std.testing.expect(k.control == null);
++    }
++    // the controls compare bytes against the stock kernel too: the byte comparison is what they must fail
++    for (kernels.items[4..]) |k| {
++        try std.testing.expect(k.spec.replaces != null and k.vt.replaced != null and k.control == .shapes);
++    }
++}
++
++test "block FP8 prompt tiles select their own tile on every served shape" {
++    const keep = cuda.qmmf.fp8_prompt_tiles;
++    defer cuda.qmmf.fp8_prompt_tiles = keep;
++    cuda.qmmf.fp8_prompt_tiles = true;
++    for ([_]Kind{ .wide, .pfuse }) |kind| {
++        const want: cuda.qmmf.Fp8Prompt = if (kind == .wide) .wide else .pfuse;
++        for (spec(kind, .bf16, false).served) |shape| {
++            try std.testing.expect(shape.rows >= cuda.qmmf.fp8_prompt_rows and shape.n >= 128 and shape.k % 128 == 0);
++            const w = try pinSlices(kind, cuda.fp8.weight(0, 0, shape.n, shape.k));
++            for ([_]bool{ false, true }) |clusters| {
++                const p = cuda.qmmf.planFor(shape.rows, w, clusters);
++                try std.testing.expectEqual(@as(?cuda.qmmf.Fp8Prompt, want), cuda.qmmf.fp8Prompt(shape.rows, w, p));
++            }
++        }
++    }
++}
++
++test "block FP8 prompt tiles stress sums stay exact in fp32 and are missed by fp16 and bf16" {
++    const a = std.testing.allocator;
++    for ([_]Kind{ .wide, .pfuse }) |kind| for (spec(kind, .bf16, false).served) |served| {
++        const shape: c.Shape = .{ .rows = 2, .n = 7, .k = served.k };
++        const data = try Dense.init(a, shape, 1);
++        defer data.deinit();
++        data.fillX(.stress, 0xf8f8, 16);
++        const codes = try a.alloc(u8, shape.n * shape.k);
++        defer a.free(codes);
++        stressCodes(codes, shape.n, shape.k);
++        const inv = try a.alloc(f32, ((shape.n + 127) / 128) * (shape.k / 128));
++        defer a.free(inv);
++        @memset(inv, 1.0);
++        denseWeights(data, codes, inv);
++        const sp = spec(kind, .bf16, false);
++        const outputs = shape.rows * shape.n;
++        const want = try a.alloc(f64, outputs);
++        defer a.free(want);
++        const mag = try a.alloc(f64, outputs);
++        defer a.free(mag);
++        const got = try a.alloc(f64, outputs);
++        defer a.free(got);
++        try data.reference(want, mag);
++        for (mag) |m| try std.testing.expect(m < 0x1p24);
++        for ([_]g.Order{ .sequential, .pairwise, .strided }) |order| {
++            try data.simulate(.f32, order, got);
++            try std.testing.expectEqualSlices(f64, want, got);
++            for ([_]c.Accum{ .f16, .bf16 }, [_]f64{ sp.sums.f16, sp.sums.bf16 }) |acc, need| {
++                try data.simulate(acc, order, got);
++                var miss: f64 = 0;
++                for (got, want) |value, exact| {
++                    const ratio = if (std.math.isFinite(value)) @abs(value - exact) / c.boundExact(sp, exact) else std.math.inf(f64);
++                    miss = @max(miss, ratio);
++                }
++                try std.testing.expect(miss >= need);
++            }
++        }
++    };
++}
+diff --git a/zig/tests/cuda/contract_tests.zig b/zig/tests/cuda/contract_tests.zig
+index 44eb8c1be..dc39ecb4a 100644
+--- a/zig/tests/cuda/contract_tests.zig
++++ b/zig/tests/cuda/contract_tests.zig
+@@ -19,6 +19,7 @@ const prefill_tile22_k = @import("contract_qmm_prefill_tile22.zig");
+ const prefill_stages2_k = @import("contract_qmm_prefill_stages2.zig");
+ const mx_k = @import("contract_mxfp8.zig");
+ const half_k = @import("contract_lane_half.zig");
++const fp8_tiles_k = @import("contract_qmmf_fp8_tiles.zig");
+ const wide_k = @import("contract_projection_f32.zig");
+ const rank_k = @import("contract_rank.zig");
+ const writeback_k = @import("contract_flashnext_writeback.zig");
+@@ -254,6 +255,10 @@ fn registered(gpu: check.Gpu, opt: @import("contract_shard.zig").Options, t0: *i
+     };
+     defer for (&halves) |*h| h.deinit();
+     for (&halves) |*h| try kernels.append(a, h.kernel());
++    // the block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES): both tiles, both formats, and a planted control each
++    var fp8_tiles = fp8_tiles_k.Registrations.init(gpu, s, &half_lane);
++    defer fp8_tiles.deinit();
++    try fp8_tiles.append(cap, a, &kernels);
+     var wide: [wide_k.modes.len * 2]wide_k.Product = undefined;
+     for (wide_k.modes, 0..) |mode, i| {
+         wide[i * 2] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &lane, .mode = mode, .clusters = true };
+diff --git a/zig/tests/cuda/main.zig b/zig/tests/cuda/main.zig
+index b1dbef52a..c0e02ab80 100644
+--- a/zig/tests/cuda/main.zig
++++ b/zig/tests/cuda/main.zig
+@@ -252,6 +252,7 @@ fn run(gpu: check.Gpu, cmd: []const u8, rest: []const [:0]const u8) !void {
+     if (std.mem.eql(u8, cmd, "group-proj")) return @import("group_proj_tests.zig").run(gpu);
+     if (std.mem.eql(u8, cmd, "prompt16-smallm")) return prompt16_smallm_tests.run(gpu);
+     if (std.mem.eql(u8, cmd, "lane-half-n")) return @import("lane_half_n_tests.zig").run(gpu);
++    if (std.mem.eql(u8, cmd, "fp8-tiles")) return @import("contract_qmmf_fp8_tiles.zig").run(gpu);
+     if (std.mem.eql(u8, cmd, "flashnext-dense-hc")) return flashnext_dense_hc_tests.run(gpu);
+     if (std.mem.eql(u8, cmd, "flashnext-hc")) return flashnext_hc_tests.run(gpu);
+     if (std.mem.eql(u8, cmd, "flashnext-attn")) return flashnext_attn_tests.run(gpu);
+diff --git a/zig/tests/cuda/main_usage.zig b/zig/tests/cuda/main_usage.zig
+index c1fb05415..542204728 100644
+--- a/zig/tests/cuda/main_usage.zig
++++ b/zig/tests/cuda/main_usage.zig
+@@ -35,6 +35,7 @@ pub const usage =
+     \\  group-proj                grouped same-input lane projections: each one's bytes equal its own launch, rows 1-16
+     \\  prompt16-smallm           RTX 5090 Mobile prompt16 dispatch-boundary bytes and production-row timing
+     \\  lane-half-n               TF_QMMF_HALF_BN half tiles (FP4, FP8, FP8G): bytes equal to the 64-column tile, rows 1-16
++    \\  fp8-tiles                 block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES): bytes equal to the stock 64x64 kernels, controls
+     \\  flashnext-dense-hc        dense connection weights and FP32 normalization against FP64
+     \\  flashnext-hc              Flash Next's own hyper-connection and n-gram glue against float64 (synthetic rows)
+     \\  flashnext-attn            Flash Next's own attention glue, pooling and block scores against float64 (synthetic)

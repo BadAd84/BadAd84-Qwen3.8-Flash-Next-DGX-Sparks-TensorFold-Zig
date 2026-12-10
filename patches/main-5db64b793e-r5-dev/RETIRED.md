@@ -1,0 +1,17 @@
+# RETIRED - `main-5db64b793e-r5-dev`
+
+Resync of OTS-488 onto upstream `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (2026-12-09). Five whole patches (`0001`, `0014`, `0024`, `0042-single-slice`, `0043-round-prof`) are retired in this re-seat, plus the `0023` `context()` accessor and `0027` recode-block scoping. `cuda_part_rows_test.zig` (which upstream `#5704` did not merge) is carried as `0042-part-rows-test.patch`.
+
+| patch | what is retired | upstream commit | PR | instruction |
+|---|---|---|---|---|
+| `0001-rows` | the whole patch (`TF_FLASHNEXT_WINDOW_CHECK` valid-case rows and CHANGELOG line); the `r.kind == .text` branch stays in `0010` where `Kind.text` is introduced | `375b08ba0c` | #4075 | Dropped in this package. Do not re-add. |
+| `0014-mtp-mxfp8` | the whole patch (`TF_FLASHNEXT_MTP_WEIGHTS`, `mtp_weights.zig`, `MtpWindow`, `denseFor`, `recodable`, `cuda_mtp_mxfp8.zig`). Note: upstream renamed the default value from `bf16` to `checkpoint` and refuses `bf16` at startup | `27fe30acafaf73c0807f5e2b8ee811efe41d6e88` | #3218 | Dropped in this package. Do not re-add. |
+| `0023-kv-tier-fp8`, `context()` accessor only | `pub fn context(c: *const Target) usize { return c.context; }` in `cuda_disk.zig` `View` | `dd894329fa` | #5371 | Dropped; the rest of `0023` (FP8 tier format word, `facts`/`parts` by KV format) stays. |
+| `0024-kv-tier-dedup` | the whole patch (near-duplicate disk-tier dedup in `prompt_cache.zig`) | `6a8c1742d933f309d6b26e62e2fe88a8eecbd073` | #5738 | Dropped in this package. Do not re-add. |
+| `0027-draft-head-format`, recode-block scoping only | manual `{ recode = weights; defer recode = .bf16; ... }` block in `cuda_mtp.zig` | `27fe30acafaf73c0807f5e2b8ee811efe41d6e88` | #3218 | Upstream `MtpWindow.finish()` closes before `head_load.draft`; `storedRows`, `DraftHeadFormat` guard, and `cuda_mtp_head_format_test.zig` stay in `0027`. |
+| `0042-single-slice` | the whole zero-slice removal (`cuda_zero_slice.zig` removal, reduced-slice lane return, `cuda_single_slice_test.zig`, `flashnext_reduced_slice_tests.zig`). `cuda_part_rows_test.zig` was NOT merged upstream and is carried as `0042-part-rows-test.patch` | `2f0fadfd81783a317c09e3977426cfb76b92bffa` | #5704 | Zero-slice removal dropped; `0042-part-rows-test.patch` stays. |
+| `0043-round-prof` | the whole patch (`TF_FLASHNEXT_ROUND_PROFILE`, `cuda_round_prof.zig`, round-phase profiler wiring) | `2f0fadfd81783a317c09e3977426cfb76b92bffa` | #5704 | Dropped in this package. Do not re-add. |
+| `0050-vision-image-tokens` (from `main`) | superseded by `0056-image-budget-16384.patch` (from `checkpoint-resync-qwen`) | local unification | OTS-488 | Unified into `0056-image-budget-16384.patch`. |
+| `0060-contract-sm121-records` (upstream-covered contract files only) | upstream-maintained 13.3 receipt updates in `exl3_prompt_pending.zig`, `glm_cuda_records.zig`, `inkling2_ops_records.zig`, `moetile_records.zig`, `nvcc_133_records.zig`, `proposal_sampling_records.zig`, `qmmf_prompt_records.zig`, `qwen4_cuda_receipts_test.zig`, `qwen_whole_records.zig`, `registry.zig`, `registry_cuda_sets.zig` | upstream `5db64b793e` | upstream | Dropped so upstream's newer 13.3 receipts are preserved; `contract_limits.zig` `SMS`/`ABSENT` filtering, `build/cuda.zig` fatbin installs, and `qmmf_ld_records` 13.3 receipts stay in `0060`. |
+
+Earlier retirements (`0011`, `0017`, `0019`, `0029`-`0032`, `0037`, `0039`, `0008` `part`-sizing) remain recorded in `patches/main-b25ea98de-r5-dev/RECORD.md` and `patches/main-1ece6e6db-r5-dev/RETIRED.md`.
