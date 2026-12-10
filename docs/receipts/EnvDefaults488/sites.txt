@@ -1,0 +1,138 @@
+# OTS-488 read sites: composed 5db64b793e tree (patches/main-5db64b793e-r5-dev, tree 6af02489d7fd9064d039fa211a0e7797023f4788), one line per setting added or updated by Stage 2.
+FZ_BATCH_MTP_CHAIN  zig/src/families/flashnext/backend.zig:76: const chain = try env.read(bool, "FZ_BATCH_MTP_CHAIN", false);
+FZ_BATCH_MTP_SERIAL  zig/src/families/flashnext/backend.zig:77: const serial = try env.read(bool, "FZ_BATCH_MTP_SERIAL", false);
+FZ_SETTLE_SYNC  zig/src/families/flashnext/backend.zig:79: const sync = try env.read(?bool, "FZ_SETTLE_SYNC", null);
+FZ_VERIFY_OVERLAP  zig/src/families/flashnext/backend.zig:78: const overlap = try env.read(bool, "FZ_VERIFY_OVERLAP", true);
+NCCL_GRAPH_FILE  zig/src/families/hy4_flash/fp8/tp.zig:203: s.full_mesh = !cfg.roce_relay and s.inner.roce_multi == null and (try @import("sys").environment.path("NCCL_GRAPH_FILE", @import("sys").getenv("NCCL_GRAPH_FILE"))) == null;
+TENSORFOLD_CHECKPOINT_SHA256  zig/src/families/ernie5_5/tp.zig:93: if (profile.lookup("TENSORFOLD_CHECKPOINT_SHA256")) |given| {
+TENSORFOLD_CUDA_MEMORY_LIMIT_GB  zig/src/cli/plan.zig:195: .limit_text = get(env, "TENSORFOLD_CUDA_MEMORY_LIMIT_GB"),
+TENSORFOLD_KOLIBRI_COUNTERS  zig/src/families/kolibri1/audit.zig:56: if (try @import("sys").environment.read(bool, "TENSORFOLD_KOLIBRI_COUNTERS", false)) enabled = true;
+TENSORFOLD_LEARN_RECLAIM_OTHERS  zig/src/platform/environment.zig:192: .{ .name = "TENSORFOLD_LEARN_RECLAIM_OTHERS", .scope = .common, .kind = .flag, .forms = "0 or 1 (1 counts every learned identity under the root against the cap and reclaims the least recently opened; default 0)" },
+TENSORFOLD_PREFILL_BUDGET  zig/src/core/lane_host_fill.zig:90: if (environment.rawText("TENSORFOLD_PREFILL_BUDGET")) |text| s.rows = environment.value(u32, "TENSORFOLD_PREFILL_BUDGET", text, 0) catch @intCast(budget(text));
+TENSORFOLD_PREFILL_POLICY  zig/src/core/lane_host_fill.zig:91: if (environment.rawText("TENSORFOLD_PREFILL_POLICY")) |text| s.policy = if ((environment.value(?u32, "TENSORFOLD_PREFILL_POLICY", text, null) catch null) == null) policyOf(text) else .fcfs;
+TENSORFOLD_PREFILL_SHARE  zig/src/native/flashnext_batch_host.zig:149: const share_set = try @import("sys").environment.read(?f64, "TENSORFOLD_PREFILL_SHARE", null) != null;
+TENSORFOLD_PREFILL_TOKENS  zig/src/core/lane_host_fill.zig:92: if (environment.rawText("TENSORFOLD_PREFILL_TOKENS")) |text| {
+TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB  zig/src/core/rows_read_cache.zig:85: const mib = sys.environment.read(u64, "TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB", 0) catch 0;
+TENSORFOLD_ROWS_SECOND_SIGHT  zig/src/core/rows_second_sight.zig:18: s.enabled = sys.environment.read(bool, "TENSORFOLD_ROWS_SECOND_SIGHT", false) catch false;
+TENSORFOLD_WARM_TURNS  zig/src/native/cuda_snaps.zig:18: return warmRulesFor(rules, one_rank, try @import("sys").environment.read(bool, "TENSORFOLD_WARM_TURNS", true));
+TF_BODY_FIXTURE  zig/src/families/nemotron/cuda_lilicorr_open.zig:330: (env.path("TF_BODY_FIXTURE", env.rawText("TF_BODY_FIXTURE")) catch null) != null)
+TF_BODY_GATE_DUMP  zig/src/families/nemotron/cuda_lilicorr_bodygate.zig:149: if (i == 0 and (@import("sys").environment.read(bool, "TF_BODY_GATE_DUMP", false) catch false)) {
+TF_CACHE_WHY  zig/src/server/serve.zig:254: .cache_why = @import("sys").environment.value(bool, "TF_CACHE_WHY", env(s, "TF_CACHE_WHY"), false) catch return 1,
+TF_CANONICAL_ROPE  zig/src/platform/environment.zig:209: .{ .name = "TF_CANONICAL_ROPE", .scope = .common, .kind = .flag, .forms = "0 or 1 (default 0; 1 opts remaining Gemma 4 and Qwen vision tables into canonical rotary words)" },
+TF_CONTEXT_LENGTH_HTTP  zig/src/platform/environment.zig:93: .{ .name = "TF_CONTEXT_LENGTH_HTTP", .scope = .common, .kind = .flag, .forms = "0 or 1 (1 answers a streamed request's pre-stream context_length_exceeded with HTTP 400 JSON; default 0 keeps the SSE error event)" },
+TF_CUDA_CARVEOUT_KEY  zig/src/cuda/carveout.zig:69: .key = environment.get("TF_CUDA_CARVEOUT_KEY"),
+TF_CUDA_CARVEOUT_KEY_FILE  zig/src/cuda/carveout.zig:70: .key_file = environment.get("TF_CUDA_CARVEOUT_KEY_FILE"),
+TF_CUDA_CARVEOUT_SOCKET  zig/src/cuda/carveout.zig:68: .socket = environment.get("TF_CUDA_CARVEOUT_SOCKET"),
+TF_CUDA_CARVEOUT_SOURCE  zig/src/cuda/carveout.zig:67: .source = environment.get("TF_CUDA_CARVEOUT_SOURCE"),
+TF_CUDA_HOST_WFE  zig/src/cuda/host_wait.zig:29: const asked = sys.environment.read(bool, "TF_CUDA_HOST_WFE", false) catch false; // startup refuses bad text
+TF_CUDA_PREFILL_TRACE  zig/src/families/qwen3_5/cuda_prefill_stages.zig:6: const on = try @import("sys").environment.read(bool, "TF_CUDA_PREFILL_TRACE", false);
+TF_CUDA_QWEN_PROMPT_STAGES2  zig/src/families/qwen3_5/cuda_sm70_init.zig:52: if (try @import("sys").environment.read(bool, "TF_CUDA_QWEN_PROMPT_STAGES2", false))
+TF_CUDA_ROUND_POLICY_RECORD  zig/src/cuda/round_attribution.zig:93: if (try platform.environment.read(bool, "TF_CUDA_ROUND_POLICY_RECORD", false)) return error.AttributionCannotRecordTracedPolicy;
+TF_CUDA_ROUND_POLICY_REPLAY  zig/src/cuda/round_attribution.zig:91: if (try platform.environment.path("TF_CUDA_ROUND_POLICY_REPLAY", platform.environment.rawText("TF_CUDA_ROUND_POLICY_REPLAY")) == null)
+TF_CUDA_ROUND_TRACE  zig/src/cuda/round_attribution.zig:89: if (!try platform.environment.read(bool, "TF_CUDA_ROUND_TRACE", false)) return null;
+TF_CUDA_TEST_MLP128  zig/src/cuda/affine4_kernels.zig:80: if (sms == 82 or @import("sys").environment.rawText("TF_CUDA_TEST_MLP128") != null) {
+TF_CUDA_VOLTA_FP16  zig/src/families/qwen3_5/cuda_sm70_modes.zig:24: return @import("sys").environment.read(bool, "TF_CUDA_VOLTA_FP16", false);
+TF_DENSE_DECODE_GRAPH  zig/src/cuda_dense/pass.zig:28: return env.read(bool, "TF_DENSE_DECODE_GRAPH", true) catch true;
+TF_DENSE_PROMPT_BF16  zig/src/cuda_dense/kernels.zig:144: if (try @import("sys").environment.read(bool, "TF_DENSE_PROMPT_BF16", true)) try lane.loadPrompt(d);
+TF_DENSE_ROWS_COLS  zig/src/cuda/dense_rows.zig:42: const opted = try @import("sys").environment.read(bool, "TF_DENSE_ROWS_COLS", false);
+TF_DRAFT_DEBUG  zig/src/core/lanes/drafted_profile.zig:282: if (draft_debug_env == null) draft_debug_env = (@import("sys").environment.read(bool, "TF_DRAFT_DEBUG", false) catch false);
+TF_DRAFT_F32ACC  zig/src/families/nemotron/cuda_lilicorr.zig:51: const v: c_int = if ((@import("sys").environment.read(bool, "TF_DRAFT_F32ACC", false) catch false)) 1 else 0;
+TF_DRAFT_STATS  zig/src/core/lanes/drafted_profile.zig:235: if (draft_stats_env == null) draft_stats_env = (@import("sys").environment.read(bool, "TF_DRAFT_STATS", false) catch false);
+TF_DRM_CARD  zig/src/cuda/carveout.zig:72: .card = environment.get("TF_DRM_CARD"),
+TF_EXPLAIN  zig/src/core/explain.zig:6: pub const name = "TF_EXPLAIN";
+TF_FLASHNEXT_DRAFT_CONTINUE  zig/src/families/flashnext/cuda_lanes_load.zig:140: try env.read(?f64, "TF_FLASHNEXT_DRAFT_CONTINUE", null),
+TF_FLASHNEXT_DRAFT_DEPTH_SHARED  zig/src/families/flashnext/cuda_lanes_load.zig:142: .depth_shared = try env.read(usize, "TF_FLASHNEXT_DRAFT_DEPTH_SHARED", knobs.default_depth_shared),
+TF_FLASHNEXT_DRAFT_PROPOSE  zig/src/families/flashnext/cuda_lanes_load.zig:139: try env.read(?f64, "TF_FLASHNEXT_DRAFT_PROPOSE", null),
+TF_FLASHNEXT_FP8_PROMPT_TILES  zig/src/families/flashnext/cuda_knobs.zig:83: return sys.environment.read(bool, "TF_FLASHNEXT_FP8_PROMPT_TILES", false);
+TF_FLASHNEXT_HIP_TAIL_GRAPH  zig/src/families/flashnext/hip/engine.zig:111: const tail_on = try @import("sys").environment.read(bool, "TF_FLASHNEXT_HIP_TAIL_GRAPH", false);
+TF_FLASHNEXT_LANE_PRICES  zig/src/families/flashnext/cuda_lane_costs.zig:46: return @import("sys").environment.read(bool, "TF_FLASHNEXT_LANE_PRICES", false) catch false;
+TF_FLASHNEXT_LOAD_THREADS  zig/src/families/flashnext/cuda_modelopt_threads.zig:14: pub const default_threads = 8;
+TF_FLASHNEXT_LOOP_GRAPHS  zig/src/families/flashnext/cuda_loop_graphs.zig:13: return @import("sys").environment.read(bool, "TF_FLASHNEXT_LOOP_GRAPHS", true) catch true;
+TF_FLASHNEXT_LOOP_LATE  zig/src/families/flashnext/cuda_loop_graphs.zig:18: return @import("sys").environment.read(bool, "TF_FLASHNEXT_LOOP_LATE", true) catch true;
+TF_FLASHNEXT_MTP_WEIGHTS  zig/src/families/flashnext/mtp_weights.zig:5: const name = "TF_FLASHNEXT_MTP_WEIGHTS";
+TF_FLASHNEXT_PDL  zig/src/families/flashnext/cuda_pdl.zig:10: const on = try env.read(bool, "TF_FLASHNEXT_PDL", false);
+TF_FLASHNEXT_PENALTIES  zig/src/families/flashnext/cuda_penalties.zig:15: return @import("sys").environment.read(bool, "TF_FLASHNEXT_PENALTIES", true) catch true;
+TF_FLASHNEXT_PLE_IO  zig/src/families/flashnext/cuda_ple.zig:418: const k = try @import("sys").environment.read(?u32, "TF_FLASHNEXT_PLE_IO", null);
+TF_FLASHNEXT_PROMPT_EXPERT_TILE  zig/src/families/flashnext/cuda_batch_kernels.zig:155: const tile_mode: cuda.experts_tile.Mode = @fromBackingInt(@intCast(try @import("sys").environment.read(u32, "TF_FLASHNEXT_PROMPT_EXPERT_TILE", 0)));
+TF_FLASHNEXT_REPEAT  zig/src/families/flashnext/cuda_mtp_check.zig:123: const repeat = envUsize("TF_FLASHNEXT_REPEAT", 1);
+TF_FLASHNEXT_ROUND_PROFILE  zig/src/families/flashnext/cuda_batch_kernels.zig:277: return @import("sys").environment.read(bool, "TF_FLASHNEXT_ROUND_PROFILE", false) catch false;
+TF_FLASHNEXT_ROUTED_PLAN  zig/src/families/flashnext/cuda_batch_kernels.zig:43: return @import("sys").environment.read(bool, "TF_FLASHNEXT_ROUTED_PLAN", false) catch false;
+TF_FLASHNEXT_SEED  zig/src/families/flashnext/cuda_mtp_check.zig:116: const seed = try environment.value(?u64, "TF_FLASHNEXT_SEED", (environment.Process{}).get("TF_FLASHNEXT_SEED"), null);
+TF_FLASHNEXT_TEMPERATURE  zig/src/families/flashnext/cuda_mtp_check.zig:119: .temperature = envF64("TF_FLASHNEXT_TEMPERATURE", 1.0),
+TF_FLASHNEXT_TFQ3_MMA  zig/src/families/flashnext/cuda_batch_kernels.zig:69: .tfq3_mma = @import("sys").environment.read(bool, "TF_FLASHNEXT_TFQ3_MMA", false) catch false,
+TF_FLASHNEXT_TFQ5_MMA  zig/src/families/flashnext/cuda_batch_kernels.zig:70: .tfq5_mma = @import("sys").environment.read(bool, "TF_FLASHNEXT_TFQ5_MMA", false) catch false,
+TF_FLASHNEXT_TOP_K  zig/src/families/flashnext/cuda_mtp_check.zig:121: .top_k = @intCast(envUsize("TF_FLASHNEXT_TOP_K", 20)),
+TF_FLASHNEXT_TOP_P  zig/src/families/flashnext/cuda_mtp_check.zig:120: .top_p = envF64("TF_FLASHNEXT_TOP_P", 0.95),
+TF_FLASHNEXT_WARM_ASYNC  zig/src/families/flashnext/cuda_ple.zig:426: g.warm_async = try @import("sys").environment.read(bool, "TF_FLASHNEXT_WARM_ASYNC", false);
+TF_HOLD_PROFILE  zig/src/families/nemotron/cuda_lilicorr_round.zig:42: if (hold_prof_env == null) hold_prof_env = (@import("sys").environment.read(bool, "TF_HOLD_PROFILE", false) catch false);
+TF_HY4_COPIES  zig/src/families/hy4_flash/fp8/native.zig:116: const priority_copies = try @import("sys").environment.read(bool, "TF_HY4_COPIES", o.drafts);
+TF_HY4_DFLY  zig/src/families/hy4_flash/fp8/dfly.zig:236: return @import("sys").environment.read(bool, "TF_HY4_DFLY", true);
+TF_HY4_DFLY_FP8_HEAD  zig/src/families/hy4_flash/fp8/dfly.zig:240: return @import("sys").environment.read(bool, "TF_HY4_DFLY_FP8_HEAD", true);
+TF_HY4_DFLY_GRAPH  zig/src/families/hy4_flash/fp8/dfly.zig:478: return @import("sys").environment.read(bool, "TF_HY4_DFLY_GRAPH", true);
+TF_HY4_ENGRAM_CACHE  zig/src/families/hy4_flash/fp8/engram_reader.zig:15: pub const default_cache_rows: u32 = 262144;
+TF_HY4_ENGRAM_DIR  zig/src/families/hy4_flash/fp8/knobs.zig:9: if (try env.path("TF_HY4_ENGRAM_DIR", @import("profile").lookup("TF_HY4_ENGRAM_DIR"))) |s| {
+TF_HY4_ENGRAM_MODE  zig/src/families/hy4_flash/fp8/knobs.zig:27: const idx = try env.read(usize, "TF_HY4_ENGRAM_MODE", 0);
+TF_HY4_KV_PAGES  zig/src/families/hy4_flash/fp8/pages.zig:42: const on = try @import("sys").environment.value(bool, "TF_HY4_KV_PAGES", pages_env, true);
+TF_HY4_LAYERS  zig/src/families/hy4_flash/fp8/knobs.zig:36: const n = (try env.read(?usize, "TF_HY4_LAYERS", null)) orelse return total;
+TF_HY4_PROF  zig/src/families/hy4_flash/fp8/prof.zig:71: return sys.environment.read(bool, "TF_HY4_PROF", false);
+TF_HY4_SHARD_REP  zig/src/families/hy4_flash/fp8/model.zig:269: const shard_rep = opts.tp_sess != null and try env.read(bool, "TF_HY4_SHARD_REP", true);
+TF_HY4_SWA_GRAPH  zig/src/families/hy4_flash/fp8/model.zig:200: return env.read(bool, "TF_HY4_SWA_GRAPH", true);
+TF_IMPRINT_MIN_NEW_TOKENS  zig/src/core/rows_cadence.zig:27: .min_new_tokens = try sys.environment.read(u32, "TF_IMPRINT_MIN_NEW_TOKENS", 0),
+TF_IMPRINT_MIN_TOKENS  zig/src/core/rows_cadence.zig:26: .min_tokens = try sys.environment.read(u32, "TF_IMPRINT_MIN_TOKENS", 0),
+TF_IMPRINT_MIN_TURNS  zig/src/core/rows_cadence.zig:28: .min_turns = try sys.environment.read(u32, "TF_IMPRINT_MIN_TURNS", 0),
+TF_INK2_ROUND_TRACE  zig/src/core/lanes/round_receipt.zig:9: const on = @import("sys").environment.read(bool, "TF_INK2_ROUND_TRACE", false) catch false;
+TF_INKLING2_EXL3_DIR  zig/src/platform/environment_safe_rules.zig:24: .{ .name = "TF_INKLING2_EXL3_DIR", .scope = .cuda, .kind = .path, .forms = "a directory path without control characters holding real Inkling 2 Small EXL3 pack headers (unset or blank: skip the opt-in host test)" },
+TF_LILICORR_DEVICE  zig/src/families/nemotron/cuda_lilicorr_open.zig:328: if ((env.read(bool, "TF_LILICORR_DEVICE", false) catch false) or
+TF_LILICORR_DRAFTER  zig/src/families/nemotron/cuda_lilicorr_live.zig:14: const d = (@import("sys").environment.path("TF_LILICORR_DRAFTER", @import("sys").environment.rawText("TF_LILICORR_DRAFTER")) catch null) orelse return error.SkipZigTest;
+TF_LILICORR_FIXTURE  zig/src/families/nemotron/cuda_lilicorr_device.zig:240: if ((@import("sys").environment.path("TF_LILICORR_FIXTURE", @import("sys").environment.rawText("TF_LILICORR_FIXTURE")) catch null) != null) {
+TF_LOAD_PREFETCH  zig/src/core/checkpoint_prefetch.zig:14: pub const default_readers = 16;
+TF_LOOP_ADAPTER  zig/src/platform/environment_loop_rules.zig:5: .{ .name = "TF_LOOP_ADAPTER", .scope = .cuda, .kind = .path, .forms = "a Looped Qwen3.8-27B adapter's .safetensors path without control characters, or blank for none" },
+TF_LORA_CACHE_MIB  zig/src/families/moss_image/lora.zig:136: const count = try sys.environment.value(usize, "TF_LORA_CACHE_MIB", sys.environment.Process.get(.{}, "TF_LORA_CACHE_MIB"), 4096);
+TF_LORA_DIR  zig/src/families/moss_image/lora.zig:155: if (try sys.environment.path("TF_LORA_DIR", sys.environment.Process.get(.{}, "TF_LORA_DIR"))) |dir| return gpa.dupe(u8, dir);
+TF_LORA_ZERO_SKIP  zig/src/families/nemotron/lora_zero_skip.zig:10: return @import("sys").environment.read(bool, "TF_LORA_ZERO_SKIP", false);
+TF_NVFP4_DECODE_WARPS  zig/src/cuda/experts.zig:384: const selected = @import("sys").environment.parse("TF_NVFP4_DECODE_WARPS", value) catch return error.BadExpertWarps;
+TF_PRODUCE_HELD_GIB  zig/src/native/cuda_produce.zig:220: const cap = @import("sys").environment.read(u64, "TF_PRODUCE_HELD_GIB", 32) catch {
+TF_Q35_ACTIVE_TABLES  zig/src/families/qwen3_5/cuda_lever7.zig:13: .active_tables = try environment.read(bool, "TF_Q35_ACTIVE_TABLES", false),
+TF_Q35_CAPTURE  zig/src/families/qwen3_5/cuda_lever7.zig:14: .capture = try environment.read(bool, "TF_Q35_CAPTURE", false),
+TF_Q35_DFLASH_CONTEXT_HOLD  zig/src/families/qwen3_5/cuda_draft_hold.zig:9: pub const setting = "TF_Q35_DFLASH_CONTEXT_HOLD";
+TF_Q35_SKIP_XS  zig/src/families/qwen3_5/cuda_lever7.zig:12: .skip_xs = try environment.read(bool, "TF_Q35_SKIP_XS", false),
+TF_QMMF_EXACT_TILE  zig/src/cuda/qmmf_wide.zig:38: if (!try @import("sys").environment.read(bool, "TF_QMMF_EXACT_TILE", false)) return;
+TF_QMMF_PROMPT16_SMALLM  zig/src/cuda/nvfp4.zig:182: return sys.environment.read(bool, "TF_QMMF_PROMPT16_SMALLM", false);
+TF_QWEN35_GPU_ACCEPT  zig/src/families/qwen3_5/cuda_gpu_accept.zig:4: pub const name = "TF_QWEN35_GPU_ACCEPT";
+TF_QWEN3_CUDA_ONE_ROW  zig/src/cuda/one_row.zig:24: pub const setting = "TF_QWEN3_CUDA_ONE_ROW";
+TF_QWEN4_CUDA_EXL3  zig/src/native/qwen4_cuda.zig:107: if (F.exl3_checkpoint.matches(gpa, io, o.dir, o.model_type) and !try settings.read(bool, "TF_QWEN4_CUDA_EXL3", false)) {
+TF_QWEN4_FAST_PROJ  zig/src/core/weight_only.zig:120: return @import("sys").environment.read(bool, "TF_QWEN4_FAST_PROJ", false);
+TF_QWEN4_FUSED_ARGMAX  zig/src/core/weight_only.zig:124: return @import("sys").environment.read(bool, "TF_QWEN4_FUSED_ARGMAX", false);
+TF_QWEN4_LAZY_MAPS  zig/src/families/qwen4/reader.zig:22: return @import("sys").environment.read(bool, "TF_QWEN4_LAZY_MAPS", @import("builtin").os.tag == .ios);
+TF_QWEN_BYTEHINGE_EMBED  zig/src/families/qwen3_5/cuda_host_embed.zig:65: const enabled = try @import("sys").environment.read(bool, "TF_QWEN_BYTEHINGE_EMBED", false);
+TF_QWEN_DECODE_W2  zig/src/families/qwen3_5/cuda_mt2.zig:20: const w2 = try @import("sys").environment.read(bool, "TF_QWEN_DECODE_W2", false);
+TF_QWEN_DRAFT_FULL_HEAD  zig/src/families/qwen3_5/cuda_draft_support.zig:39: return platform.environment.read(bool, "TF_QWEN_DRAFT_FULL_HEAD", true) catch true;
+TF_QWEN_GRAPH_STATS  zig/src/families/qwen3_5/cuda_draft_graphs.zig:15: return platform.environment.read(bool, "TF_QWEN_GRAPH_STATS", false) catch false;
+TF_QWEN_INT8_TILES  zig/src/families/qwen3_5/cuda_prompt_int8.zig:22: s.kernels.smaller_tiles = env.value(bool, "TF_QWEN_INT8_TILES", @import("profile").lookup("TF_QWEN_INT8_TILES"), false) catch false;
+TF_QWEN_LAZY_SAVE  zig/src/families/qwen3_5/cuda_keep.zig:41: env.value(bool, "TF_QWEN_LAZY_SAVE", profile.lookup("TF_QWEN_LAZY_SAVE"), false) catch false,
+TF_QWEN_LAZY_SAVE_VERIFY  zig/src/families/qwen3_5/cuda_keep.zig:42: env.value(bool, "TF_QWEN_LAZY_SAVE_VERIFY", profile.lookup("TF_QWEN_LAZY_SAVE_VERIFY"), false) catch false,
+TF_QWEN_MERGE_WIDE  zig/src/families/qwen3_5/cuda_merge_wide.zig:15: v = if (env.value(bool, "TF_QWEN_MERGE_WIDE", @import("profile").lookup("TF_QWEN_MERGE_WIDE"), false) catch false) 2 else 1;
+TF_QWEN_MLP_SEG  zig/src/families/qwen3_5/cuda_mlp_seg.zig:10: flag = env.value(bool, "TF_QWEN_MLP_SEG", @import("profile").lookup("TF_QWEN_MLP_SEG"), false) catch false;
+TF_QWEN_NVFP4_SK1  zig/src/cuda/qmmf_sk1.zig:11: return @import("sys").environment.read(bool, "TF_QWEN_NVFP4_SK1", false);
+TF_QWEN_PROMPT_COOP  zig/src/families/qwen3_5/cuda_prompt_coop.zig:59: const on = env.value(bool, "TF_QWEN_PROMPT_COOP", @import("profile").lookup("TF_QWEN_PROMPT_COOP"), false) catch false;
+TF_QWEN_PROMPT_SPLITK  zig/src/families/qwen3_5/cuda_prompt_split.zig:54: const on = env.value(bool, "TF_QWEN_PROMPT_SPLITK", @import("profile").lookup("TF_QWEN_PROMPT_SPLITK"), false) catch false;
+TF_QWEN_PROMPT_SPLITK_VERIFY  zig/src/families/qwen3_5/cuda_prompt_coop.zig:60: const check = env.value(bool, "TF_QWEN_PROMPT_SPLITK_VERIFY", @import("profile").lookup("TF_QWEN_PROMPT_SPLITK_VERIFY"), false) catch false;
+TF_QWEN_STARTS_MERGE  zig/src/families/qwen3_5/cuda_prefill_merge.zig:20: const set = env.value(bool, "TF_QWEN_STARTS_MERGE", @import("profile").lookup("TF_QWEN_STARTS_MERGE"), false) catch false;
+TF_RANK_SECRET_FILE  zig/src/fabric/tp/config.zig:192: const secret_path = @import("sys").environment.path("TF_RANK_SECRET_FILE", get("TF_RANK_SECRET_FILE")) catch {
+TF_RECALL_MIN_MATCH  zig/src/core/lanes/recall.zig:30: pub const min_match_switch = "TF_RECALL_MIN_MATCH";
+TF_RECALL_SHORT_MAX  zig/src/core/lanes/recall.zig:31: pub const short_max_switch = "TF_RECALL_SHORT_MAX";
+TF_RING_POISON  zig/src/families/nemotron/cuda_lilicorr_round.zig:354: if ((@import("sys").environment.read(bool, "TF_RING_POISON", false) catch false)) {
+TF_ROUND_PROFILE  zig/src/core/lanes/drafted_profile.zig:36: if (profile_env == null) profile_env = (@import("sys").environment.read(bool, "TF_ROUND_PROFILE", false) catch false);
+TF_STAGE_DUMP  zig/src/families/nemotron/cuda_lilicorr.zig:61: const v = (@import("sys").environment.read(bool, "TF_STAGE_DUMP", false) catch false);
+TF_SURGERY_DUMP  zig/src/families/nemotron/cuda_lilicorr.zig:42: const v = (@import("sys").environment.read(bool, "TF_SURGERY_DUMP", false) catch false);
+TF_TAP_DEBUG  zig/src/families/nemotron/cuda_forward.zig:289: if (tap_debug_env == null) tap_debug_env = (@import("sys").environment.read(bool, "TF_TAP_DEBUG", false) catch false);
+TF_VULKAN_BF16_ADD_FIX  zig/src/platform/environment.zig:95: .{ .name = "TF_VULKAN_BF16_ADD_FIX", .scope = .common, .kind = .flag, .blank_default = false, .forms = "0 or 1 (default 0 keeps main's Vulkan bf16 add; 1 selects the corrected add for small and subnormal operands)" },
+TF_WORDS_DUMP  zig/src/families/nemotron/cuda_lilicorr_round.zig:415: if ((@import("sys").environment.read(bool, "TF_WORDS_DUMP", false) catch false) and !lp_dumped and rows > 0) {
+TF_X3_COPY_CAP  zig/src/core/lanes/config.zig:150: const copy_cap = try @import("sys").environment.read(?usize, "TF_X3_COPY_CAP", null);
+TF_X_DRAFT_ATTN_KV  zig/src/families/qwen3_5/cuda_draft.zig:126: const kv_on = try platform.environment.read(bool, "TF_X_DRAFT_ATTN_KV", false);
+TF_X_DRAFT_CACHE  zig/src/families/qwen3_5/cuda_draft_quant_cache.zig:13: return @import("sys").environment.read(bool, "TF_X_DRAFT_CACHE", false);
+TF_X_DRAFT_CACHE_DIR  zig/src/families/qwen3_5/cuda_draft_quant_cache.zig:19: if (try environment.path("TF_X_DRAFT_CACHE_DIR", environment.rawText("TF_X_DRAFT_CACHE_DIR"))) |v| return v;
+TF_X_DRAFT_GATHER  zig/src/families/qwen3_5/cuda_draft.zig:128: const gather_on = try platform.environment.read(bool, "TF_X_DRAFT_GATHER", false);
+TF_X_PROBE_CACHE  zig/src/native/xstart_probe_cache.zig:16: const n = try @import("sys").environment.read(u32, "TF_X_PROBE_CACHE", 0);
+TF_X_PROBE_CACHE_DIR  zig/src/native/xstart_probe_cache.zig:107: const set = try environment.path("TF_X_PROBE_CACHE_DIR", environment.rawText("TF_X_PROBE_CACHE_DIR"));
+TF_CUDA_CARVEOUT  zig/src/cuda/carveout.zig:66: .on = environment.get("TF_CUDA_CARVEOUT"),

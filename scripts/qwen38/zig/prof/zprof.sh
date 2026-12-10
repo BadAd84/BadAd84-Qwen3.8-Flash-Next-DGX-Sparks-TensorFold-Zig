@@ -7,7 +7,7 @@ SNAP=/root/.cache/huggingface/hub/models--azampatti--Qwen3.8-Flash-Next-125B-A5B
 OUT=~/work/zprof; mkdir -p $OUT
 ENVS=(-e TF_FLASHNEXT_PREFILL_TAIL=512 -e TF_FLASHNEXT_YARN=0 -e TF_FLASHNEXT_PRODUCT_STREAMS=2 -e TF_FLASHNEXT_DEPTH=15
       -e TENSORFOLD_MEMORY_RESERVE_GIB=10 -e HF_HUB_OFFLINE=1 -e TENSORFOLD_NO_UPDATE_CHECK=1)
-[[ $PROF == 1 ]] && ENVS+=(-e TF_FLASHNEXT_PROFILE=1)
+[[ $PROF == 1 ]] && ENVS+=(-e TF_FLASHNEXT_PROFILE=1 -e TF_FLASHNEXT_ROUND_PROFILE=1)
 for e in ${XENV:-}; do ENVS+=(-e "$e"); done
 docker run --rm --gpus all --cap-add SYS_ADMIN --ipc host --network host --name zprof \
   -v /home/adam/.cache/huggingface:/root/.cache/huggingface:ro -v /home/adam/.cache/tensorfold-qwen38/4144696f21e3:/cache \

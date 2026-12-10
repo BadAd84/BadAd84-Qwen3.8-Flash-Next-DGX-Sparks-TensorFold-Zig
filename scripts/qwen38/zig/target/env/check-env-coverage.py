@@ -61,19 +61,37 @@ SERVE_NAMES = re.compile(r"^(TF_|TENSORFOLD_)")
 CARRIED_OUTSIDE_TABLE = {"raw", "launcher"}
 
 
+IMPORT_RE = re.compile(r'@import\("([^"]+\.zig)"\)')
+
+
+def table_files(path: Path) -> list[Path]:
+    """Follow sibling @import("environment_*.zig") rule tables referenced from environment.zig."""
+    files = [path]
+    text = path.read_text(encoding="utf-8")
+    for m in IMPORT_RE.finditer(text):
+        fn = m.group(1)
+        if fn.endswith("_test.zig") or fn in ("sys.zig", "environment_valid_cases.zig", "environment_words.zig", "environment_flags.zig", "environment_load_direct.zig"):
+            continue
+        sib = path.parent / fn
+        if sib.exists() and sib not in files:
+            files.append(sib)
+    return files
+
+
 def table(path: Path, scopes: set[str]) -> dict[str, tuple[str, str]]:
     """Read a row per line, field by field: optional fields (trim, no_word, ...) must not hide a setting."""
     rows = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        m = ROW.search(line)
-        if not m:
-            continue
-        scope = SCOPE.search(line)
-        if not scope or scope.group(1) not in scopes:
-            continue
-        forms = FORMS.search(line)
-        kind = KIND.search(line)
-        rows[m.group(1)] = (scope.group(1), (forms.group(1) if forms else (kind.group(1) if kind else "?")) or "?")
+    for f in table_files(path):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            m = ROW.search(line)
+            if not m:
+                continue
+            scope = SCOPE.search(line)
+            if not scope or scope.group(1) not in scopes:
+                continue
+            forms = FORMS.search(line)
+            kind = KIND.search(line)
+            rows[m.group(1)] = (scope.group(1), (forms.group(1) if forms else (kind.group(1) if kind else "?")) or "?")
     return rows
 
 

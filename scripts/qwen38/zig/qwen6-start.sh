@@ -5,7 +5,7 @@
 # production's 54-name environment, the TF_FLASHNEXT_MTP_FP8 overlay), which stays untouched. This copy carries the
 # dev engine's defaults from scripts/qwen38/zig/target/env/dev.env and PROMOTION-RULES.md, each overridable:
 # CHECKPOINT=int4, VISION=0, KV_DTYPE=bf16, TF_FLASHNEXT_MTP_WEIGHTS=mxfp8, HC_Q12=0 and the persistent KV tier (LEARN=0 turns
-# the tier off; MTP_WEIGHTS=bf16 puts the drafter back on the checkpoint's rows).
+# the tier off; MTP_WEIGHTS=checkpoint puts the drafter back on the checkpoint's rows - upstream #3218 refuses bf16).
 #
 # Image: tensorfold-qwen38:zmerge8-kfix-e5139fcd8c6101c7 = the recipe's Zig 1.0.0 release + our 0001-0028 + the
 # zmerge8 keep set + the two byte-neutral 64K-page boot fixes
@@ -35,9 +35,9 @@ VISION=${VISION:-0}
 # the exact format until the campaign's dev work is done; KV_DTYPE=fp8 restores fp8 in one export. Production's argv
 # also passes fp8, while its recipe banner prints bf16 from its own default (production/PRODUCTION.md).
 KV_DTYPE=${KV_DTYPE:-bf16}
-# The drafter's BF16 linears recoded to MXFP8 at load (patch 0014; the reader is a raw getenv,
-# zig/src/families/flashnext/cuda_mtp_mxfp8.zig:23, default bf16). TF_FLASHNEXT_MTP_FP8, which this file used to set,
-# is production's overlay path and has no reader in this tree.
+# The drafter's BF16 linears recoded to MXFP8 at load (upstream #3218, environment_flashnext_rules.zig, values
+# checkpoint or mxfp8; default checkpoint, bf16 refused at startup). TF_FLASHNEXT_MTP_FP8 is production's overlay path
+# and has no reader in this tree.
 MTP_WEIGHTS=${MTP_WEIGHTS:-mxfp8}
 # TF_FLASHNEXT_HC_Q12 (patch 0009): 1 builds the read-outs' lossless 12-bit copies, 0 or unset keeps the BF16 weights.
 # The copies cost 1.02 GiB and measured no gain outside the noise (patches/main-1ece6e6db-r5/README.md:112), so the dev
@@ -96,14 +96,13 @@ exec env \
   TENSORFOLD_VIDEO_TOKENS=16384 TENSORFOLD_VISION_WORKSPACE_MIB=2048 TENSORFOLD_WARM_TURNS="$WARM_TURNS" \
   TF_FLASHNEXT_BATCH_DRAWS=1 TF_FLASHNEXT_BATCH_WINDOWS=1 TF_FLASHNEXT_CONFIDENCE=-0.15 \
   TF_FLASHNEXT_COPY_MISS=keep TF_FLASHNEXT_COPY_RAMP=jump TF_FLASHNEXT_COPY_RESYNC=1 TF_FLASHNEXT_COPY_SHARED=1 \
-  TF_FLASHNEXT_COST_RETIME=4 TF_FLASHNEXT_DEPTH=15 TF_FLASHNEXT_DRAFT_CONTINUE=0.20 \
-  TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_INT4=1 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 \
-  TF_FLASHNEXT_EARLY_DRAW=1 TF_FLASHNEXT_FP8_FUSED_SPLIT=4 TF_FLASHNEXT_FP8_PROMPT_TILES=1 TF_FLASHNEXT_HC_Q12="$HC_Q12" \
+  TF_FLASHNEXT_COST_RETIME=4 TF_FLASHNEXT_DEPTH=15 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 \
+  TF_FLASHNEXT_DRAFT_INT4=1 \
+  TF_FLASHNEXT_EARLY_DRAW=1 TF_FLASHNEXT_FP8_FUSED_SPLIT=4 TF_FLASHNEXT_FP8_PROMPT_TILES=0 TF_FLASHNEXT_HC_Q12="$HC_Q12" \
   TF_FLASHNEXT_HEAD_ROW_TILES=2 TF_FLASHNEXT_INT4_PROMPT_GATE_UP=1 TF_FLASHNEXT_MULTI_LRU=1 \
   TF_FLASHNEXT_MULTI_MAX=192 TF_FLASHNEXT_MULTI_VERIFY=1 TF_FLASHNEXT_NGRAM_LATE=1 TF_FLASHNEXT_NGRAM_PREFETCH=1 \
   TF_FLASHNEXT_NGRAM_RANDOM=1 TF_FLASHNEXT_NGRAM_THREADS=32 TF_FLASHNEXT_PREFILL_ROWS=4096 \
-  TF_FLASHNEXT_PREFILL_TAIL=512 TF_FLASHNEXT_PRODUCT_STREAMS=8 TF_FLASHNEXT_PROMPT_HEAD_SKIP=1 \
-  TF_FLASHNEXT_QSA_SELECT=1 TF_FLASHNEXT_QSA_TILE=4 TF_FLASHNEXT_REDUCE_ACT=1 TF_FLASHNEXT_SEQ_POOL=8 \
+  TF_FLASHNEXT_PREFILL_TAIL=512 TF_FLASHNEXT_PRODUCT_STREAMS=16 TF_FLASHNEXT_PROMPT_HEAD_SKIP=1 \
   TF_FLASHNEXT_SHARED_SLOT_LD=1 TF_FLASHNEXT_SOLO_MAX=1024 \
   TF_FLASHNEXT_UPMIX_DECODE=1 TF_FLASHNEXT_WARM_POOL=8 TF_FLASHNEXT_WINDOW=64 TF_FLASHNEXT_YARN=0 \
   TF_FLASHNEXT_SHARED_COST_LEVELS=0 \

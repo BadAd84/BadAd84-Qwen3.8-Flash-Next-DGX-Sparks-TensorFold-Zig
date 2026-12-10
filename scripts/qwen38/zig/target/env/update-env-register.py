@@ -37,16 +37,25 @@ def main() -> int:
     args = ap.parse_args()
 
     scopes = {s.strip() for s in args.scopes.split(",") if s.strip()}
-    text = Path(args.table).read_text(encoding="utf-8")
-    rows = []
-    for line in text.splitlines():
-        m = ROW.search(line)
-        scope = SCOPE.search(line)
-        if not m or not scope or scope.group(1) not in scopes:
+    tpath = Path(args.table)
+    tfiles = [tpath]
+    for im in re.finditer(r'@import\("([^"]+\.zig)"\)', tpath.read_text(encoding="utf-8")):
+        fn = im.group(1)
+        if fn.endswith("_test.zig") or fn in ("sys.zig", "environment_valid_cases.zig", "environment_words.zig", "environment_flags.zig", "environment_load_direct.zig"):
             continue
-        forms = FORMS.search(line)
-        kind = KIND.search(line)
-        rows.append((m.group(1), scope.group(1), (forms.group(1) if forms else (kind.group(1) if kind else "?")) or "?"))
+        sib = tpath.parent / fn
+        if sib.exists() and sib not in tfiles:
+            tfiles.append(sib)
+    rows = []
+    for tf in tfiles:
+        for line in tf.read_text(encoding="utf-8").splitlines():
+            m = ROW.search(line)
+            scope = SCOPE.search(line)
+            if not m or not scope or scope.group(1) not in scopes:
+                continue
+            forms = FORMS.search(line)
+            kind = KIND.search(line)
+            rows.append((m.group(1), scope.group(1), (forms.group(1) if forms else (kind.group(1) if kind else "?")) or "?"))
     carried_re = re.compile(args.carried_pattern)
     absent_re = re.compile(args.absent_pattern)
     carried = set()

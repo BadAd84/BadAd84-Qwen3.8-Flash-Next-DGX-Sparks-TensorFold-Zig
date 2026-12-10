@@ -331,7 +331,8 @@ def main() -> int:
         if applied is None:
             problems.append(f"BAD-PREFIX {PROD_GATE}: {prefix} does not compile")
         else:
-            dropped = sorted(n for n in names if n not in retired and not applied.search(n))
+            forwarded_names = {r["name"] for r in rows if r["value"] is not None and pattern.search(f"{r['name']}={r['value']}")}
+            dropped = sorted(n for n in forwarded_names if n not in retired and not applied.search(n))
             if dropped:
                 problems.append(f"GATE-FILTER {PROD_GATE}: its --prefix {prefix} drops {len(dropped)} "
                                 f"promoted name(s) the deployed launcher carries: {', '.join(dropped[:5])}"
@@ -347,7 +348,8 @@ def main() -> int:
         except re.error:
             narrow = None
         if narrow is not None:
-            dropped = sorted(n for n in names if n not in retired and not narrow.search(n))
+            forwarded_names = {r["name"] for r in rows if r["value"] is not None and pattern.search(f"{r['name']}={r['value']}")}
+            dropped = sorted(n for n in forwarded_names if n not in retired and not narrow.search(n))
             if dropped:
                 notes.append(f"screen kit filter {screen.group(1)} cannot carry {len(dropped)} promoted "
                              f"name(s) of dev.env the deployed launcher forwards "
