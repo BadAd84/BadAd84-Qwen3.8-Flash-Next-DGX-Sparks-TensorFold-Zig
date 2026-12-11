@@ -62,7 +62,7 @@ elif [ "${SPILL_OFF:-1}" = 1 ]; then
   # family keeps an exact image, and a serve with no disk flag at all gets --learn-conversations written for it, which then
   # refuses at boot when the plan leaves the prompt cache no bytes. `--spill-gib 0` names the disk flag (so the default is
   # not applied) and turns the spill off (OTS-1227, Window B' Ka boot). SPILL_OFF=0 for images that predate the flag.
-  TIER_ARGS=(--spill-gib 0)
+  TIER_ARGS=(--spill-gib 0 --prompt-cache-gib "${PROMPT_CACHE_GIB_RAM:-4}")
 fi
 STATE=$HOME/.local/state/qwen38-flash-next-tf
 RECIPE=$HOME/qwen-zig
@@ -97,7 +97,7 @@ exec env \
   IMAGE="$IMAGE" PREPARE=0 PARALLEL="$PARALLEL" WAIT_TIMEOUT=3600 \
   CHECKPOINT="$CHECKPOINT" VISION="$VISION" KV_DTYPE="$KV_DTYPE" \
   TF_FLASHNEXT_MTP_WEIGHTS="$MTP_WEIGHTS" \
-  TENSORFOLD_IMAGE_TOKENS=16384 TENSORFOLD_MAX_IMAGES=50 TENSORFOLD_MEMORY_RESERVE_GIB=10 \
+  TENSORFOLD_IMAGE_TOKENS=16384 TENSORFOLD_MAX_IMAGES=50 TENSORFOLD_MEMORY_RESERVE_GIB=6 \
   TENSORFOLD_NO_UPDATE_CHECK=1 TENSORFOLD_PROMPT_CACHE_WHOLE=1 TENSORFOLD_PROMPT_CACHE_WHOLE_MIN=1024 \
   TENSORFOLD_VIDEO_TOKENS=16384 TENSORFOLD_VISION_WORKSPACE_MIB=2048 TENSORFOLD_WARM_TURNS="$WARM_TURNS" \
   TF_FLASHNEXT_BATCH_DRAWS=1 TF_FLASHNEXT_BATCH_WINDOWS=1 TF_FLASHNEXT_CONFIDENCE=-0.15 \

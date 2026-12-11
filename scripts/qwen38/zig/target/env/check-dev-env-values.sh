@@ -16,11 +16,14 @@ dst=$tree/zig/src/platform/envcheck_dev.zig
 cp "$here/envcheck_dev.zig" "$dst"; trap 'rm -f "$dst"' EXIT
 out=$(mktemp); trap 'rm -f "$dst" "$out"' EXIT
 rc=0
-( cd "$tree/zig/src/platform" && zig run envcheck_dev.zig -- "$env" ) > "$out" 2>&1 || rc=1
+( cd "$tree/zig/src/platform" && zig run envcheck_dev.zig -- "$env" ) > "$out" 2>&1 || zrc=$?
+# envcheck_dev exits 1 when a row is refused; any other non-zero status is the build or run itself failing (documented exit 2)
+if [ "${zrc:-0}" = 1 ] && grep -q "^REFUSED " "$out"; then rc=1; elif [ "${zrc:-0}" != 0 ]; then cat "$out" >&2; echo "check-dev-env-values: zig run failed (rc ${zrc})" >&2; exit 2; fi
 grep -v '^UNREGISTERED ' "$out" || true
 dead=0
 while read -r _ name; do
-  if grep -rIqw --include='*.zig' --include='*.cu' --include='*.h' -- "$name" "$tree/zig/src"; then continue; fi
+  # the quoted literal, as every real reader spells it ("NAME" in a getenv/read call); a bare word match would count comments and tests
+  if grep -rIqF --include='*.zig' --include='*.cu' --include='*.h' -- "\"$name\"" "$tree/zig/src"; then continue; fi
   if grep -qE "^$name[[:space:]]" "$here/dev-env-unread-allow.txt"; then
     echo "unread (allowed, see dev-env-unread-allow.txt): $name"
   else
