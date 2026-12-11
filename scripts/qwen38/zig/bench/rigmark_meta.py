@@ -166,9 +166,10 @@ def main() -> int:
     if context != meta["context_limit"]:
         raise SystemExit(f"rigmark_meta: the template says context_limit {meta['context_limit']}, the container "
                          f"runs --context {context}")
-    if "kv_dtype" in expect and opt.get("--kv-dtype") != expect["kv_dtype"]:
+    kv_flag = opt.get("--kv-dtype") or opt.get("--kv-cache")   # the Python server spells it --kv-dtype, tensorfold-native --kv-cache
+    if "kv_dtype" in expect and kv_flag != expect["kv_dtype"]:
         raise SystemExit(f"rigmark_meta: the template's KV cache is {expect['kv_dtype']}, the container runs "
-                         f"--kv-dtype {opt.get('--kv-dtype')}")
+                         f"--kv-dtype/--kv-cache {kv_flag}")
     cards = gpus()
     if len(cards) != 1 or "GB10" not in cards[0]:
         raise SystemExit(f"rigmark_meta: the template's hardware is one GB10, nvidia-smi lists {cards}")
@@ -248,7 +249,7 @@ def main() -> int:
         "ots_patches": ots or "none (no tf.ots-patches label, RIGMARK_OTS_PATCHES unset)",
         "model_revision": rev,
         "drafter": drafter,
-        "kv_cache_dtype": f"{opt.get('--kv-dtype') or 'the engine default'} (--kv-dtype)",
+        "kv_cache_dtype": f"{kv_flag or 'the engine default'} ({'--kv-dtype' if '--kv-dtype' in opt else '--kv-cache'})",
         "scheduler": scheduler,
         "accelerator": f"{cards[0]} (nvidia-smi: name, driver)",
         "competing_traffic": running(port),
@@ -264,7 +265,7 @@ def main() -> int:
         raise SystemExit(f"rigmark_meta: fields still {LIVE!r}: {', '.join(left)}")
     Path(sys.argv[2]).write_text(json.dumps(meta, indent=2) + "\n")
     print(f"rigmark_meta: {sys.argv[2]}: {image}, {name} @ {rev[:12]}, {'stock' if is_stock else 'ours'}, "
-          f"kv {opt.get('--kv-dtype')}")
+          f"kv {kv_flag}")
     return 0
 
 
