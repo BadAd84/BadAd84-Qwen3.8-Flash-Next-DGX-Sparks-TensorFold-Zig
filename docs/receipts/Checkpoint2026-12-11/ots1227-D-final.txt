@@ -1,0 +1,24 @@
+boot | ran | golden | RigMark exit | plan line
+Ka-kpp | ok | 6/6 | 0 | [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 77.07 GiB; 6 streams at once, the engine's own at a 262144-token window (5.35 GiB, in the model's), 5 more taking 243 pages of 4096 rows (17.50 GiB) as they need them, 84 MiB fixed each, of 27.3 GiB left after a 6.0 GiB reserve; prompts in passes of up to 16384 rows, a 4.0 GiB prompt cache; own 
+Kb-kpp | ok | 6/6 | 0 | [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 77.07 GiB; 6 streams at once, the engine's own at a 262144-token window (5.35 GiB, in the model's), 5 more taking 243 pages of 4096 rows (17.50 GiB) as they need them, 84 MiB fixed each, of 27.3 GiB left after a 6.0 GiB reserve; prompts in passes of up to 16384 rows, a 4.0 GiB prompt cache; own 
+Pa-prod | ok | 6/6 | 0 | [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 71.87 GiB; 6 streams at once, 4.83 GiB each at a 262144-token window (fp8 caches), of 32.9 GiB left after a 6.0 GiB reserve; prompts in passes of up to 3072 rows, a 4.0 GiB prompt cache; own glue kernels
+Pb-prod | ok | 6/6 | 0 | [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 71.87 GiB; 6 streams at once, 4.83 GiB each at a 262144-token window (fp8 caches), of 32.9 GiB left after a 6.0 GiB reserve; prompts in passes of up to 3072 rows, a 4.0 GiB prompt cache; own glue kernels
+
+decode cell | K'' tok/s | P tok/s | K''/P (need >= 0.98) | Ka/Kb | Pa/Pb
+C=1 prose | 137.85 | 98.88 | 1.394 | 139.12/136.59 | 96.68/101.08
+C=1 code | 103.21 | 86.69 | 1.191 | 103.87/102.54 | 84.51/88.87
+C=6 prose | 68.22 | 53.30 | 1.280 | 68.32/68.09 | 53.17/53.42
+C=6 code | 70.20 | 59.11 | 1.188 | 70.45/69.94 | 59.04/59.19
+
+REPORTED short-prompt first token (1k, C=1): K'' 0.48 s vs P 0.478 s
+REPORTED warm-turn first token (turn 2, ~8k prefix reused, C=1): K'' 0.119 s vs P 0.108 s  (K''/P 1.101)
+REPORTED warm-turn first token (turn 2, ~8k prefix reused, C=6): K'' 0.542 s vs P 0.535 s  (K''/P 1.013)
+REPORTED KV page tokens Ka-kpp: 262144 + 243 x 4096 = 1257472 (production 1572864)
+REPORTED KV page tokens Kb-kpp: 262144 + 243 x 4096 = 1257472 (production 1572864)
+REPORTED RigMark Ka-kpp: exit 0 decode tps code 111.813, prose 51.012, structured 132.001 ttft 0.162, 0.157, 0.145; concurrency {'1': {'agg_tps': 69.683, 'stops': '0/3'}, '2': {'agg_tps': 104.242, 'stops': '0/6'}, '4': {'agg_tps': 168.453, 'stops': '0/12'}}; error None
+REPORTED RigMark Kb-kpp: exit 0 decode tps code 112.156, prose 50.919, structured 131.673 ttft 0.166, 0.158, 0.151; concurrency {'1': {'agg_tps': 70.141, 'stops': '0/3'}, '2': {'agg_tps': 104.901, 'stops': '0/6'}, '4': {'agg_tps': 169.298, 'stops': '0/12'}}; error None
+REPORTED RigMark Pa-prod: exit 0 decode tps code 92.031, prose 47.373, structured 121.508 ttft 0.156, 0.153, 0.146; concurrency {'1': {'agg_tps': 61.211, 'stops': '0/3'}, '2': {'agg_tps': 97.781, 'stops': '0/6'}, '4': {'agg_tps': 154.192, 'stops': '0/12'}}; error None
+REPORTED RigMark Pb-prod: exit 0 decode tps code 91.717, prose 49.044, structured 122.594 ttft 0.155, 0.151, 0.144; concurrency {'1': {'agg_tps': 61.029, 'stops': '0/3'}, '2': {'agg_tps': 97.806, 'stops': '0/6'}, '4': {'agg_tps': 155.161, 'stops': '0/12'}}; error None
+
+RUN SOUND: yes
+VERDICT (gates): PASS

@@ -1030,7 +1030,16 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-597-evict-leg2/window.log` | `work/OTS-597-evict-leg2/window.log` | `aef5bf92592c5163` | (index only) |
 | `docs/receipts/OTS-738-parallel-sweep.md` | (authored here) | `ec612ac49389b619` | (index only) |
 | `docs/receipts/OTS-777/RESULT.md` | (authored here) | `55565f7d7e57feca` | (index only) |
-| `docs/receipts/EnvDefaults488/sites.txt` | (authored here) | `99f5b5467b45ed3e` | `dev.env`, `register.env` (OTS-488 Stage 2) |
+| `docs/receipts/EnvDefaults488/sites.txt` | (authored here) | `47a414ff72a6f2e0` | `dev.env`, `register.env` (OTS-488 Stage 2 / OTS-1227) |
+| `docs/receipts/EnvDefaults488/DEAD-ROWS.md` | (authored here) | `7129bcbc7be2169f` | `dev-env-unread-allow.txt`, `register.env` (OTS-1227) |
+| `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` | (authored here) | `9c48afdd7a559db1` | `checkpoint.env` (OTS-488 Stage 4) |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-Bp-final.txt` | (spark6 OTS-1227 Window B') | `f4f9f9cb1131ed0f` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-C-final.txt` | (spark6 OTS-1227 Window C) | `fb6a8ccf4d1c6f2f` | `checkpoint.env`, `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-R6-final.txt` | (spark6 OTS-1227 R6 reserve-6 boot) | `801df0ad3db2177d` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-D-final.txt` | (spark6 OTS-1227 Window D) | `3869b88435b6e4b6` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-E-final.txt` | (spark6 OTS-1227 Window E) | `35e876f7d937183d` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-E2-final.txt` | (spark6 OTS-1227 Window E2) | `0d72b058f29ae913` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/Checkpoint2026-12-11/ots1227-G-final.txt` | (spark6 OTS-1368 Window G) | `66ae04d0aa21b97f` | `checkpoint.env`, `register.env`, `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
 
 ## Already tracked elsewhere
 

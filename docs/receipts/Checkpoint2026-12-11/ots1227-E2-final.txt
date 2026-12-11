@@ -1,0 +1,5 @@
+boot | image | golden | equal to D's K'' golden | pages | free GiB | decode C=1 prose med | code med
+D1-kpp | ots1227-ckpt-f4b79dca | 6/6 | yes | 260 | 28.5 | 140.89529805650608 (3) | 104.46451880475891 (3)
+E2-kpp | ots1227-repin-6c1544b6 | 6/6 | yes | 260 | 28.5 | 140.96194800708366 (3) | 104.39032391452562 (3)
+E3-kpp | ots1227-repin-6c1544b6 | 6/6 | yes | 260 | 28.5 | 139.75170907315135 (3) | 103.9472333916265 (3)
+D's K'' reference medians: prose 137.85, code 103.21

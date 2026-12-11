@@ -1,0 +1,36 @@
+boot | ran | golden | tier | shape | gpu start/end
+KT-kpt | ok | 0/6 | tier: on (--prompt-cache-disk) | "--kv-cache","fp8" "--vision-image-tokens","16384" "--vision" | [N/A], 57 / [N/A], 62
+Ka-kp | ok | 6/6 | tier: off | "--kv-cache","fp8" "--vision-image-tokens","16384" "--vision" | [N/A], 48 / [N/A], 75
+Kb-kp | ok | 6/6 | tier: off | "--kv-cache","fp8" "--vision-image-tokens","16384" "--vision" | [N/A], 57 / [N/A], 75
+Pa-prod | ok | 6/6 | tier: off | "--kv-cache","fp8" "--vision-image-tokens","16384" "--vision" | [N/A], 50 / [N/A], 75
+Pb-prod | ok | 6/6 | tier: off | "--kv-cache","fp8" "--vision-image-tokens","16384" "--vision" | [N/A], 50 / [N/A], 76
+golden K' vs P: EQUAL
+
+decode cell | K' tok/s | P tok/s | K'/P | need >= 0.98 | Ka/Kb | Pa/Pb
+C=1 prose | 138.30 | 100.80 | 1.372 | ok | 138.15/138.45 | 100.45/101.16
+C=1 code | 102.57 | 88.95 | 1.153 | ok | 102.86/102.28 | 88.87/89.03
+C=2 prose | 110.78 | 81.94 | 1.352 | ok | 110.93/110.73 | 82.00/81.88
+C=2 code | 94.85 | 79.83 | 1.188 | ok | 94.58/95.13 | 79.84/79.82
+C=4 prose | 81.18 | 63.53 | 1.278 | ok | 81.35/80.95 | 63.51/63.54
+C=4 code | 80.65 | 68.74 | 1.173 | ok | 80.57/80.76 | 68.61/68.87
+C=6 prose | 60.66 | 53.37 | 1.137 | ok | 60.60/60.74 | 53.45/53.30
+C=6 code | 69.77 | 58.92 | 1.184 | ok | 69.59/69.90 | 59.08/58.80
+C=8 prose | 57.73 | 52.65 | 1.096 | ok | 57.82/57.63 | 52.66/52.54
+C=8 code | 70.30 | 59.31 | 1.185 | ok | 70.25/70.36 | 59.41/59.21
+
+cold first-token cell | K' ttft s | P ttft s | K'/P | need <= 1.03
+8k C=1 | 3.308 | 3.671 | 0.901 | ok
+8k C=6 | 12.144 | 16.462 | 0.738 | ok
+32k C=1 | 13.942 | 15.312 | 0.911 | ok
+32k C=6 | 63.987 | 70.428 | 0.909 | ok
+
+resume cell (T2 = [user P1, assistant fixed, user Q], ~8k tokens):
+  Ka-kp: T2 sha 30efa5344244 ttft 3.365s prompt_tokens 9658 prefill_s 3.345828225
+  Kb-kp: T2 sha 30efa5344244 ttft 3.369s prompt_tokens 9658 prefill_s 3.352288842
+  Pa-prod: T2 sha 30efa5344244 ttft 3.752s prompt_tokens 9658 prefill_s 3.727160765
+  Pb-prod: T2 sha 30efa5344244 ttft 3.748s prompt_tokens 9658 prefill_s 3.719706094
+  KT-kpt: T2 sha 30efa5344244 ttft 0.127s prompt_tokens 9658 prefill_s 0.116383932
+  resumed == fresh: sha EQUAL; resumed ttft 0.127s vs fresh 3.367s
+
+RUN SOUND: yes
+VERDICT: PROMOTE

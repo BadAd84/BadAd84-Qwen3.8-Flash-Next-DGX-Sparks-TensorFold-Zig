@@ -1,0 +1,3 @@
+R6 (K' with TENSORFOLD_MEMORY_RESERVE_GIB=6): booted | golden 6/6 | equals B' Ka golden: yes
+plan line: [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 77.07 GiB; 6 streams at once, the engine's own at a 262144-token window (5.35 GiB, in the model's), 5 more taking 298 pages of 4096 rows (21.46 GiB) as they need them, 84 MiB fixed each, of 27.3 GiB left after a 6.0 GiB reserve; prompts in passes of up to 16384 rows, no prompt cache; own glue kernels
+VERDICT: PASS

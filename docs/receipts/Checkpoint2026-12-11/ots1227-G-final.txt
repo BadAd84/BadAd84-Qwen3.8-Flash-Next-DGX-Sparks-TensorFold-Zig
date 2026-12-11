@@ -1,0 +1,25 @@
+boot | ran | golden | WINDOW_GRAPH in container
+A1-g1 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=1"
+A2-g1 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=1"
+A3-g1 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=1"
+A4-g1 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=1"
+B1-g0 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=0"
+B2-g0 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=0"
+B3-g0 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=0"
+B4-g0 | ok | 6/6 | "TF_FLASHNEXT_WINDOW_GRAPH=0"
+exactness: golden + all 42 decode reply shas identical across all 8 boots (LEG-EXACTNESS-OK)
+
+cell | A pooled | A band [min,max of boot medians] | B pooled | (B-A)/A | position of B vs band
+C=1 prose | 138.27 | [137.50, 139.57] | 139.57 | +0.9% | inside band
+C=1 code | 103.33 | [103.21, 103.49] | 103.81 | +0.5% | above band
+C=2 prose | 110.84 | [110.55, 111.52] | 110.67 | -0.2% | inside band
+C=2 code | 95.22 | [94.99, 95.42] | 94.70 | -0.5% | BELOW band
+C=4 prose | 81.47 | [81.20, 81.73] | 81.61 | +0.2% | inside band
+C=4 code | 81.14 | [81.12, 81.53] | 80.64 | -0.6% | BELOW band
+C=6 prose | 61.07 | [60.96, 61.23] | 60.95 | -0.2% | BELOW band
+C=6 code | 69.96 | [69.91, 70.16] | 69.83 | -0.2% | BELOW band
+C=8 prose | 57.84 | [57.75, 58.09] | 57.91 | +0.1% | inside band
+C=8 code | 70.37 | [70.26, 70.74] | 70.15 | -0.3% | BELOW band
+
+RUN SOUND: yes
+VERDICT: DROP (B below the band at C=2 code, C=4 code, C=6 prose, C=6 code, C=8 code)

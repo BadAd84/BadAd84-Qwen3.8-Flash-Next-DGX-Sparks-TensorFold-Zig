@@ -1,0 +1,14 @@
+boot | ran | golden
+C1-checkpoint | ok | 6/6
+C2-checkpoint | ok | 6/6
+M1-mxfp8 | ok | 6/6
+M2-mxfp8 | ok | 6/6
+R-bf16 | refusal: tensorfold: TF_FLASHNEXT_MTP_WEIGHTS="bf16": expected checkpoint or mxfp8 (unset or blank keeps checkpoint, the rows as stored; mxfp8 re-codes the drafter's BF16 linears on CUDA, less its two fusion p | -
+mxfp8-vs-checkpoint golden: EQUAL
+
+level kind | mxfp8 tok/s | checkpoint tok/s | delta (mxfp8 vs checkpoint) | M1/M2 | C1/C2 | ttft mxfp8 / checkpoint
+C=1 code | 103.48 | 100.90 | +2.6% | 103.15/103.82 | 100.42/101.39 | 0.07 / 0.07
+C=1 prose | 137.27 | 134.02 | +2.4% | 136.06/138.49 | 134.71/133.32 | 0.37 / 0.37
+C=8 code | 70.90 | 70.16 | +1.0% | 70.87/70.92 | 70.17/70.15 | 0.31 / 0.30
+C=8 prose | 58.13 | 57.03 | +1.9% | 58.16/58.06 | 57.01/57.05 | 1.86 / 1.86
+VERDICT (gates only; speed is for review): PASS

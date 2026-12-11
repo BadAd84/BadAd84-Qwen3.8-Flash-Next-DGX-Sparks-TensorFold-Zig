@@ -1,0 +1,6 @@
+decode C=1 prose: 130.34 tok/s vs D's 137.85 -> -5.4%
+decode C=1 code: 98.42 tok/s vs D's 103.21 -> -4.6%
+golden: 6/6 equal to D's K'' golden
+plan line: [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 77.07 GiB; 6 streams at once, the engine's own at a 262144-token window (5.35 GiB, in the model's), 5 more taking 260 pages of 4096 rows (18.73 GiB) as they need them, 84 MiB fixed each, of 28.5 GiB left after a 6.0 GiB reserve; prompts in passes of up to 16384 rows, a 4.0 GiB prompt cache; own glue kernels
+D plan line: [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 77.07 GiB; 6 streams at once, the engine's own at a 262144-token window (5.35 GiB, in the model's), 5 more taking 243 pages of 4096 rows (17.50 GiB) as they need them, 84 MiB fixed each, of 27.3 GiB left after a 6.0 GiB reserve; prompts in passes of up to 16384 rows, a 4.0 GiB prompt cache; own glue kernels
+VERDICT: FAIL: plan line differs from D's; decode C=1 prose 130.34407493260176 not within 2% of 137.85; decode C=1 code 98.42098447639036 not within 2% of 103.21
