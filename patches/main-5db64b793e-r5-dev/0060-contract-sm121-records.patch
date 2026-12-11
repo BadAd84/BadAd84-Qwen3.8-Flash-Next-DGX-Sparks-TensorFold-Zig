@@ -260,3 +260,72 @@ index 542204728..5b5bc1b40 100644
      \\  pocket-contract           Nemotron's pocket kernels (learned neurons) through gates 1-4, controls red
      \\  flashnext-modelopt-contract  Flash Next NVFP4's BF16 dense and FP8 MTP-expert downs through gates 1-4
      \\  minimax-contract          MiniMax-M3.1-Flash's indexer and block-sparse attention through gates 1-4, controls red
+diff --git a/zig/src/core/contract/flashnext_kv8_pending.zig b/zig/src/core/contract/flashnext_kv8_pending.zig
+index 0dbf4503d..67aeb9a83 100644
+--- a/zig/src/core/contract/flashnext_kv8_pending.zig
++++ b/zig/src/core/contract/flashnext_kv8_pending.zig
+@@ -6,56 +6,56 @@ pub const records = [_]registry.CudaRecord{
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 32, .static = 1152, .bound = 256 },
+-        .{ .regs = 32, .static = 1152, .bound = 256 },
++        .{ .regs = 32, .static = 128, .bound = 256 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_prep_media_kv8", .symbol = "fn_attn_prep_media_kv8", .image = "flashnext_attn", .threads = 256 }, .usage = .{
+         .{ .regs = 32, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 32, .static = 1152, .bound = 256 },
+-        .{ .regs = 32, .static = 1152, .bound = 256 },
++        .{ .regs = 32, .static = 128, .bound = 256 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_chunks_kv8", .symbol = "fn_attn_chunks_kv8", .image = "flashnext_attn", .threads = 128, .dynamic = 26624, .opt_in = true }, .usage = .{
+         .{ .regs = 93, .static = 640, .bound = 128 },
+         .{ .regs = 93, .static = 640, .bound = 128 },
+         .{ .regs = 80, .static = 640, .bound = 128 },
+         .{ .regs = 80, .static = 1664, .bound = 128 },
+-        .{ .regs = 80, .static = 1664, .bound = 128 },
++        .{ .regs = 80, .static = 640, .bound = 128 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_fused_kv8", .symbol = "fn_attn_fused_kv8", .image = "flashnext_attn", .threads = 128, .dynamic = 26624, .opt_in = true }, .usage = .{
+         .{ .regs = 128, .static = 640, .bound = 128 },
+         .{ .regs = 128, .static = 640, .bound = 128 },
+         .{ .regs = 138, .static = 640, .bound = 128 },
+         .{ .regs = 128, .static = 1664, .bound = 128 },
+-        .{ .regs = 128, .static = 1664, .bound = 128 },
++        .{ .regs = 128, .static = 640, .bound = 128 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_prep_kv8_paged", .symbol = "fn_attn_prep_kv8_paged", .image = "flashnext_attn", .threads = 256 }, .usage = .{
+         .{ .regs = 32, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 34, .static = 1152, .bound = 256 },
+-        .{ .regs = 34, .static = 1152, .bound = 256 },
++        .{ .regs = 34, .static = 128, .bound = 256 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_prep_media_kv8_paged", .symbol = "fn_attn_prep_media_kv8_paged", .image = "flashnext_attn", .threads = 256 }, .usage = .{
+         .{ .regs = 32, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 36, .static = 128, .bound = 256 },
+         .{ .regs = 34, .static = 1152, .bound = 256 },
+-        .{ .regs = 34, .static = 1152, .bound = 256 },
++        .{ .regs = 34, .static = 128, .bound = 256 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_chunks_kv8_paged", .symbol = "fn_attn_chunks_kv8_paged", .image = "flashnext_attn", .threads = 128, .dynamic = 26624, .opt_in = true }, .usage = .{
+         .{ .regs = 91, .static = 1024, .bound = 128 },
+         .{ .regs = 91, .static = 1024, .bound = 128 },
+         .{ .regs = 80, .static = 1024, .bound = 128 },
+         .{ .regs = 96, .static = 2048, .bound = 128 },
+-        .{ .regs = 96, .static = 2048, .bound = 128 },
++        .{ .regs = 96, .static = 1024, .bound = 128 },
+     } },
+     .{ .launch = .{ .name = "flashnext_attn fn_attn_fused_kv8_paged", .symbol = "fn_attn_fused_kv8_paged", .image = "flashnext_attn", .threads = 128, .dynamic = 26624, .opt_in = true }, .usage = .{
+         .{ .regs = 126, .static = 1024, .bound = 128 },
+         .{ .regs = 126, .static = 1024, .bound = 128 },
+         .{ .regs = 128, .static = 1024, .bound = 128 },
+         .{ .regs = 128, .static = 2048, .bound = 128 },
+-        .{ .regs = 128, .static = 2048, .bound = 128 },
++        .{ .regs = 128, .static = 1024, .bound = 128 },
+     } },
+ };
+ test "Flash Next kv8 launches: measured resources satisfy every SM launch limit" {

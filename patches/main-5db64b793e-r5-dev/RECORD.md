@@ -5,7 +5,7 @@ This is the OTS-488 unified resync candidate combining `origin/main` (`patches/m
 - **Repository:** `ashhart/TensorFold`
 - **Base:** `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (2026-12-09 23:51:50Z; includes `8ff4ed4f3` `NS(S)` shape wrapper, `#2763` `a0d87da4a1` Flash Next KV in display carveout, `#5738` `6a8c1742d9` KV-tier dedup, `#5704` `2f0fadfd81` single-slice + round profiler, and `#3218` `27fe30acaf` `TF_FLASHNEXT_MTP_WEIGHTS` with `bf16` -> `checkpoint` rename)
 - **Patch count:** 45 numbered `.patch` files (`0002`..`0061`)
-- **Result tree SHA:** `f4b79dca261800f5142d1a09b708edaac3178cec` (re-pinned 2026-12-11, OTS-1227; was `6af02489d7fd`) (reproduced cleanly from pristine `5db64b793e9f` by `apply.sh`)
+- **Result tree SHA:** `6c1544b6e382758d6ef42401170af8a54416c833` (records-only re-pin 2026-12-11, OTS-1227; was `f4b79dca261800f5142d1a09b708edaac3178cec`) (re-pinned 2026-12-11, OTS-1227; was `6af02489d7fd`) (reproduced cleanly from pristine `5db64b793e9f` by `apply.sh`)
 - **Edited locally:** yes (re-seated via tree-level 3-way merge with `-X ignore-all-space`, adapted new/ported Flash Next files to upstream `NS(S)` parameterization, extended `cuda_carve.zig` for fp8 KV compatibility, and folded host compile/test fixes into their owning patches)
 
 ## Unified patch map
@@ -79,3 +79,7 @@ Head `197a1599` did not compile: `cuda_prompt.zig:133` read `@import("cuda_batch
 - Native compile (forge, zig 0.17.0, `-Dfixed-cpu`): `check-native-cuda-host compile-cuda-tests`, 25/25 steps succeeded. This is now a required receipt for any re-pin of this package.
 - `zig fmt --check` on `cuda_prompt.zig` and `cuda_batch_hc.zig`: 0 diffs. `check-patch-reverts.py`: 45 patches, 181 findings, 181 allowed, 0 open, 0 stale. `check-patch-packages.sh`: CLEAN.
 - Grep of the flashnext tree for module-level reach into any `NS(S)` file (`@import("<ns file>").<name>` without `.NS(`): one hit, `cuda_stitch.zig` `names_capacity`, which is a top-level `pub const`, so valid. No other hits.
+
+## OTS-1227 records-only re-pin (2026-12-11): the sm_121 kv8 attention records
+
+The `kernel-contract-limits` audit on the checkpoint image (`fb9378a5`, nvcc 13.3, `sm_121`) printed 607 `(record stale)` lines and no limit failure. Against a pristine `5db64b793e` image built with only the audit tooling of `0060` (no kernel or record changes), **599 of the 607 are stale upstream too** (pre-existing drift, not fixed here), 8 are ours, and 12 records stale on the pristine image are current on ours (0060's `pending_133` and `qmmf_ld` records). The 8 are the `--kv-cache fp8` attention launches from `0003`/`0015` (`flashnext_kv8_pending.zig`): the `sm_121` row's static shared bytes were recorded as 1152/1664/2048 and measure 128/640/1024. `0060` now refreshes that row for `fn_attn_{prep,prep_media,chunks,fused}_kv8` and their `_paged` forms (registers and bounds unchanged; the `sm_120` row is left alone because the audit measured `sm_121` only). `REVERTS.allow` lists the 8 lines. Records only: no `.cu`, so the fatbins are expected to be sha-identical to `fb9378a5`'s.
