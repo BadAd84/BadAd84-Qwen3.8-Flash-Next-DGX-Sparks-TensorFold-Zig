@@ -12,7 +12,7 @@ TENSORFOLD_PREFILL_BUDGET  zig/src/core/lane_host_fill.zig:90: if (environment.r
 TENSORFOLD_PREFILL_POLICY  zig/src/core/lane_host_fill.zig:91: if (environment.rawText("TENSORFOLD_PREFILL_POLICY")) |text| s.policy = if ((environment.value(?u32, "TENSORFOLD_PREFILL_POLICY", text, null) catch null) == null) policyOf(text) else .fcfs;
 TENSORFOLD_PREFILL_SHARE  zig/src/native/flashnext_batch_host.zig:149: const share_set = try @import("sys").environment.read(?f64, "TENSORFOLD_PREFILL_SHARE", null) != null;
 TENSORFOLD_PREFILL_TOKENS  zig/src/core/lane_host_fill.zig:92: if (environment.rawText("TENSORFOLD_PREFILL_TOKENS")) |text| {
-TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB  zig/src/core/rows_read_cache.zig:85: const mib = sys.environment.read(u64, "TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB", 0) catch 0;
+TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB  zig/src/core/rows_read_cache.zig:85: const mib = sys.environment.read(u64, "TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB", 0) catch 0;  [absent = cache off; 0 itself is refused: environment.zig:193 .min = 1 (OTS-1227)]
 TENSORFOLD_ROWS_SECOND_SIGHT  zig/src/core/rows_second_sight.zig:18: s.enabled = sys.environment.read(bool, "TENSORFOLD_ROWS_SECOND_SIGHT", false) catch false;
 TENSORFOLD_WARM_TURNS  zig/src/native/cuda_snaps.zig:18: return warmRulesFor(rules, one_rank, try @import("sys").environment.read(bool, "TENSORFOLD_WARM_TURNS", true));
 TF_BODY_FIXTURE  zig/src/families/nemotron/cuda_lilicorr_open.zig:330: (env.path("TF_BODY_FIXTURE", env.rawText("TF_BODY_FIXTURE")) catch null) != null)
