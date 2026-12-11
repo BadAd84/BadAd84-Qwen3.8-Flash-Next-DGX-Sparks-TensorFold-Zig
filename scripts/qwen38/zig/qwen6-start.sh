@@ -57,6 +57,12 @@ TIER_ARGS=()
 if [ "$LEARN" = 1 ]; then
   TIER_ARGS=(--prompt-cache-gib "$PROMPT_CACHE_GIB" --prompt-cache-disk "$PROMPT_CACHE_DISK"
              --learn-gib "$LEARN_GIB" --learn-daily-gib "$LEARN_DAILY_GIB" --learn-min-free-gib "$LEARN_MIN_FREE_GIB")
+elif [ "${SPILL_OFF:-1}" = 1 ]; then
+  # LEARN=0 means NO disk tier. Since upstream #3619 (in the 5db64b793e engine) sessions spill to SSD BY DEFAULT where the
+  # family keeps an exact image, and a serve with no disk flag at all gets --learn-conversations written for it, which then
+  # refuses at boot when the plan leaves the prompt cache no bytes. `--spill-gib 0` names the disk flag (so the default is
+  # not applied) and turns the spill off (OTS-1227, Window B' Ka boot). SPILL_OFF=0 for images that predate the flag.
+  TIER_ARGS=(--spill-gib 0)
 fi
 STATE=$HOME/.local/state/qwen38-flash-next-tf
 RECIPE=$HOME/qwen-zig

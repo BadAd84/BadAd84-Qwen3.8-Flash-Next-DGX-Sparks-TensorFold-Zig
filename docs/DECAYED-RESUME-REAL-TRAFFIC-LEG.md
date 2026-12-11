@@ -68,7 +68,7 @@ Because raw prompts are neither stored in LiteLLM nor allowed off their host, `e
 
 ### Exact launch command (full production env block, no disk tier)
 
-To prevent production-drift (omitting `TENSORFOLD_PROMPT_CACHE_WHOLE=1`, `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN=1024`, `TENSORFOLD_WARM_TURNS=0`, `TF_FLASHNEXT_MULTI_LRU=1`, or other production settings from `scripts/qwen38/zig/target/env/prod.env` section 1 and `scripts/qwen38/zig/qwen6-start.sh:94-109`), every ABBA boot MUST launch with this exact command (differing ONLY in `ARM_EVICT=main|decayed_resume`, plus `--prompt-cache-gib 0` on `99-COLD`):
+To prevent production-drift (omitting `TENSORFOLD_PROMPT_CACHE_WHOLE=1`, `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN=1024`, `TENSORFOLD_WARM_TURNS=0`, `TF_FLASHNEXT_MULTI_LRU=1`, or other production settings from `scripts/qwen38/zig/target/env/prod.env` section 1 and `scripts/qwen38/zig/qwen6-start.sh:100-109`), every ABBA boot MUST launch with this exact command (differing ONLY in `ARM_EVICT=main|decayed_resume`, plus `--prompt-cache-gib 0` on `99-COLD`):
 
 ```bash
 cd "$HOME/qwen-zig"
