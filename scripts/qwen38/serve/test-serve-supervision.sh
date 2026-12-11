@@ -203,9 +203,11 @@ expect "O  restart's flock -n finds the lock taken -> rc 75, nothing stopped, no
 # the real qwen38.conf RESTART_CMD against a stubbed upstream launcher (OTS-1152 shape): ONE "start.sh restart"
 # (its default LOCK_HOLDER=1 spawns the deferred holder), gpu.lock held through the restart AND the /health wait,
 # rc 0 only once health answers, and the launcher's holder holding the lock after the RESTART_CMD's flock lets go
-if [[ -e "$HERE/qwen38.conf" ]]; then
-reset; mkdir -p "$H0/upstream-serve"; setc head "qwen38-flash-next-tf exited prod:img"
-cat > "$H0/upstream-serve/start.sh" <<EOF
+# run the Q cases for BOTH the current production conf (stock upstream launcher) and the post-cutover conf (checkpoint launcher)
+for pair in qwen38:upstream-serve qwen38-checkpoint:checkpoint-serve; do cf=${pair%%:*}; ld=${pair##*:}
+if [[ -e "$HERE/$cf.conf" ]]; then
+reset; mkdir -p "$H0/$ld"; setc head "qwen38-flash-next-tf exited prod:img"
+cat > "$H0/$ld/start.sh" <<EOF
 #!/usr/bin/env bash
 flock -n "\$HOME/work/gpu.lock" true 2>/dev/null && echo "restart lock=FREE" >> "$T/calls" || echo "restart lock=HELD" >> "$T/calls"
 echo "\$(date +%s) restart" >> "$T/restarts"
@@ -214,27 +216,28 @@ touch "\$FAKE_ROOT/health_ok"    # the stub serve answers /health at once
 setsid bash -c 'exec -a qwen6-gpu-lock-holder flock -o "\$HOME/work/gpu.lock" sleep 600' >/dev/null 2>&1 </dev/null &
 echo \$! >> "$T/pids"
 EOF
-chmod +x "$H0/upstream-serve/start.sh"
-rc_line=$(grep '^RESTART_CMD=' "$HERE/qwen38.conf")
+chmod +x "$H0/$ld/start.sh"
+rc_line=$(grep '^RESTART_CMD=' "$HERE/$cf.conf")
 write_conf "C=qwen38-flash-next-tf" "$rc_line"; rm -f "$T/calls"; run_sup 6
-expect "Q  qwen38.conf's RESTART_CMD restarts and waits for /health inside the lock" 1 "RESTORED after"
-[[ "$(cat "$T/calls" 2>/dev/null)" == "restart lock=HELD" ]] && ok "Q' one start.sh restart, gpu.lock held through restart + health wait (calls: $(cat "$T/calls" 2>/dev/null))" || bad "Q' calls: $(cat "$T/calls" 2>/dev/null)"
-flock -n "$H0/work/gpu.lock" true 2>/dev/null && bad "Q'' no deferred holder holds gpu.lock after the flock let go" || ok "Q'' the launcher's deferred holder holds gpu.lock once the RESTART_CMD's flock is gone"
-else echo "SKIP Q  (qwen38.conf is not beside this script)"; fi
+expect "Q  [$cf] $cf.conf's RESTART_CMD restarts and waits for /health inside the lock" 1 "RESTORED after"
+[[ "$(cat "$T/calls" 2>/dev/null)" == "restart lock=HELD" ]] && ok "Q' [$cf] one start.sh restart, gpu.lock held through restart + health wait (calls: $(cat "$T/calls" 2>/dev/null))" || bad "Q' [$cf] calls: $(cat "$T/calls" 2>/dev/null)"
+flock -n "$H0/work/gpu.lock" true 2>/dev/null && bad "Q'' [$cf] no deferred holder holds gpu.lock after the flock let go" || ok "Q'' [$cf] the launcher's deferred holder holds gpu.lock once the RESTART_CMD's flock is gone"
+else echo "SKIP Q  ($cf.conf is not beside this script)"; fi
 
 # the same RESTART_CMD with the container never coming up: the in-lock health wait exits 1 -> FAILED, one attempt
-if [[ -e "$HERE/qwen38.conf" ]]; then
-reset; mkdir -p "$H0/upstream-serve"; setc head "qwen38-flash-next-tf exited prod:img"
-printf '#!/usr/bin/env bash\necho "$(date +%%s) restart" >> %s/restarts\n' "$T" > "$H0/upstream-serve/start.sh"
-chmod +x "$H0/upstream-serve/start.sh"
-rc_line=$(grep '^RESTART_CMD=' "$HERE/qwen38.conf")
+if [[ -e "$HERE/$cf.conf" ]]; then
+reset; mkdir -p "$H0/$ld"; setc head "qwen38-flash-next-tf exited prod:img"
+printf '#!/usr/bin/env bash\necho "$(date +%%s) restart" >> %s/restarts\n' "$T" > "$H0/$ld/start.sh"
+chmod +x "$H0/$ld/start.sh"
+rc_line=$(grep '^RESTART_CMD=' "$HERE/$cf.conf")
 write_conf "C=qwen38-flash-next-tf" "$rc_line"; run_sup 6
-n=$(nrest); [[ $n == 1 ]] && ok "Q2 container never boots: exactly one restart attempt ($n)" || bad "Q2 restart attempts: $n, want 1"
-grep -q "FAILED (rc=1" "$T/sup.log" && ok "Q2' the health wait exited 1 -> FAILED alert" || { bad "Q2' no FAILED (rc=1) in the log"; sed 's/^/    /' "$T/sup.log" | tail -5; }
-else echo "SKIP Q2 (qwen38.conf is not beside this script)"; fi
+n=$(nrest); [[ $n == 1 ]] && ok "Q2 [$cf] container never boots: exactly one restart attempt ($n)" || bad "Q2 [$cf] restart attempts: $n, want 1"
+grep -q "FAILED (rc=1" "$T/sup.log" && ok "Q2' [$cf] the health wait exited 1 -> FAILED alert" || { bad "Q2' [$cf] no FAILED (rc=1) in the log"; sed 's/^/    /' "$T/sup.log" | tail -5; }
+else echo "SKIP Q2 ($cf.conf is not beside this script)"; fi
+done
 
 # the real configs' window patterns against real command lines
-for c in glm53 qwen38; do
+for c in glm53 qwen38 qwen38-checkpoint; do
   [[ -e "$HERE/$c.conf" ]] || continue
   ( . "$HERE/$c.conf"
     for cmd in "bash /home/adam/work/w9.launch-20261204T150000Z-12345.sh" "bash /home/adam/work/OTS-704/leg1.sh" \
@@ -242,6 +245,8 @@ for c in glm53 qwen38; do
                "bash /home/adam/upstream-serve/start.sh restart" "bash /home/adam/qwen6-start-legacy.sh" "bash /home/adam/qwen6-start-prod.sh"; do
       [[ "$cmd" =~ $SCRIPT_RE ]] && echo "PASS R  $c.conf SCRIPT_RE matches '$cmd'" || echo "FAIL R  $c.conf SCRIPT_RE misses '$cmd'"
     done
+    if [[ $c == qwen38-checkpoint ]]; then cmd="bash /home/adam/checkpoint-serve/start.sh restart"
+      [[ "$cmd" =~ $SCRIPT_RE ]] && echo "PASS R  $c.conf SCRIPT_RE matches '$cmd'" || echo "FAIL R  $c.conf SCRIPT_RE misses '$cmd'"; fi
     for cmd in "/bin/bash /home/adam/.local/lib/serve-supervision/serve-supervise.sh /home/adam/.local/lib/serve-supervision/$c.conf" \
                "/bin/bash /home/adam/.local/lib/serve-supervision/serve-evidence.sh /home/adam/.local/lib/serve-supervision/$c.conf 0" \
                "qwen6-gpu-lock-holder -o /home/adam/work/gpu.lock bash -c up" "/usr/bin/python3 /usr/local/bin/tensorfold serve x"; do
@@ -250,7 +255,7 @@ for c in glm53 qwen38; do
   pass=$((pass + $(grep -c '^PASS' "$T/r.out"))); fail=$((fail + $(grep -c '^FAIL' "$T/r.out"))); cat "$T/r.out"
 done
 [[ -e "$HERE/glm53.conf" ]] && { ( . "$HERE/glm53.conf"; [[ "glm-v110-start.sh" =~ $SCRIPT_RE && "/home/adam/prod-stop.sh" =~ $SCRIPT_RE ]] ) && ok "R  glm53.conf SCRIPT_RE sees glm-v110-start.sh and prod-stop.sh" || bad "R  glm53.conf misses production's scripts"; }
-[[ -e "$HERE/qwen38.conf" ]] && { ( . "$HERE/qwen38.conf"; [[ "bash /home/adam/qwen6-start-prod.sh" =~ $SCRIPT_RE && "bash zab_rm.sh x" =~ $SCRIPT_RE ]] ) && ok "R  qwen38.conf SCRIPT_RE sees qwen6-start-prod.sh and zab_rm.sh" || bad "R  qwen38.conf misses them"; }
+for c in qwen38 qwen38-checkpoint; do [[ -e "$HERE/$c.conf" ]] && { ( . "$HERE/$c.conf"; [[ "bash /home/adam/qwen6-start-prod.sh" =~ $SCRIPT_RE && "bash zab_rm.sh x" =~ $SCRIPT_RE ]] ) && ok "R  $c.conf SCRIPT_RE sees qwen6-start-prod.sh and zab_rm.sh" || bad "R  $c.conf misses them"; }; done
 
 # give-up is permanent: after 3 failed restarts, a window longer than WINDOW_S still down -> no more restarts, one alert
 # (TICK 0.5 / CONFIRM 1: three restarts land within the 3 s window, so the window then empties under the give-up)

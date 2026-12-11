@@ -71,11 +71,17 @@ done
 docker image inspect "$IMAGE" >/dev/null || { echo "image $IMAGE is not on this box"; exit 1; }
 [ -x "$RECIPE/start.sh" ] || { echo "recipe launcher $RECIPE/start.sh is missing"; exit 1; }
 
-# Expected container rows: every `export NAME=value` of dev.env then checkpoint.env, the later file winning per name.
-EXPECTED=$(mktemp); trap 'rm -f "$EXPECTED"' EXIT
-{ grep -hE '^export [A-Z0-9_]+=' "$ENV_DIR/dev.env" "$ENV_DIR/checkpoint.env" || true; } \
-  | sed -E 's/^export //; s/="?([^"]*)"?$/=\1/' \
-  | awk -F= '{ v[$1]=$0; if (!($1 in o)) { o[$1]=++n; k[n]=$1 } } END { for (i=1;i<=n;i++) print v[k[i]] }' > "$EXPECTED"
+# The env of record, last statement wins per name across dev.env then checkpoint.env: an `export NAME=value` sets the
+# expected row, an `unset NAME` removes it and makes NAME a name the container must NOT carry. EXPECTED holds the
+# rows, UNSET_NAMES the names. (The windows' "235" counted both HC_Q12 rows, dev.env's 0 and checkpoint.env's 1;
+# the record is 234 distinct names, and the gate line below prints the count it checked.)
+EXPECTED=$(mktemp); UNSET_NAMES=$(mktemp); trap 'rm -f "$EXPECTED" "$UNSET_NAMES"' EXIT
+cat "$ENV_DIR/dev.env" "$ENV_DIR/checkpoint.env" | awk -v ef="$EXPECTED" -v uf="$UNSET_NAMES" '
+  /^export [A-Z0-9_]+=/ { l=$0; sub(/^export /,"",l); n=l; sub(/=.*/,"",n); v=l; sub(/^[^=]*=/,"",v)
+                          if (v ~ /^".*"$/) v=substr(v,2,length(v)-2)
+                          if (!(n in o)) { o[n]=++c; k[c]=n }; val[n]=n "=" v; gone[n]=0; next }
+  /^unset [A-Z0-9_]+[ \t]*$/ { n=$2; gone[n]=1; if (!(n in o)) { o[n]=++c; k[c]=n }; next }
+  END { for (i=1;i<=c;i++) { n=k[i]; if (gone[n]) print n > uf; else print val[n] > ef } }'
 [ -s "$EXPECTED" ] || { echo "env of record exports no rows" >&2; exit 1; }
 
 if [ -f "$STATE/start.lock" ] && ! docker ps --format '{{.Names}}' | grep -qx "$C"; then
@@ -102,40 +108,49 @@ set -a
 set +u; . "$ENV_DIR/dev.env"; . "$ENV_DIR/checkpoint.env"; set -u
 for row in "${EXTRA_ROWS[@]}"; do
   n=${row%%=*}
-  if grep -q "^$n=" "$EXPECTED"; then echo "EXTRA_ROWS name $n is also a row of the env of record: refusing" >&2; exit 1; fi
+  if grep -q "^$n=" "$EXPECTED" || grep -qx "$n" "$UNSET_NAMES"; then echo "EXTRA_ROWS name $n is also a row of the env of record: refusing" >&2; exit 1; fi
   export "$row"
 done
 set +a
 
 cd "$RECIPE"
+# NB: the loop below closes every fd above 2 including fd 8, so this launcher's start.lock only covers the checks above.
+# Boots are serialized by the recipe's own lock and by the gpu.lock flock in the supervisor's RESTART_CMD, not by fd 8.
 for d in /proc/$BASHPID/fd/*; do n=${d##*/}; if [ "$n" -gt 2 ] && [ "$n" -ne 255 ]; then eval "exec $n>&-"; fi; done
 env IMAGE="$IMAGE" PREPARE=0 PARALLEL="$PARALLEL" WAIT_TIMEOUT=3600 \
     CHECKPOINT="$CHECKPOINT" VISION="$VISION" KV_DTYPE="$KV_DTYPE" \
     ./start.sh restart --spill-gib 0 --prompt-cache-gib "$PROMPT_CACHE_GIB" &
 RECIPE_PID=$!
 
-# Full-row env gate as soon as the container exists (before the weights load): every record row byte-equal, else refuse.
+# Full-row env gate as soon as the container exists (before the weights load): every record row byte-equal and no
+# unset name present, else refuse. It FAILS CLOSED: if the container does not exist once the recipe has exited, or
+# within GATE_WAIT_S while the recipe is still alive (it may be waiting on a slow stop), the boot is refused.
 gate() {
   docker inspect "$C" --format '{{json .Config.Env}}' | python3 -c '
 import json, sys
 env = set(json.load(sys.stdin))
-bad = [l.rstrip("\n") for l in open(sys.argv[1]) if l.rstrip("\n") not in env]
-for b in bad: print("env-of-record mismatch: " + b)
-print("env-of-record gate: %d rows expected, %d missing or different" % (sum(1 for _ in open(sys.argv[1])), len(bad)))
-sys.exit(1 if bad else 0)' "$EXPECTED"
+exp = [l.rstrip("\n") for l in open(sys.argv[1])]
+uns = [l.rstrip("\n") for l in open(sys.argv[2])]
+bad = ["env-of-record mismatch: " + l for l in exp if l not in env]
+bad += ["env-of-record unset name present: " + e for e in sorted(env) if e.split("=", 1)[0] in set(uns)]
+for b in bad: print(b)
+print("env-of-record gate: %d rows expected, %d unset names, %d failures" % (len(exp), len(uns), len(bad)))
+sys.exit(1 if bad else 0)' "$EXPECTED" "$UNSET_NAMES"
 }
-for i in $(seq 1 180); do
-  docker inspect "$C" >/dev/null 2>&1 && break
+refuse() { # $1 reason
+  echo "REFUSING the boot: $1" >&2
+  kill "$RECIPE_PID" 2>/dev/null || true
+  docker stop "$C" >/dev/null 2>&1 || true; docker rm "$C" >/dev/null 2>&1 || true
+  exit 3
+}
+GATE_WAIT_S=${GATE_WAIT_S:-600}
+waited=0
+while ! docker inspect "$C" >/dev/null 2>&1; do
   kill -0 "$RECIPE_PID" 2>/dev/null || break
-  sleep 1
+  [ "$waited" -lt "$GATE_WAIT_S" ] || break
+  sleep 1; waited=$((waited + 1))
 done
-if docker inspect "$C" >/dev/null 2>&1; then
-  if ! gate; then
-    echo "REFUSING the boot: the container env is not the env of record" >&2
-    kill "$RECIPE_PID" 2>/dev/null || true
-    docker stop "$C" >/dev/null 2>&1 || true; docker rm "$C" >/dev/null 2>&1 || true
-    exit 3
-  fi
-fi
+docker inspect "$C" >/dev/null 2>&1 || refuse "no container $C after ${waited}s (recipe $(kill -0 "$RECIPE_PID" 2>/dev/null && echo alive || echo exited)); the env of record was not checked"
+gate || refuse "the container env is not the env of record"
 wait "$RECIPE_PID"
-echo "started $C on :8888 (checkpoint $IMAGE, --spill-gib 0 --prompt-cache-gib $PROMPT_CACHE_GIB); gate passed"
+echo "started $C on :8888 (checkpoint $IMAGE, --spill-gib 0 --prompt-cache-gib $PROMPT_CACHE_GIB); env gate ran and passed"
