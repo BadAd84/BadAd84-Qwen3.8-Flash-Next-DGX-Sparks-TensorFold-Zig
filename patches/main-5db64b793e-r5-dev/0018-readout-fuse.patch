@@ -561,8 +561,8 @@ index b96989e4c..a3926d9d0 100644
                  // refused before anything loads: a bad TF_FLASHNEXT_CHUNK leaves no module or buffer behind
                  cuda.qmmf.prompt_mx_min_n = try knobs.mx128MinN();
                  cuda.qmmf.mx2_tile = try knobs.promptGemm2();
-+                @import("cuda_batch_hc.zig").readout_fuse = try knobs.readoutFuse();
-+                if (@import("cuda_batch_hc.zig").readout_fuse) std.log.info("decode read-outs: the reduce and act in the down's epilogue, the mix in the up's (TF_FLASHNEXT_READOUT_FUSE=1)", .{});
++                @import("cuda_batch_hc.zig").NS(S).readout_fuse = try knobs.readoutFuse();
++                if (@import("cuda_batch_hc.zig").NS(S).readout_fuse) std.log.info("decode read-outs: the reduce and act in the down's epilogue, the mix in the up's (TF_FLASHNEXT_READOUT_FUSE=1)", .{});
                  const busy = try chunkRows();
                  const chunk = try chunks.soloRows(busy, false);
                  const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());

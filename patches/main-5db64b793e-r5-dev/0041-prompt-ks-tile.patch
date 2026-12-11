@@ -133,8 +133,8 @@ index 771953817..6ed8487ee 100644
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -132,6 +132,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                  cuda.qmmf.mx2_tile = try knobs.promptGemm2();
-                 @import("cuda_batch_hc.zig").readout_fuse = try knobs.readoutFuse();
-                 if (@import("cuda_batch_hc.zig").readout_fuse) std.log.info("decode read-outs: the reduce and act in the down's epilogue, the mix in the up's (TF_FLASHNEXT_READOUT_FUSE=1)", .{});
+                 @import("cuda_batch_hc.zig").NS(S).readout_fuse = try knobs.readoutFuse();
+                 if (@import("cuda_batch_hc.zig").NS(S).readout_fuse) std.log.info("decode read-outs: the reduce and act in the down's epilogue, the mix in the up's (TF_FLASHNEXT_READOUT_FUSE=1)", .{});
 +                cuda.qmmf.prompt_ks_n = try knobs.promptKsN();
 +                cuda.qmmf.prompt_ks_group = try knobs.promptKsGroup();
 +                if (cuda.qmmf.prompt_ks_n != 0) std.log.info("prompt matmuls: the fused K-slice tile on {d}-column blocks, {d} row tiles a band (TF_FLASHNEXT_PROMPT_KS_N)", .{ cuda.qmmf.prompt_ks_n, cuda.qmmf.prompt_ks_group });
