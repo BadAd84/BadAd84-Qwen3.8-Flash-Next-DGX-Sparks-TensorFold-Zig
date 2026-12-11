@@ -1,7 +1,7 @@
 {
   "record_type": "OTS serving input (qwen3.8-flash-next-dev scripts/qwen38/zig/bench/rigmark/; live fields filled per run by rigmark_meta.py)",
   "operator": "OTS",
-  "arm": "ours: the OTS-488 checkpoint in production's served shape (B'): image tensorfold-qwen38:ots1227-ckpt-f4b79dca, engine tree f4b79dca, branch checkpoint-resync-qwen-5db64b793e-ots1227, dev.env + checkpoint.env settings (tf_env), --parallel 6, fp8 KV, vision on at 16384 image tokens, tier and learn off",
+  "arm": "ours: the OTS-488 checkpoint at the cutover shape (Window D K''): image tensorfold-qwen38:ots1227-ckpt-f4b79dca, engine tree f4b79dca, branch checkpoint-resync-qwen-5db64b793e-ots1227, dev.env + checkpoint.env settings (tf_env), --parallel 6, fp8 KV, vision on at 16384 image tokens, TENSORFOLD_MEMORY_RESERVE_GIB 6, a 4 GiB RAM prompt cache (--prompt-cache-gib 4), disk spill off (--spill-gib 0)",
   "hardware": "1x ASUS Ascent GX10 (NVIDIA GB10 Grace Blackwell, 128 GB unified LPDDR5x)",
   "topology": "TP1: one GB10, no interconnect",
   "negotiated_link_speed": "not applicable (one GPU)",
@@ -11,7 +11,7 @@
   "kv_cache_dtype": "FILLED PER RUN",
   "serving_engine": "TensorFold Zig engine (tensorfold-native) built from upstream ashhart/TensorFold 5db64b793e9f31a7f2e9b28a057bda76ea2aee82 + the 45-patch package patches/main-5db64b793e-r5-dev (OTS-488 checkpoint, branch checkpoint-resync-qwen-5db64b793e-ots1227), composed tree f4b79dca261800f5142d1a09b708edaac3178cec; image tensorfold-qwen38:ots1227-ckpt-f4b79dca",
   "recipe": "OTS dev launcher scripts/qwen38/zig/qwen6-start.sh (derived with the window's LEG_ENV rows) driving the recipe's start.sh: MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold release 1.0.0 as installed on spark6 (~/qwen-zig)",
-  "recipe_revision": "launcher repo commit 18ebbc4b50ff0cc87633745ee72d0a66c70130f7 (scripts/qwen38/zig/qwen6-start.sh, LEARN=0 -> --spill-gib 0); recipe start.sh 364f21a1a46a366fa39c4da0d53b7b1f38624610",
+  "recipe_revision": "launcher repo commit c5ce0123922bfd3d109f02973370ffbcf33352d7 (scripts/qwen38/zig/qwen6-start.sh: LEARN=0 -> --spill-gib 0 --prompt-cache-gib 4; reserve 6); recipe start.sh 364f21a1a46a366fa39c4da0d53b7b1f38624610",
   "serving_image": "FILLED PER RUN",
   "recipe_patches": "FILLED PER RUN",
   "ots_patches": "FILLED PER RUN",
