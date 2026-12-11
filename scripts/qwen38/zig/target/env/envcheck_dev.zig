@@ -39,6 +39,7 @@ pub fn main(init: std.process.Init) !void {
         }
         if (!known) {
             unregistered += 1;
+            std.debug.print("UNREGISTERED {s}\n", .{name});
             continue;
         }
         const namez = try gpa.allocSentinel(u8, name.len, 0);

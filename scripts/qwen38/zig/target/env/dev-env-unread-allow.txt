@@ -1,0 +1,17 @@
+# dev-env-unread-allow.txt - names exported by dev.env that the composed engine tree neither has a rule row for nor reads as a
+# literal anywhere in zig/src (OTS-1227, Senior ruling 2026-12-11). check-dev-env-values.sh FAILS on any unread name not listed here,
+# so a derivation cannot add a dead row silently. Format: NAME<TAB>reason. All nine below are recipe/launcher-carried names:
+# ~/qwen-zig/scripts/config.sh (the recipe) or qwen6-start.sh passes them on every boot, so unsetting them in dev.env would not
+# remove them from the container. The engine at 5db64b793e (and the older tree 9ed262268) has no reader for any of them; production's
+# upstream.env does not set any of them either (its header: "no TF_FLASHNEXT_* reader exists upstream", and the TENSORFOLD_* ones
+# arrive as serve flags). They are inert in both ABBA arms. Evidence: docs/receipts/EnvDefaults488/DEAD-ROWS.md
+TF_FLASHNEXT_DEPTH	launcher-carried, no engine reader (only the DEPTH_LOG diagnostic); register line 75
+TF_FLASHNEXT_WINDOW	launcher-carried, no engine reader (the live knobs are WINDOW_ROWS / WINDOW_CHECK / WINDOW_GRAPH)
+TF_FLASHNEXT_SAMPLE_CAND	recipe config.sh supplies it on every boot; not a row of the served table (register line 78)
+TF_FLASHNEXT_HOST_DRAW_THREADS	recipe config.sh supplies it on every boot; not a row of the served table (register line 79)
+TF_FLASHNEXT_PROMPT_HC2	recipe config.sh supplies it on every boot; not a row of the served table (register line 80)
+TF_FLASHNEXT_PROMPT_EXPERT_TILE_ROWS	recipe config.sh supplies it on every boot; the live knob is TF_FLASHNEXT_PROMPT_EXPERT_TILE (word 0/1/2), a different meaning, not a rename (register line 81)
+TENSORFOLD_MAX_IMAGES	recipe/launcher-carried; upstream arrives as --vision-max-images (vision is off in the dev arm)
+TENSORFOLD_IMAGE_TOKENS	recipe/launcher-carried; upstream arrives as --vision-image-tokens (vision is off in the dev arm)
+TENSORFOLD_VISION_WORKSPACE_MIB	recipe/launcher-carried; no reader at this tree (vision is off in the dev arm)
+TENSORFOLD_VISION_PYTHONPATH	launcher/runtime name (not read by the zig engine; outside zig/src); vision is off in the dev arm; Senior 2026-12-11 09:30Z: fine
