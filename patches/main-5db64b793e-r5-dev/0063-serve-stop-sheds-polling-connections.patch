@@ -1,0 +1,161 @@
+diff --git a/zig/build/cuda_server_host.zig b/zig/build/cuda_server_host.zig
+index fe141d4da5..2354332904 100644
+--- a/zig/build/cuda_server_host.zig
++++ b/zig/build/cuda_server_host.zig
+@@ -99,7 +99,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
+     flush.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"prompt cache flush"} })).step);
+     b.step("test-drama-cfg-host", "Drama CFG CLI, HTTP and voice transitions without GPU execution").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"CFG"} })).step);
+     b.step("test-speech-redraw-deadline-host", "Busy speech redraw expiry without counting an unsubmitted take").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"a busy redraw stops at its latest start"} })).step);
+-    b.step("test-server-idle-stop-host", "A stop with idle keep-alive connections open closes them and runs the engine close, never the early process exit").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{ "SIGTERM with idle keep-alive connections open", "stop: an idle connection gives up" } })).step);
++    b.step("test-server-idle-stop-host", "A stop with idle or polling keep-alive connections open closes them and runs the engine close, never the early process exit").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{ "SIGTERM with idle keep-alive connections open", "SIGTERM with a client polling", "stop: an idle connection gives up" } })).step);
+     b.step("test-server-keepalive-host", "Silent engine keepalives and cancellation through the threaded server").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"a silent engine's stream gets keepalives before its first token"} })).step);
+     @import("proposal_vocab_host.zig").steps(b, mods.core);
+     const eos_policy = b.step("test-eos-policy-host", "Shared EOS, real HfText and HTTP policy without a GPU");
+diff --git a/zig/src/server/drain_test.zig b/zig/src/server/drain_test.zig
+index a727839d34..6e2c9f7d7d 100644
+--- a/zig/src/server/drain_test.zig
++++ b/zig/src/server/drain_test.zig
+@@ -437,9 +437,82 @@ test "SIGTERM with idle keep-alive connections open: they close, the engine clos
+     try testing.expectEqual(@as(u8, 0), x.code);
+     try testing.expectEqual(@as(u32, 1), slow.closes); // the deinit path ran
+     // the server ended both connections: a read now sees EOF, not a timeout
+-    var ebuf: [256]u8 = undefined;
+-    var er = std.Io.net.Stream.Reader.init(fresh, io, &ebuf);
+-    const rest = er.interface.allocRemaining(testing.allocator, .unlimited) catch &[_]u8{};
+-    defer if (rest.len > 0) testing.allocator.free(rest);
+-    try testing.expectEqual(@as(usize, 0), rest.len);
++    try expectEof(io, fresh);
++    try expectEof(io, reused);
++}
++
++/// The server ended this connection: a read returns end of stream (no bytes, no timeout, no reset).
++fn expectEof(io: std.Io, stream: std.Io.net.Stream) !void {
++    var buf: [256]u8 = undefined;
++    var rd = std.Io.net.Stream.Reader.init(stream, io, &buf);
++    try testing.expectError(error.EndOfStream, rd.interface.takeByte());
++}
++
++/// A poller of ``/metrics`` (a route that answers while the server drains) on one keep-alive connection, a request every
++/// 300 ms until the server ends the connection.
++const Poller = struct {
++    io: std.Io,
++    stream: std.Io.net.Stream,
++    sent: u32 = 0,
++    /// the server ended the connection: a clean end of stream, or the reset a request written after its close draws
++    eof: bool = false,
++    /// a reply sent while the server was stopping carried `Connection: close`
++    saw_close: bool = false,
++
++    fn run(p: *Poller) void {
++        var wbuf: [512]u8 = undefined;
++        var w = std.Io.net.Stream.Writer.init(p.stream, p.io, &wbuf);
++        var rbuf: [16384]u8 = undefined;
++        var r = std.Io.net.Stream.Reader.init(p.stream, p.io, &rbuf);
++        while (p.sent < 60) {
++            w.interface.writeAll("GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n") catch return p.ended();
++            w.interface.flush() catch return p.ended();
++            p.sent += 1;
++            var length: usize = 0;
++            while (true) { // the head, then Content-Length bytes of body
++                const line = r.interface.takeDelimiterInclusive('\n') catch return p.ended();
++                if (std.ascii.startsWithIgnoreCase(line, "connection: close")) p.saw_close = true;
++                if (std.ascii.startsWithIgnoreCase(line, "content-length:")) length = std.fmt.parseInt(usize, std.mem.trim(u8, line["content-length:".len..], " \r\n"), 10) catch return;
++                if (std.mem.eql(u8, line, "\r\n")) break;
++            }
++            r.interface.discardAll(length) catch return p.ended();
++            std.Io.sleep(p.io, .fromMilliseconds(300), .awake) catch {};
++        }
++    }
++
++    fn ended(p: *Poller) void {
++        p.eof = true; // end of stream, or the reset of a request sent after the server's close
++    }
++};
++
++test "SIGTERM with a client polling /metrics on a keep-alive connection: it is shed, the engine closes through the normal path, exit code 0" {
++    const log_level = std.testing.log_level;
++    std.testing.log_level = .err;
++    defer std.testing.log_level = log_level;
++    const gpa = testing.allocator;
++    const io = testing.io;
++    var tt: TestText = .{};
++    var env = std.process.Environ.Map.init(gpa);
++    defer env.deinit();
++    try env.put("TENSORFOLD_NO_LIVE", "1");
++    try env.put("TF_DRAIN_S", "1");
++    var slow: Slow = .{ .gpa = gpa, .io = io };
++    var x: Served = .{};
++    const t = try start(gpa, io, &env, &slow, &tt, &x);
++    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(listen_port.load(.acquire)) };
++    const stream = try addr.connect(io, .{ .mode = .stream });
++    defer stream.close(io);
++    var poller: Poller = .{ .io = io, .stream = stream };
++    const pt = try std.Thread.spawn(.{}, Poller.run, .{&poller});
++    std.Io.sleep(io, .fromMilliseconds(700), .awake) catch {}; // a few requests are answered first
++    try posix.raise(.TERM);
++    t.join(); // the poller never lets the connection go idle: only the closing reply or the closing check ends it
++    pt.join();
++    try testing.expectEqual(@as(u8, 0), x.code);
++    try testing.expectEqual(@as(u32, 1), slow.closes);
++    try testing.expect(poller.sent >= 2);
++    try testing.expect(poller.sent < 60); // ended by the server, not by running out of requests
++    try testing.expect(poller.eof);
++    // the reply that answered it during the drain window told the client the connection ends (`dispatch` sets `conn.close`)
++    try testing.expect(poller.saw_close);
+ }
+diff --git a/zig/src/server/http_conn.zig b/zig/src/server/http_conn.zig
+index 0478221962..f2043b5102 100644
+--- a/zig/src/server/http_conn.zig
++++ b/zig/src/server/http_conn.zig
+@@ -129,6 +129,7 @@ pub const Conn = struct {
+         if (c.fd < 0) return error.Closed;
+         var fds = [_]posix.pollfd{.{ .fd = c.fd, .events = posix.POLL.IN, .revents = 0 }};
+         var left = wait;
++        if (c.awaiting and c.shed != null and c.shed.?.due(0)) return error.Timeout; // idle after a stop began: leave at once
+         while (true) {
+             const slice = if (c.awaiting and c.shed != null) @min(left, 1000) else left;
+             const ready = posix.poll(&fds, slice) catch return error.Closed;
+diff --git a/zig/src/server/serve.zig b/zig/src/server/serve.zig
+index 6bd95b9e6d..2507e25ec6 100644
+--- a/zig/src/server/serve.zig
++++ b/zig/src/server/serve.zig
+@@ -392,7 +392,7 @@ pub fn run(gpa: Allocator, io: std.Io, args: cli.Args, s: Setup) u8 {
+     var waited: u32 = 0;
+     while (srv.open_connections.load(.acquire) > 0 and waited < 40) : (waited += 1) std.Io.sleep(io, .fromMilliseconds(50), .awake) catch {};
+     if (!closeIdle(srv, s.stop)) {
+-        log.line("shutting down: exiting with {d} idle connection(s) still open", .{srv.open_connections.load(.acquire)});
++        log.line("shutting down: exiting with {d} open connection(s), {d} generating", .{ srv.open_connections.load(.acquire), srv.generating.load(.acquire) });
+         std.process.exit(0); // a request still in progress past the wait: end without freeing what it reads
+     }
+     if (api.retained_backing.load(.acquire)) { // a pair teardown kept GPU backing: freeing it would report leaks
+diff --git a/zig/src/server/server.zig b/zig/src/server/server.zig
+index f8ae3749d0..bdf2d8792a 100644
+--- a/zig/src/server/server.zig
++++ b/zig/src/server/server.zig
+@@ -513,11 +513,13 @@ pub const Server = struct {
+             if (!srv.authenticate(&conn, a)) break;
+             if (conn.header("Expect")) |expect| if (std.ascii.eqlIgnoreCase(expect, "100-continue") and std.mem.order(u8, conn.version, "HTTP/1.1") != .lt) conn.sendContinue();
+             srv.dispatch(&conn, a);
+-            if (conn.close or conn.broken) break;
++            if (conn.close or conn.broken or srv.closing.load(.acquire)) break; // a stop's last wait: no further request on this connection
+         }
+     }
+ 
+     pub fn dispatch(srv: *Server, conn: *http_conn.Conn, a: Allocator) void {
++        // a stop in progress: this reply carries ``Connection: close`` so a polling client does not keep the connection
++        if (srv.draining.load(.acquire) or srv.closing.load(.acquire)) conn.close = true;
+         routes.dispatch(srv, conn, a);
+         if (!conn.response_complete) conn.close = true;
+     }
+diff --git a/zig/src/server/status_routes.zig b/zig/src/server/status_routes.zig
+index 6f7dddadf8..c6d9c8155d 100644
+--- a/zig/src/server/status_routes.zig
++++ b/zig/src/server/status_routes.zig
+@@ -142,6 +142,7 @@ pub fn metrics(srv: *Server, conn: *Conn, a: Allocator) void {
+     conn.addHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8") catch return;
+     var len: [24]u8 = undefined;
+     conn.addHeader("Content-Length", std.fmt.bufPrint(&len, "{d}", .{out.written().len}) catch return) catch return;
++    if (conn.close) conn.addHeader("Connection", "close") catch return; // a stop's reply tells the poller the connection ends
+     conn.finish(out.written()) catch {};
+ }
+ 
