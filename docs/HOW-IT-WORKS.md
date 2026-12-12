@@ -30,7 +30,7 @@ this file in the same commit (org-delivery-hygiene, "Every repo has docs/HOW-IT-
 | `scripts/quality/` | The quality harness (GSM8K, MMLU-Pro, HumanEval, echo) that closed the r2 defect. |
 | `scripts/ops/qwen-canary-readout.sh` | The OTS-763 24 h NoRoom canary readout (OTS-791). |
 | `scripts/qwen38/serve/` | Serve supervision: `serve-supervise.sh`, `serve-evidence.sh`, `serve-holdsync.sh`, `qwen38.conf` (OTS-733). Same bytes live in the GLM repo; change in both or neither. |
-| `patches/` | Every change we own, as numbered `.patch` files per package, each with `RECORD.md`, `SHA256SUMS`, `apply.sh`. `main-b25ea98de-r5-dev` is the `main` dev composition; `main-5db64b793e-r5-dev` (45 patches on upstream `5db64b793e`, OTS-488 Stages 1-2 on branch `checkpoint-resync-qwen-5db64b793e`) is the unified resync candidate awaiting Stage 3 GPU legs before merging to `main`. Older packages (`main-1ece6e6db-r5*`, `1.2.6`, `1.2.7`) stay as provenance and alternatives. |
+| `patches/` | Every change we own, as numbered `.patch` files per package, each with `RECORD.md`, `SHA256SUMS`, `apply.sh`. `main-5db64b793e-r5-dev` (the OTS-488 unified resync on upstream `5db64b793e`, 48 patches as of 0064) is the `main` dev composition; `main-b25ea98de-r5-dev` is the source series it was re-seated from. Older packages (`main-1ece6e6db-r5*`, `1.2.6`, `1.2.7`) stay as provenance and alternatives. |
 | `upstream/` | Parked recipe-PR packages and the Zig/TensorFold PR records; `compile_batch.py` writes batch texts. |
 | `docs/` | The working docs: `ENV-REGISTER.md`, `KNOB-COVERAGE.md`, `KNOB-SCREEN.md`, `OPEN-PR-COVERAGE.md`, `INT4-PORT.md`, `SPEED-TARGET-1.2.6.md`, `PRODUCTION-INVENTORY.md`, `SERVE-SUPERVISION.md`, `PROMOTION-COMPLIANCE.md`, `PROVENANCE.md`, `WINDOW-MARKERS.md`, `RESTORE-HOLDER-RUNBOOK.md`, `GB10-THERMAL-BENCHMARK-METHODOLOGY.md`, `UPSTREAM-WATCHLIST.md`, `RECIPE-PATCHES-VS-UPSTREAM.md`, plus the pre-registered specs (`FP8-KV-QUALITY-EVAL.md`, `DECAYED-RESUME-REAL-TRAFFIC-LEG.md`, `LOOPED-ADAPTER-DESIGN.md`). |
 | `docs/receipts/` | The tracked evidence: 1,010 tracked receipt files (1,011 including `INDEX.md` itself), the count `scripts/check-receipt-index.py` checks. A fresh clone cites this instead of the gitignored `work/`. |
@@ -188,8 +188,8 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
   OTS-733 units (`qwen38.conf` fixed for the upstream stack by OTS-1152: its restart is one `start.sh restart`
   under the GPU lock with the /health wait inside it). The legacy image/rollback is recorded in
   `docs/PRODUCTION-INVENTORY.md`; read the box (`docker ps`) rather than trusting one doc.
-- **Dev arm:** the composition `patches/main-b25ea98de-r5-dev` (44 numbered patches on upstream `b25ea98de`, which
-  contains #5265); `dev.env` has a cited verdict for all 142 rows; the parity figures on record are from the
+- **Dev arm:** the composition `patches/main-5db64b793e-r5-dev` (48 numbered patches on upstream `5db64b793e`, the
+  OTS-488 unified resync); `dev.env` has a cited verdict for all 142 rows; the parity figures on record are from the
   2026-11-24 `r5dev40` windows, and `HANDOVER-2026-11-25.md`'s sequence (re-measure after the re-seat, then target
   the `qmmf<3>` projections and the Triton staging) is the standing plan.
 - **In flight (Multica project "Qwen3.8 Flash Next TensorFold"; snapshot as of 2026-12-07, run `multica issue list

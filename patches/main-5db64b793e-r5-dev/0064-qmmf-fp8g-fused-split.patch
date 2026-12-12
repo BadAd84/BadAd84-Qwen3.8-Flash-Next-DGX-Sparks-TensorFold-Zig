@@ -1,0 +1,327 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index dc7c6362b..d0417429d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
+ 
+ ## Unreleased
+ 
++- CUDA lane (`qmmf`): `TF_FLASHNEXT_FUSED_SPLIT` also runs block-FP8 (FP8G) split-K cluster calls on the fused form, as FP4's (`fuse_s_fp8g`, `loadFuseFp8g`); the contract's fused entries join and a control poses the FP8G path's own 1.5x scale as the cluster kernel.
++
+ - GLM-5.3-Flash on CUDA: an error or cancellation during `TF_GLM_PREFILL_OVERLAP=1` now drains the TP=2 side tap exchange before returning, so later prompt work and teardown cannot touch its taps in flight (#5420).
+ 
+ - CUDA Thor (`sm_110`): add `-Dgpu=thor` build alias, per-kernel `arch_specific_min_sm` opt-in, `sm >= 110` reserved-smem/limits parity, and `cuda_sm110_refusal.zig` admitting Qwen4-35B-A3B on `sm_110` (#7390). Thanks to @mcclanahanaman.
+diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
+index 336daa12b..137ecba6d 100644
+--- a/zig/kernels/cuda/qmmf.cu
++++ b/zig/kernels/cuda/qmmf.cu
+@@ -535,6 +535,10 @@ FUSE_DECODE(BF16, 16, false)
+ FUSE_DECODE(BF16, 16, true)
+ FUSE_DECODE(BF16, 32, false)
+ FUSE_DECODE(BF16, 32, true)
++FUSE_DECODE(FP8G, 16, false)
++FUSE_DECODE(FP8G, 16, true)
++FUSE_DECODE(FP8G, 32, false)
++FUSE_DECODE(FP8G, 32, true)
+ #undef FUSE_DECODE
+ // Prompt tiles retain the same m16n8k16 chains and fused slice boundaries as the 64x64 instances.
+ #define MODE_PROMPT(MODE, F32, FUSE) \
+diff --git a/zig/src/core/contract/lane_fused_records.zig b/zig/src/core/contract/lane_fused_records.zig
+index 434f19a06..191a892e0 100644
+--- a/zig/src/core/contract/lane_fused_records.zig
++++ b/zig/src/core/contract/lane_fused_records.zig
+@@ -1,4 +1,5 @@
+-//! The lane's fused split-K form at row tiles 16 and 32 (64 columns, MXFP8 and BF16), in registry.cuda; nvcc 13.0.88.
++//! The lane's fused split-K form at row tiles 16 and 32 (64 columns, MXFP8, FP8G and BF16), in registry.cuda;
++//! the MXFP8 and BF16 rows nvcc 13.0.88's, the FP8G rows nvcc 13.3's (OTS-44 spark6 fatbins; the GPU leg re-derives them).
+ const CudaRecord = @import("registry.zig").CudaRecord;
+ 
+ pub const cuda = [_]CudaRecord{
+@@ -10,4 +11,8 @@ pub const cuda = [_]CudaRecord{
+     .{ .launch = .{ .name = "qmmf BF16 fp32 out 16-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi4ELi16ELi64ELi1ELi4ELi4ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 40960 }, .usage = .{ .{ .regs = 80, .static = 0, .bound = 128 }, .{ .regs = 80, .static = 0, .bound = 128 }, .{ .regs = 80, .static = 0, .bound = 128 }, .{ .regs = 55, .static = 0, .bound = 128 }, .{ .regs = 55, .static = 0, .bound = 128 } } },
+     .{ .launch = .{ .name = "qmmf BF16 32-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi4ELi32ELi64ELi1ELi4ELi4ELb0ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 49152 }, .usage = .{ .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 78, .static = 0, .bound = 128 }, .{ .regs = 78, .static = 0, .bound = 128 } } },
+     .{ .launch = .{ .name = "qmmf BF16 fp32 out 32-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi4ELi32ELi64ELi1ELi4ELi4ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 49152 }, .usage = .{ .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 114, .static = 0, .bound = 128 }, .{ .regs = 78, .static = 0, .bound = 128 }, .{ .regs = 78, .static = 0, .bound = 128 } } },
++    .{ .launch = .{ .name = "qmmf FP8G 16-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi3ELi16ELi64ELi1ELi4ELi4ELb0ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 25600 }, .usage = .{ .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 62, .static = 0, .bound = 128 }, .{ .regs = 62, .static = 0, .bound = 128 } } },
++    .{ .launch = .{ .name = "qmmf FP8G fp32 out 16-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi3ELi16ELi64ELi1ELi4ELi4ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 25600 }, .usage = .{ .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 110, .static = 0, .bound = 128 }, .{ .regs = 62, .static = 0, .bound = 128 }, .{ .regs = 62, .static = 0, .bound = 128 } } },
++    .{ .launch = .{ .name = "qmmf FP8G 32-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi3ELi32ELi64ELi1ELi4ELi4ELb0ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 33792 }, .usage = .{ .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 } } },
++    .{ .launch = .{ .name = "qmmf FP8G fp32 out 32-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi3ELi32ELi64ELi1ELi4ELi4ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 33792 }, .usage = .{ .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 } } },
+ };
+diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
+index c823e5d6b..5ce18c5b6 100644
+--- a/zig/src/cuda/qmmf.zig
++++ b/zig/src/cuda/qmmf.zig
+@@ -285,6 +285,7 @@ pub const Lane = struct {
+     fuse_split_n: usize = 0,
+     fuse_s: [2][2][2]Function = undefined, // by halfModeIndex, Out, row tile 16 then 32: the fused form at decode rows
+     fuse_s_fp4: quant.FuseFp4 = undefined,
++    fuse_s_fp8g: quant.FuseFp4 = undefined, // FP8G: Out, row tile 16 then 32 (loadFuseFp8g)
+     many: [6]Function = undefined,
+     hcact: [3]Function = undefined, // the read-out down with the reduce's act in its epilogue, BF16, row tiles 16, 32, 64
+     upmix: [3]Function = undefined, // the read-out up with the stream mix in its epilogue, BF16, row tiles 16, 32, 64
+@@ -370,6 +371,7 @@ pub const Lane = struct {
+             l.fuse_s[mi][oi][bi] = f;
+         };
+         l.fuse_s_fp4 = try quant.loadFuseFp4(mod);
++        l.fuse_s_fp8g = try quant.loadFuseFp8g(mod);
+         inline for (@import("qmmf_many.zig").symbols, 0..) |name, i| {
+             l.many[i] = try mod.function(name);
+             try l.many[i].allowDynamicShared(sharedBytes(.fp4, row_tiles[i / 2]));
+@@ -438,7 +440,7 @@ pub const Lane = struct {
+         const p = planFor(m, w, l.clusters);
+         if (p.reduce or l.usesPrompt(m, w)) return null;
+         const hm = halfModeIndex(w.mode);
+-        const fs = l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and hm != null;
++        const fs = l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and (hm != null or w.mode == .fp8g);
+         if (fs) return null;
+         const hn = if (l.half_n != null) @import("qmmf_half.zig").index(w.mode) else null;
+         const bm: usize = p.bm;
+@@ -647,10 +649,10 @@ pub const Lane = struct {
+         const rows_t = (m + bm - 1) / bm;
+         const hm = halfModeIndex(w.mode);
+         // fuse_split_n: a cluster call this wide on the fused form (row tile 64: the fused instance), one block a tile
+-        const fs = fp4_wide == null and l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and (hm != null or w.mode == .fp4);
++        const fs = fp4_wide == null and l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and (hm != null or w.mode == .fp4 or w.mode == .fp8g);
+         const hn = if (l.half_n != null) @import("qmmf_half.zig").index(w.mode) else null;
+         const half = (hm != null or hn != null) and p.bm == 16 and !p.fused and !fs and rows_t * ((w.n + bn - 1) / bn) * p.sk < l.half_below;
+-        const f = if (fp4_wide) |wide| wide else if (fp8_prompt) (if (fp8t.? == .wide) l.fp8_wide.?[@backingInt(out)] else l.fp8_fused2.?[@backingInt(out)]) else if (k32) l.prompt_k32.?[@backingInt(out)] else if (ks) l.prompt_ks.?[@backingInt(out)] else if (prompt) (if (w.mode == .bf16) l.prompt.?[@backingInt(out)][@intFromBool(p.fused)] else l.prompt_quant.?[@intFromBool(w.mode == .mxfp8)][@backingInt(out)][@intFromBool(p.fused)]) else if (half) (if (hm) |i| l.half[i] else l.half_n.?[hn.?])[@backingInt(out)][@intFromBool(p.cluster)] else if (fs) (if (p.bm == 64) set[6] else if (hm) |i| l.fuse_s[i][@backingInt(out)][@intFromBool(p.bm == 32)] else l.fuse_s_fp4[@backingInt(out)][@intFromBool(p.bm == 32)]) else if (p.fused) set[6] else set[ti * 2 + @intFromBool(p.cluster)];
++        const f = if (fp4_wide) |wide| wide else if (fp8_prompt) (if (fp8t.? == .wide) l.fp8_wide.?[@backingInt(out)] else l.fp8_fused2.?[@backingInt(out)]) else if (k32) l.prompt_k32.?[@backingInt(out)] else if (ks) l.prompt_ks.?[@backingInt(out)] else if (prompt) (if (w.mode == .bf16) l.prompt.?[@backingInt(out)][@intFromBool(p.fused)] else l.prompt_quant.?[@intFromBool(w.mode == .mxfp8)][@backingInt(out)][@intFromBool(p.fused)]) else if (half) (if (hm) |i| l.half[i] else l.half_n.?[hn.?])[@backingInt(out)][@intFromBool(p.cluster)] else if (fs) (if (p.bm == 64) set[6] else if (hm) |i| l.fuse_s[i][@backingInt(out)][@intFromBool(p.bm == 32)] else if (w.mode == .fp8g) l.fuse_s_fp8g[@backingInt(out)][@intFromBool(p.bm == 32)] else l.fuse_s_fp4[@backingInt(out)][@intFromBool(p.bm == 32)]) else if (p.fused) set[6] else set[ti * 2 + @intFromBool(p.cluster)];
+         const cols: usize = if (fp8_prompt) (if (fp8t.? == .wide) 128 else 64) else if (ks) 64 else if (fp4_wide != null or prompt) 128 else if (half) 32 else bn;
+         const band = if (ks and prompt_ks_group != 0) prompt_ks_group else @max(1, @min(rows_t, (12 << 20) / (bm * w.k * 2)));
+         var args: launch_.Args = .{};
+diff --git a/zig/src/cuda/qmmf_quant.zig b/zig/src/cuda/qmmf_quant.zig
+index b485fab5b..53bd9bf6f 100644
+--- a/zig/src/cuda/qmmf_quant.zig
++++ b/zig/src/cuda/qmmf_quant.zig
+@@ -53,6 +53,21 @@ pub fn loadFuseFp4(mod: Module) !FuseFp4 {
+     return set;
+ }
+ 
++/// The block-FP8 (FP8G) fused decode-row instances, as loadFuseFp4's: TF_FLASHNEXT_FUSED_SPLIT also takes FP8G calls.
++pub fn loadFuseFp8g(mod: Module) !FuseFp4 {
++    var set: FuseFp4 = undefined;
++    inline for (.{ false, true }, 0..) |wide, oi| inline for (.{ 16, 32 }, 0..) |bm, bi| {
++        const f = try mod.function(fuseFp8gSymbol(bm, wide));
++        try f.allowDynamicShared(q.sharedBytes(.fp8g, bm));
++        set[oi][bi] = f;
++    };
++    return set;
++}
++
++pub fn fuseFp8gSymbol(comptime bm: u32, comptime wide: bool) [:0]const u8 {
++    return std.fmt.comptimePrint("_ZN7tf_qmmf11qmmf_kernelILi3ELi{d}ELi64ELi1ELi4ELi4ELb{d}ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .{ bm, @intFromBool(wide) });
++}
++
+ test "FP4 and MXFP8 prompt tile shared bytes and symbols match qmmf.cu" {
+     try std.testing.expectEqual(@as(u32, 98432), promptShared(.bf16));
+     try std.testing.expectEqual(@as(u32, 65536), promptShared(.fp4));
+diff --git a/zig/tests/cuda/contract_lane_half.zig b/zig/tests/cuda/contract_lane_half.zig
+index 19bef8666..2577aa4ec 100644
+--- a/zig/tests/cuda/contract_lane_half.zig
++++ b/zig/tests/cuda/contract_lane_half.zig
+@@ -8,13 +8,14 @@ const g = contract.gates;
+ const Dense = contract.dense.Dense;
+ const Rig = @import("contract_rig.zig").Rig;
+ 
+-pub const Kind = enum { mxfp8, bf16, control };
++pub const Kind = enum { mxfp8, fp8g, bf16, control };
+ 
+ fn depth(shape: c.Shape) usize {
+     return shape.k / 16 + 24;
+ }
+ 
+ /// Flash Next's decode calls whose 64-column grids take half tiles, the column edges, and 16 rows.
++/// FP8G has no half tile, so its non-fused entries are never registered (contract_tests.zig skips them).
+ const served = [_]c.Shape{
+     .{ .rows = 1, .n = 640, .k = 2560 },  .{ .rows = 1, .n = 2560, .k = 640 }, .{ .rows = 16, .n = 640, .k = 2560 },
+     .{ .rows = 1, .n = 324, .k = 10240 }, .{ .rows = 7, .n = 512, .k = 2560 }, .{ .rows = 3, .n = 96, .k = 512 },
+@@ -26,16 +27,33 @@ const served_fused = [_]c.Shape{
+     .{ .rows = 40, .n = 2560, .k = 5120 }, .{ .rows = 5, .n = 640, .k = 2560 },  .{ .rows = 16, .n = 324, .k = 10240 },
+ };
+ 
+-pub fn spec(kind: Kind, format: cuda.qmmf.Out, fused: bool) c.Spec {
++pub fn spec(kind: Kind, format: cuda.qmmf.Out, fused: bool, control_fp8g: bool) c.Spec {
++    if (fused and kind == .control) return .{
++        .name = switch (format) {
++            .bf16 => if (control_fp8g) "control: FP8G fused form at a 1.5x tensor scale posing as the cluster kernel" else "control: MXFP8 fused form at a 1.5x tensor scale posing as the cluster kernel",
++            .f32 => if (control_fp8g) "control: FP8G fp32-out fused form at a 1.5x tensor scale posing as the cluster kernel" else "control: MXFP8 fp32-out fused form at a 1.5x tensor scale posing as the cluster kernel",
++        },
++        .accum = .f32,
++        .depth = depth,
++        .out = switch (format) {
++            .bf16 => .bf16,
++            .f32 => .f32,
++        },
++        .replaces = "the cluster kernel's K slices",
++        .tiles = .{ .{ .size = 16 }, .{ .size = 32, .step = 32, .min = 32 }, .{ .size = 512, .step = 64, .min = 64 } },
++        .served = &served_fused,
++    };
+     if (fused) return .{
+         .name = switch (format) {
+             .bf16 => switch (kind) {
+                 .mxfp8 => "cuda MXFP8 lane split-K calls on the fused form",
++                .fp8g => "cuda FP8G lane split-K calls on the fused form",
+                 .bf16 => "cuda BF16 lane split-K calls on the fused form",
+                 .control => "control: MXFP8 fused form at a 1.5x tensor scale posing as the cluster kernel",
+             },
+             .f32 => switch (kind) {
+                 .mxfp8 => "cuda MXFP8 lane split-K calls on the fused form, fp32 out",
++                .fp8g => "cuda FP8G lane split-K calls on the fused form, fp32 out",
+                 .bf16 => "cuda BF16 lane split-K calls on the fused form, fp32 out",
+                 .control => "control: MXFP8 fp32-out fused form at a 1.5x tensor scale posing as the cluster kernel",
+             },
+@@ -54,11 +72,13 @@ pub fn spec(kind: Kind, format: cuda.qmmf.Out, fused: bool) c.Spec {
+         .name = switch (format) {
+             .bf16 => switch (kind) {
+                 .mxfp8 => "cuda MXFP8 lane half tiles (32 columns, 16 rows)",
++                .fp8g => "cuda FP8G lane 64-column tiles (16 rows)", // never registered: no half tile
+                 .bf16 => "cuda BF16 lane half tiles (32 columns, 16 rows)",
+                 .control => "control: MXFP8 half tiles at a 1.5x tensor scale posing as the 64-column tile",
+             },
+             .f32 => switch (kind) {
+                 .mxfp8 => "cuda MXFP8 lane half tiles (32 columns, 16 rows), fp32 out",
++                .fp8g => "cuda FP8G lane 64-column tiles (16 rows)", // never registered: no half tile
+                 .bf16 => "cuda BF16 lane half tiles (32 columns, 16 rows), fp32 out",
+                 .control => "control: MXFP8 fp32-out half tiles at a 1.5x tensor scale posing as the 64-column tile",
+             },
+@@ -81,6 +101,7 @@ pub const Half = struct {
+     kind: Kind,
+     format: cuda.qmmf.Out = .bf16,
+     fused: bool = false,
++    control_fp8g: bool = false, // with kind == .control: pose as the FP8G path, not the MXFP8 one
+     d: ?Dense = null,
+     weight: cuda.qmmf.Weight = undefined,
+     x: u64 = 0,
+@@ -94,13 +115,18 @@ pub const Half = struct {
+     }
+ 
+     pub fn kernel(self: *Half) g.Kernel {
+-        return .{ .spec = spec(self.kind, self.format, self.fused), .ctx = self, .vt = &vt, .control = if (self.kind == .control) .shapes else null };
++        return .{ .spec = spec(self.kind, self.format, self.fused, self.control_fp8g), .ctx = self, .vt = &vt, .control = if (self.kind == .control) .shapes else null };
+     }
+ 
+     const vt = g.hooks(Half);
+ 
+     fn mode(self: *const Half) cuda.qmmf.Mode {
+-        return if (self.kind == .bf16) .bf16 else .mxfp8;
++        if (self.kind == .control and self.control_fp8g) return .fp8g;
++        return switch (self.kind) {
++            .fp8g => .fp8g,
++            .bf16 => .bf16,
++            .mxfp8, .control => .mxfp8,
++        };
+     }
+ 
+     fn width(self: *const Half) usize {
+@@ -113,6 +139,7 @@ pub const Half = struct {
+         self.rig.reset();
+         self.part = 0;
+         if (shape.rows == 0 or shape.rows > @as(usize, if (self.fused) 64 else 16) or shape.n == 0 or shape.k == 0 or shape.k % 64 != 0) return false;
++        if (self.kind == .fp8g and !self.fused) return false; // FP8G has no half tile: fused entries only
+         const a = self.rig.gpu.gpa;
+         const d = try Dense.init(a, shape, 1);
+         self.d = d;
+@@ -137,6 +164,34 @@ pub const Half = struct {
+             defer a.free(tiled);
+             cuda.qmmf.packBf16(tiled, w, n, k);
+             self.weight = cuda.modelopt.bf16Weight(try self.rig.input(std.mem.sliceAsBytes(tiled)), n, k);
++        } else if (self.mode() == .fp8g) {
++            // block-FP8: e4m3 codes, one fp32 scale per 128 x 128 block, packed as fp8.zig does. The shapes gate
++            // steps k by 64, so a partial last block is a whole block (fp8.packScales' kb): k / 128 would leave k = 64
++            // no scales at all and index past them.
++            const kb = (k + 127) / 128;
++            const codes = try a.alloc(u8, n * k);
++            defer a.free(codes);
++            const inv = try a.alloc(f32, ((n + 127) / 128) * kb);
++            defer a.free(inv);
++            for (inv) |*v| v.* = if (fill == .stress) 1 else std.math.ldexp(@as(f32, 1), @as(i32, random.uintLessThan(u8, 8)) - 4);
++            for (0..n) |j| for (0..k) |i| {
++                codes[j * k + i] = if (fill == .stress) 0x38 + random.uintLessThan(u8, 24) else random.uintLessThan(u8, 0x7f);
++                if (fill != .stress and random.boolean()) codes[j * k + i] |= 0x80;
++            };
++            if (fill == .stress) for (0..n) |j| for (k / 2..k) |i| {
++                codes[j * k + i] = codes[j * k + i - k / 2] | 0x80;
++            };
++            for (0..n) |j| for (0..k) |i| {
++                d.w[j * k + i] = core.quant.fp8.e4m3(codes[j * k + i]) * inv[(j / 128) * kb + i / 128];
++            };
++            const npad = cuda.fp8.padded(n);
++            const tiled_codes = try a.alloc(u8, npad * k);
++            defer a.free(tiled_codes);
++            const packed_scales = try a.alloc(f32, npad * k / 64);
++            defer a.free(packed_scales);
++            cuda.fp8.packCodes(tiled_codes, codes, n, k);
++            cuda.fp8.packScales(packed_scales, inv, n, k);
++            self.weight = cuda.fp8.weight(try self.rig.input(tiled_codes), try self.rig.input(std.mem.sliceAsBytes(packed_scales)), n, k);
+         } else {
+             const codes = try a.alloc(u8, n * k);
+             defer a.free(codes);
+diff --git a/zig/tests/cuda/contract_tests.zig b/zig/tests/cuda/contract_tests.zig
+index dc39ecb4a..52d3f83cc 100644
+--- a/zig/tests/cuda/contract_tests.zig
++++ b/zig/tests/cuda/contract_tests.zig
+@@ -249,10 +249,25 @@ fn registered(gpu: check.Gpu, opt: @import("contract_shard.zig").Options, t0: *i
+     defer for (&mx) |*m| m.deinit();
+     for (&mx) |*m| try kernels.append(a, m.kernel());
+     var half_lane = lane;
+-    var halves: [12]half_k.Half = undefined; // half tiles, then the same kinds and formats on the fused split-K form
+-    for (std.enums.values(half_k.Kind), 0..) |kind, i| for ([_]cuda.qmmf.Out{ .bf16, .f32 }, 0..) |format, j| for (0..2) |f| {
+-        halves[f * 6 + i * 2 + j] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &half_lane, .kind = kind, .format = format, .fused = f == 1 };
++    // half tiles (MXFP8, BF16 and the control; FP8G has none), then the fused split-K form, which FP8G joins
++    const half_kinds = [_]half_k.Kind{ .mxfp8, .bf16, .control };
++    const fused_kinds = [_]half_k.Kind{ .mxfp8, .fp8g, .bf16, .control };
++    // plus the FP8G path's own control, posing its 1.5x scale as the cluster kernel
++    var halves: [(half_kinds.len + fused_kinds.len + 1) * 2]half_k.Half = undefined;
++    var hi: usize = 0;
++    for (half_kinds) |kind| for ([_]cuda.qmmf.Out{ .bf16, .f32 }) |format| {
++        halves[hi] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &half_lane, .kind = kind, .format = format };
++        hi += 1;
+     };
++    for (fused_kinds) |kind| for ([_]cuda.qmmf.Out{ .bf16, .f32 }) |format| {
++        halves[hi] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &half_lane, .kind = kind, .format = format, .fused = true };
++        hi += 1;
++    };
++    for ([_]cuda.qmmf.Out{ .bf16, .f32 }) |format| {
++        halves[hi] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &half_lane, .kind = .control, .format = format, .fused = true, .control_fp8g = true };
++        hi += 1;
++    }
++    std.debug.assert(hi == halves.len);
+     defer for (&halves) |*h| h.deinit();
+     for (&halves) |*h| try kernels.append(a, h.kernel());
+     // the block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES): both tiles, both formats, and a planted control each
+diff --git a/zig/tests/cuda/qmmf_fused_split_host.zig b/zig/tests/cuda/qmmf_fused_split_host.zig
+index c6ff74dde..fe9d16a49 100644
+--- a/zig/tests/cuda/qmmf_fused_split_host.zig
++++ b/zig/tests/cuda/qmmf_fused_split_host.zig
+@@ -32,6 +32,7 @@ test "fused split isolation: enabling one lane leaves another lane's actual disp
+     const small: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(20) };
+     const wide: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(21) };
+     const small_fp4: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(22) };
++    const small_fp8g: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(23) };
+     var other: qmmf.Lane = .{
+         .mod = undefined,
+         .fns = @splat(@splat(base)),
+@@ -41,13 +42,14 @@ test "fused split isolation: enabling one lane leaves another lane's actual disp
+         .half_below = 0,
+         .fuse_s = @splat(@splat(@splat(small))),
+         .fuse_s_fp4 = @splat(@splat(small_fp4)),
++        .fuse_s_fp8g = @splat(@splat(small_fp8g)),
+         .clusters = true,
+     };
+     for (&other.fns) |*set| set[6] = wide;
+     for (&other.f32_fns) |*set| set[6] = wide;
+     var flash = other;
+     const stream: cuda.Stream = .{ .d = &d, .handle = null };
+-    for ([_]qmmf.Mode{ .fp4, .mxfp8, .bf16 }) |mode| for ([_]qmmf.Out{ .bf16, .f32 }) |out| {
++    for ([_]qmmf.Mode{ .fp4, .mxfp8, .fp8g, .bf16 }) |mode| for ([_]qmmf.Out{ .bf16, .f32 }) |out| {
+         for ([_]usize{ 1, 17, 33 }) |rows| for ([_]u32{ 2047, 2048, 2560 }) |n| for ([_]bool{ false, true }) |pdl| {
+             other.pdl = pdl;
+             flash.pdl = pdl;
+@@ -61,7 +63,7 @@ test "fused split isolation: enabling one lane leaves another lane's actual disp
+             if (n < 2048) {
+                 try std.testing.expectEqual(before, Seen.last);
+             } else {
+-                const want_id: usize = if (rows > 32) 21 else if (mode == .fp4) 22 else 20;
++                const want_id: usize = if (rows > 32) 21 else if (mode == .fp4) 22 else if (mode == .fp8g) 23 else 20;
+                 try std.testing.expectEqual(Seen.Dispatch{ .id = want_id, .grid_z = 1, .pdl = pdl, .slices = 4 }, Seen.last);
+             }
+             try other.matmulOut(stream, 0, w.k, rows, w, 0, out, 0);

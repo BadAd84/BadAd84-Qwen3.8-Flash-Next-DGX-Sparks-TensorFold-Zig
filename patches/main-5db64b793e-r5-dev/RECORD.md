@@ -98,3 +98,27 @@ The `kernel-contract-limits` audit on the checkpoint image (`fb9378a5`, nvcc 13.
 - **Gate labels (Senior note 3):** `test-server-security` is the 76-test step; `test-server-cpu` is the ~2.7k-test sharded suite (8 shards, `--tf-shard=i/8`). The OTS-1388 gate lines in the checkpoint record had the two names swapped.
 - **For the future upstream text (Senior note 2):** fix 2 (`awaitInput` checks `shed.due(0)` before its first `poll`) sheds before `poll`, so a request already buffered when `closing` is set gets a reset, not an answer.
 - Gates (forge, zig 0.17.0, `-Dfixed-cpu`): `apply.sh --check` on pristine `5db64b793e9f` (47 apply); `SHA256SUMS` ok; `check-patch-reverts.py` 47 patches, 196 findings, 196 allowed, 0 open, 0 stale (7 new `0063` rows); `check-patch-packages.sh` clean; `zig fmt --check` on the 8 touched `.zig` files, 0 diffs; `test-server-idle-stop-host` 52/52, plus 10 direct reruns of the test binary, all exit 0; `test-server-security` 76/76; `test-server-cpu` 8 shards run one at a time (2784 tests in all): all passed except `ollama_e2e_test` "GET /api/show with a body drops it once" in shard 3, which failed once and passed on 3 reruns of that shard (unrelated to the stop path; it failed in several shards when the 8 ran in parallel under `-j1`, which does not serialize them).
+
+## OTS-730 (2026-12-12): 0064 FP8G joins the fused split-K form (`TF_FLASHNEXT_FUSED_SPLIT`)
+
+- **What it does:** `TF_FLASHNEXT_FUSED_SPLIT=1` also runs block-FP8 (`Mode.fp8g`) split-K cluster calls of 2,048 or
+  more output columns on the fused form, the way upstream #5263 added FP4: a separate `fuse_s_fp8g`
+  (`qmmf_quant.loadFuseFp8g`, the four `FUSE_DECODE(FP8G, 16|32, bf16|fp32)` instances) beside `fuse_s_fp4`.
+  `fuse_s` and its `halfModeIndex` indexing, the `fuse_s_fp4`/`fp4_wide` admission, and 0041/0057's prompt-tile
+  branches are untouched. `matmulOut` admits `hm != null or fp4 or fp8g`; `stridedForm` refuses a fused-split FP8G call
+  (no strided entry), as it does MXFP8/BF16's. With the switch off (`fuse_split_n == 0`) every dispatch is the base's.
+- **Source:** the b25 package `upstream/tensorfold-qmmf-fp8g-fix-b25/0001` on `feat/ots730-fp8g-fix-b25` @
+  `534cea45c2b650f4f16d9f6fd7e605152aa6922b` (OTS-730). Re-cut by hand for this base (that cut re-indexed `fuse_s` by
+  a `fuseIndex`, which predates #5263's FP4 fused path); we wrote the text, nothing copied. Carried as cut: the
+  `lane_fused_records.zig` FP8G rows (seven-int symbols), `contract_lane_half.zig`'s FP8G kind and FP8G control with
+  the `(k + 127) / 128` block-scale fixture fix (`056a6b04`), and `contract_tests.zig`'s four-kind registration.
+  `qmmf_fused_split_host.zig` covers FP8G (handle 23). The b25 package's 0002 (FP8G prompt tiles) is retired, not carried.
+- **Arm A exactness (forge, nvcc 13.3, `sm_121a`, `-O3`):** `qmmf.cu` from the 47-patch tree `f72c9faa` and from this
+  tree: all **190** base functions have byte-identical SASS (addresses stripped) and identical `-res-usage`; 4 new
+  functions (FP8G fused 16/32 x bf16/fp32, 62/79 registers, equal to the records' sm_121 column).
+- **Receipts (earned on the b25 composition, not this one):** OTS-765 (spark6, 12 boots an arm, B = switch +
+  0002's tiles) and OTS-817 (C = this switch alone, 7 boots an arm): engagement proven (FP8G FUSE=1 launches 57,024 on
+  the arm, 0 on A), goldens 6/6 and 0 of 84 reply slots differ, decode faster on every cell, C=6/C=8 code +1.7% beyond
+  A's band, nothing slower. `kernel-contract` passed all four gates for both FP8G fused entries, and the 8 new records
+  were `record current`. `docs/receipts/OTS730/RESULT.md`. A 5db confirmation leg is owed before this joins `main`.
+- **Tree:** `apply.sh` on pristine `5db64b793e` gives `4bd615427aae7def45f82bc2d6716a676abea0a0` (48 patches).
