@@ -122,6 +122,6 @@ promoted in `dev.env`. 0002 retires: prefill null at 32k, unresolvable at 1k/8k 
 `main` serves the 5db package (OTS-488), not b25, so 0001 was re-cut there as `0064` (branch
 `agent/senior/ots730-join-5db`). The re-cut follows upstream #5263's FP4 pattern (`fuse_s_fp8g` beside `fuse_s_fp4`)
 rather than re-indexing `fuse_s`, so #5263's FP4 fused-split and 0041/0057's prompt tiles are untouched. Arm A on 5db:
-190/190 base `qmmf` functions SASS-identical at sm_121a. Tree `4bd61542`. The b25 receipts above do not carry over
+190/190 base `qmmf` functions SASS-identical at sm_121a. Tree `3e2b4c38`. The b25 receipts above do not carry over
 as-is (5 of 0001's 7 files differ on 5db); a confirmation leg on 5db (A = `main`, C = + 0064 with
 `TF_FLASHNEXT_FUSED_SPLIT=1`, 4 ABBA blocks, decode cells, cold 32k, goldens, nsys FUSE=1 census) gates the merge.

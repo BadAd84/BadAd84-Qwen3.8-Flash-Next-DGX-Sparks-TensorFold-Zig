@@ -112,7 +112,8 @@ The `kernel-contract-limits` audit on the checkpoint image (`fb9378a5`, nvcc 13.
   a `fuseIndex`, which predates #5263's FP4 fused path); we wrote the text, nothing copied. Carried as cut: the
   `lane_fused_records.zig` FP8G rows (seven-int symbols), `contract_lane_half.zig`'s FP8G kind and FP8G control with
   the `(k + 127) / 128` block-scale fixture fix (`056a6b04`), and `contract_tests.zig`'s four-kind registration.
-  `qmmf_fused_split_host.zig` covers FP8G (handle 23). The b25 package's 0002 (FP8G prompt tiles) is retired, not carried.
+  `qmmf_fused_split_host.zig` covers FP8G (handle 23). `gradient-serving.tsv` re-pins `qmmf.cu` and `qmmf.zig` with
+  a note each (`test-gradient-serving`). The b25 package's 0002 (FP8G prompt tiles) is retired, not carried.
 - **Arm A exactness (forge, nvcc 13.3, `sm_121a`, `-O3`):** `qmmf.cu` from the 47-patch tree `f72c9faa` and from this
   tree: all **190** base functions have byte-identical SASS (addresses stripped) and identical `-res-usage`; 4 new
   functions (FP8G fused 16/32 x bf16/fp32, 62/79 registers, equal to the records' sm_121 column).
@@ -121,4 +122,16 @@ The `kernel-contract-limits` audit on the checkpoint image (`fb9378a5`, nvcc 13.
   the arm, 0 on A), goldens 6/6 and 0 of 84 reply slots differ, decode faster on every cell, C=6/C=8 code +1.7% beyond
   A's band, nothing slower. `kernel-contract` passed all four gates for both FP8G fused entries, and the 8 new records
   were `record current`. `docs/receipts/OTS730/RESULT.md`. A 5db confirmation leg is owed before this joins `main`.
-- **Tree:** `apply.sh` on pristine `5db64b793e` gives `4bd615427aae7def45f82bc2d6716a676abea0a0` (48 patches).
+- **Tree:** `apply.sh` on pristine `5db64b793e` gives `3e2b4c388c937ecbb8427511bd5d778fb59b17ee` (48 patches).
+- **Gates on `3e2b4c38`** (forge-build offloaded to unraid, zig 0.17.0, `-Dfixed-cpu`, `TMPDIR` and zig caches under
+  scratch): `test-cuda-host check-native-cuda-host compile-cuda-tests test-kernel-contract test-gradient-serving`
+  rc 1, `837/843 steps succeeded (3 failed)`. `check-native-cuda-host`, `compile-cuda-tests` and `test-kernel-contract`
+  pass. The 3 failures all reproduce on the 47-patch base `f72c9faa` without 0064, so they are not this patch's:
+  `tools/test_flashnext_pdl.py` (`flashnext_hc.cu`) and `contract_q35_launch_args_host` (`qmmf.zig: unknown attributed
+  launch handle f (l.pdl)`, `matmulInto`'s launch, unchanged by 0064) fail in the base's own `test-cuda-host` run
+  (`762/766`, rc 1); `test-gradient-serving` stops on `zig/src/families/flashnext/cuda_prompt.zig`, whose pin is stale on
+  the base too (OTS-1227 changed 0018's bytes without re-pinning). 0064's two pins match. `apply.sh` (48 apply),
+  `SHA256SUMS`, `check-patch-reverts.py` (48 patches, 200 findings, 200 allowed, 0 open, 0 stale),
+  `check-patch-packages.sh` CLEAN, `check-python.sh` CLEAN, `check-env-coverage.py` (266 set, 0 missing),
+  `check-register-evidence.py` 0, `check-dev-env.py` 0, `check-knob-cites.py` 0, `check-launcher-sync.py` 0 drifted,
+  `check-launcher-contract.py` 0, `check-receipt-index.py` 0.
