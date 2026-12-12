@@ -25,9 +25,10 @@ case $1 in
   inspect)
     if [[ $2 == -f ]]; then fmt=$3 name=$4; else fmt="" name=$2; fi
     line=$(awk -v n="$name" '$1 == n' "$db"); [[ -n $line ]] || exit 1
-    read -r _ st img <<<"$line"
+    read -r _ st img cmd <<<"$line"
     case $fmt in
       "") echo "[{}]" ;;
+      *Config.Image*Entrypoint*) echo "$img|null [\"${cmd:-none}\"]" ;;
       *"json .State"*) echo "{\"Status\":\"$st\"}" ;;
       *Status*Image*) echo "$st $img" ;;
       *Status*) echo "$st" ;;
@@ -35,6 +36,8 @@ case $1 in
     esac ;;
   ps)
     if [[ $2 == -a ]]; then awk '{print $1}' "$db"; else awk '$2 == "running" {print $1}' "$db"; fi ;;
+  stop)
+    echo "stop $2" >> "$HOME/.fake/stops"; sed -i "s/^\($2\) [a-z]*/\1 exited/" "$db" ;;
   logs)
     since=""; prev=""; for a in "$@"; do [[ $prev == --since ]] && since=$a; prev=$a; done
     if [[ " $* " == *" -f "* ]]; then awk -v s="$since" 's == "" || $1 >= s' "$HOME/.fake/log" 2>/dev/null; exec sleep 600; fi
@@ -92,6 +95,7 @@ IGNORE_RE='^(samplers|pwcap)\$'
 SCRIPT_RE='\.launch-[0-9TZ]+-[0-9]+\.sh'
 RECIPE_RE='(^|/)(start|stop)\.sh( |$)'
 RECIPE_DIRS="recipe"
+STOP_STRAYS=1
 EOF
   for l in "$@"; do echo "$l" >> "$T/test.conf"; done
 }
@@ -351,6 +355,28 @@ grep -q "ALERT MemAvailable 3072 MiB < 4 GiB" "$H0/mock-logs/ALERTS.log" 2>/dev/
 ( exec env HOME="$H0" ROW_S=2 SAMPLE_S=1 PROC_MEMINFO="$T/meminfo" setsid bash "$HERE/serve-evidence.sh" "$T/test.conf" 0 ) > "$T/ev.log" 2>&1 &
 p=$!; sleep 2.5; kill -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
 [[ $(grep -c 'prompt cache' "$rl") == 3 && $(grep -c 'POST' "$rl") == 1 ]] && ok "E4 re-attach from .since adds no duplicate lines" || bad "E4 duplicates: $(wc -l < "$rl") lines"
+
+# ---- OTS-1458: stray-container guard ---------------------------------------------------------------------------------
+nstops() { [[ -s "$H0/.fake/stops" ]] && wc -l < "$H0/.fake/stops" || echo 0; }
+stray_expect() { # case, want stops, log pattern
+  local n; n=$(nstops)
+  if [[ "$n" == "$2" ]] && grep -qE "$3" "$T/sup.log"; then ok "$1 (stops=$n; log: $(grep -oE "$3" "$T/sup.log" | head -1))"
+  else bad "$1 (stops=$n, want $2; log pattern '$3')"; sed 's/^/    /' "$T/sup.log" | tail -8; fi
+}
+reset; setc head "srv running prod:img" "stagebuild running nvcc:13.3 nvcc-build"; touch "$T/health_ok"; run_sup 6
+stray_expect "S1 serve up on production image, no window marker, a build container -> stopped" 1 "ALERT stray container stagebuild \(image nvcc:13.3\)"
+grep -q "stopped stray container name=stagebuild image=nvcc:13.3 cmd=null \[\"nvcc-build\"\]" "$H0/mock-logs/stray-containers.log" 2>/dev/null &&
+  grep -q '^srv running' "$H0/.fake/containers" && [[ $(nrest) == 0 ]] && ok "S1b name, image and command logged; production still running; no restart" || { bad "S1b log/production"; cat "$H0/mock-logs/stray-containers.log" 2>/dev/null; cat "$H0/.fake/containers"; }
+reset; setc head "srv running prod:img" "window-bench running bench:1"; touch "$T/health_ok"
+mkdir -p "$H0/poolreceipts"; touch "$H0/poolreceipts/ARMED"; run_sup 6
+stray_expect "S2 same container but ~/poolreceipts/ARMED -> never stopped" 0 "paused: poolreceipts/ARMED"
+reset; setc head "srv running prod:img" "window-bench running bench:1"; touch "$T/health_ok"; hold_lock mock-window-driver "$H0/work/gpu.lock"; run_sup 6
+stray_expect "S3 same container but a window holds gpu.lock -> never stopped" 0 "paused: lock held"
+reset; setc head "srv running prod:img" "window-bench running bench:1"; touch "$T/health_ok"
+cp /bin/sleep "$T/drv"; ( cd "$T" && exec -a "bash ./w.launch-20261212T000000Z-1.sh" sleep 600 ) & echo $! >> "$T/pids"; sleep 0.3; run_sup 6
+stray_expect "S4 same container but a launcher-started driver runs -> never stopped" 0 "paused: window or recipe script running"
+reset; setc head "srv exited prod:img" "stagebuild running nvcc:13.3 nvcc-build"; run_sup 6
+stray_expect "S5 serve DOWN with a stray container -> old pause, nothing stopped" 0 "paused: other container running"
 
 echo; echo "$pass passed, $fail failed"
 (( fail == 0 ))

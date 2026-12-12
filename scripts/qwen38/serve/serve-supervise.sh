@@ -29,6 +29,14 @@
 #   - every rank's container is gone (a deliberate stop)
 # A serve that runs but does not answer HEALTH_URL is NOT restarted (a long prompt saturating it looks the same); no
 # answer for HUNG_ALERT_S (600) raises an alert only.
+# OPTIONAL stray-container guard (STOP_STRAYS=1 in the config; qwen38*.conf only, OTS-1458): when the serve RUNS the
+# production image and nothing at all marks a window (no ARMED, no held HOLD_LOCKS lock, no window/recipe script, no
+# parked serve, past the boot hold) but another container runs, that is a build or bench started by hand beside
+# production (OTS-790: `ssh spark6 docker run ...` for a STAGING build, which held ~5 GB more host memory than the
+# old serve and took production down at the 2026-12-12 10:08Z reboot). The same stray list is seen on CONFIRM ticks in a
+# row, the facts are gathered again, and only then each stray is `docker stop`ped (never rm), its name, image and
+# command logged to $LOGDIR/stray-containers.log and an ALERT raised. A container a real window starts always
+# comes with ARMED, the lock or its driver script first, so the pause above wins and it is never touched.
 # Usage: serve-supervise.sh <config>          DRY_RUN=1: decides as above but only logs what it would do
 # Env overrides: TICK, CONFIRM, MAX_RESTARTS, WINDOW_S, BACKOFF_S, HUNG_ALERT_S, BOOT_HOLD_S. See
 # docs/notes/serve-supervision-glm-qwen-2026-12.md.
@@ -124,8 +132,29 @@ snapshot() { # dir
   curl -s -m 5 "$HEALTH_URL" > "$d/health.json" 2>&1
 }
 
+# Stop every stray container, after one more look at every rank: still serving the production image and still no
+# window marker, no script, no lock, and the same stray list. DRY_RUN only logs.
+stop_strays() {
+  local r f names n info img cmd at
+  for r in "${!strays[@]}"; do
+    f=$(gather "$r"); at="rank $r (${RANK_HOSTS[$r]:-$(hostname)})"
+    if [[ "$(fact "$f" state)" != running || "$(fact "$f" image)" != "$PROD_IMAGE" || "$(fact "$f" armed)" != 0 || "$(fact "$f" lockheld)" != - \
+          || "$(fact "$f" scripts)" != - || "$(fact "$f" parked)" != - || "$(fact "$f" others)" != "${strays[r]}" ]]; then
+      say "stray stop on $at called off: the facts changed on the re-check"; continue
+    fi
+    names=${strays[r]}
+    for n in ${names//,/ }; do
+      info=$(on_rank "$r" "docker inspect -f '{{.Config.Image}}|{{json .Config.Entrypoint}} {{json .Config.Cmd}}' $n" 2>&1 | head -c 600)
+      img=${info%%|*}; cmd=${info#*|}
+      echo "$(utc) $(hostname) $at stopped stray container name=$n image=$img cmd=$cmd" >> "$LOGDIR/stray-containers.log"
+      alert "stray container $n (image $img) beside the running $NAME serve on $at: ${DRY_RUN:+DRY_RUN, would }stop it; details in $LOGDIR/stray-containers.log"
+      [[ -n "${DRY_RUN:-}" ]] || on_rank "$r" "docker stop $n" > /dev/null 2>&1
+    done
+  done
+}
+
 restarts=()      # epoch seconds of the restarts within WINDOW_S
-bad=0 gave_up=0 last_note="" hung_since=0 hung_alerted=0
+stray_n=0 stray_seen="" bad=0 gave_up=0 last_note="" hung_since=0 hung_alerted=0
 say "supervising $NAME ($C) on ${#RANK_HOSTS[@]} rank(s): ${RANK_HOSTS[*]:-here}; tick ${TICK}s, confirm ${CONFIRM}, max $MAX_RESTARTS restarts in ${WINDOW_S}s${DRY_RUN:+ (DRY_RUN)}"
 trap 'say "stopping"; exit 0' TERM INT
 note() { [[ "$1" == "$last_note" ]] || { say "$1"; status "$1"; last_note=$1; }; }
@@ -136,7 +165,7 @@ while :; do
   [[ -e "$LOGDIR/SUPERVISE-OFF" ]] && why="SUPERVISE-OFF present"
   [[ -z "$why" && -e "$LOGDIR/AGENT-ARCHIVED" ]] && why="pool agent archived ($(head -c 80 "$LOGDIR/AGENT-ARCHIVED"))"
   [[ -z "$why" && -z "$PROD_IMAGE" ]] && why="cannot read production's image (prod_image in $CONF)"
-  states=() unknown=0
+  states=() unknown=0 strays=()
   if [[ -z "$why" ]]; then
     for r in "${!RANK_HOSTS[@]}"; do
       f=$(gather "$r"); s=$(fact "$f" state); states[r]=$s
@@ -144,14 +173,25 @@ while :; do
       at="rank $r (${RANK_HOSTS[$r]:-$(hostname)})"
       [[ "$(fact "$f" armed)" == 1 ]] && { why="poolreceipts/ARMED on $at"; break; }
       [[ "$(fact "$f" lockheld)" != - ]] && { why="lock held on $at: $(fact "$f" lockheld)"; break; }
-      [[ "$(fact "$f" others)" != - ]] && { why="other container running on $at: $(fact "$f" others)"; break; }
+      if [[ "$(fact "$f" others)" != - ]]; then
+        if [[ "${STOP_STRAYS:-0}" == 1 && "$s" == running ]]; then strays[r]=$(fact "$f" others)   # judged below, with the rest of the facts
+        else why="other container running on $at: $(fact "$f" others)"; break; fi
+      fi
       [[ "$(fact "$f" parked)" != - ]] && { why="parked serve on $at: $(fact "$f" parked)"; break; }
       [[ "$s" != missing && "$(fact "$f" image)" != "$PROD_IMAGE" ]] && { why="$C on $at runs $(fact "$f" image), not production's $PROD_IMAGE"; break; }
       [[ "$(fact "$f" scripts)" != - ]] && { why="window or recipe script running on $at: $(fact "$f" scripts)"; break; }
       (( $(fact "$f" uptime) < BOOT_HOLD_S )) && { why="$at booted $(fact "$f" uptime)s ago (hold ${BOOT_HOLD_S}s)"; break; }
     done
   fi
-  if [[ -n "$why" ]]; then note "paused: $why"; bad=0; hung_since=0; continue; fi
+  if [[ -n "$why" ]]; then note "paused: $why"; bad=0; hung_since=0; stray_n=0; stray_seen=""; continue; fi
+  if (( ${#strays[@]} )); then
+    stray_now=$(declare -p strays)
+    if [[ "$stray_now" == "$stray_seen" ]]; then ((stray_n++)); else stray_n=1 stray_seen=$stray_now; fi
+    note "stray container beside production: ${strays[*]} (seen $stray_n/$CONFIRM ticks)"
+    if (( stray_n >= CONFIRM )); then stop_strays; stray_n=0 stray_seen=""; fi
+    bad=0; continue
+  fi
+  stray_n=0 stray_seen=""
 
   # every rank's facts are in, and nothing holds the serve
   n_run=0 n_miss=0 n_dead=0
