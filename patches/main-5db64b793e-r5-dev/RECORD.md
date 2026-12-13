@@ -4,8 +4,8 @@ This is the OTS-488 unified resync candidate combining `origin/main` (`patches/m
 
 - **Repository:** `ashhart/TensorFold`
 - **Base:** `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (2026-12-09 23:51:50Z; includes `8ff4ed4f3` `NS(S)` shape wrapper, `#2763` `a0d87da4a1` Flash Next KV in display carveout, `#5738` `6a8c1742d9` KV-tier dedup, `#5704` `2f0fadfd81` single-slice + round profiler, and `#3218` `27fe30acaf` `TF_FLASHNEXT_MTP_WEIGHTS` with `bf16` -> `checkpoint` rename)
-- **Patch count:** 47 numbered `.patch` files (`0002`..`0063`)
-- **Result tree SHA:** `f72c9faa59786bdd023d08fa155ebee4992c9704` (OTS-1398: 0062 + 0063 ported onto this package; was `6c1544b6e382758d6ef42401170af8a54416c833`, 45 patches) (reproduced cleanly from pristine `5db64b793e9f` by `apply.sh`)
+- **Patch count:** 48 numbered `.patch` files (`0002`..`0064`)
+- **Result tree SHA:** `3742cf5eb4ee390360f7b7db2233276f258b8913` (OTS-1620: 0057's kernel-contract fp8-tiles registration on its own `loadPrompt`ed lane, on top of OTS-730's 0064; was `3e2b4c388c937ecbb8427511bd5d778fb59b17ee`, 0064 joined, header not bumped then; was `f72c9faa59786bdd023d08fa155ebee4992c9704`, OTS-1398: 0062 + 0063 ported onto this package; was `6c1544b6e382758d6ef42401170af8a54416c833`, 45 patches) (reproduced cleanly from pristine `5db64b793e9f` by `apply.sh`)
 - **Edited locally:** yes (re-seated via tree-level 3-way merge with `-X ignore-all-space`, adapted new/ported Flash Next files to upstream `NS(S)` parameterization, extended `cuda_carve.zig` for fp8 KV compatibility, and folded host compile/test fixes into their owning patches)
 
 ## Unified patch map
@@ -135,3 +135,29 @@ The `kernel-contract-limits` audit on the checkpoint image (`fb9378a5`, nvcc 13.
   `check-patch-packages.sh` CLEAN, `check-python.sh` CLEAN, `check-env-coverage.py` (266 set, 0 missing),
   `check-register-evidence.py` 0, `check-dev-env.py` 0, `check-knob-cites.py` 0, `check-launcher-sync.py` 0 drifted,
   `check-launcher-contract.py` 0, `check-receipt-index.py` 0.
+
+## OTS-1620 (2026-12-13): 0057's kernel-contract fp8-tiles registration runs on its own prompted lane
+
+The full `tf-cuda-test kernel-contract` suite registered `contract_qmmf_fp8_tiles` on `&half_lane` — a copy of
+`lane` that never ran `loadPrompt` — and never set `cuda.qmmf.fp8_prompt_tiles`. On every sm_12x box all 16
+block-FP8 prompt rows died at `PromptTileNotLoaded`, both planted controls reported `CONTROL MISSED` (they
+error at the same site, so they prove nothing), and `kernel-contract` exited rc=1 on a correct tree. Found by
+OTS-1508 attempt 2 on spark6 (tree `3e2b4c388c937ecbb8427511bd5d778fb59b17ee`, raw log sha256
+`757eecf1235fc7eab1b623238b112cfacdfb79d9a784cdca2dbea0d4c0f04892`); the standalone `tf-cuda-test fp8-tiles`
+run does both things, which is why 0057 qualified there and not in the suite. Not caused by 0064.
+
+- 0057's `contract_tests.zig` registration now builds its own `fp8_lane = lane` and runs `loadPrompt` on it
+  (the loader refuses non-sm_12x capabilities itself, and `Registrations.append` registers nothing there
+  either); `half_lane` keeps serving the `halves` array untouched.
+- `contract_qmmf_fp8_tiles.zig`'s `Product.prepare`/`Product.run` set `cuda.qmmf.fp8_prompt_tiles = true` for
+  the product's own calls with save/restore (mirroring `replaced`, which pins it off for the stock side), so
+  no other registration in the shared suite process sees the flag; a suite-wide setting was rejected because
+  `matmulOut` silently falls back to the stock kernel when the flag is on but the lane has no tiles, which
+  would turn any other fp8g-weighted registration's comparison into a vacuous stock-vs-stock match.
+- The comment line 0064's `contract_tests.zig` hunk ends on is kept byte-identical, so 0064 applies unchanged on
+  top of the fixed 0057. Rebased onto `main` `5237366332` (0064 landed): 48 patches give `3742cf5e`, whose `zig/`
+  differs from `3e2b4c38` only by the two hunks above.
+- GPU receipt (spark6 GB10, OTS-1508 attempt-5 window, 2026-12-14T04:00:58Z, runner built from `cd0eabf0`, sha256
+  `32877442e5ace90a39cd3badb467ff959b60865955379c0607aaea20823a4b53`): `kernel-contract "block FP8 prompt"` rc 0,
+  `SUMMARY 4 kernels: 4 pass gates 1-4, 0 fail, 0 known findings; 2 controls: 2 red as planted, 0 missed`, raw
+  log sha256 `7b9667e9fc69253e6e8f0695429d80cf3a708a3e7cb10b5c4a4e354de59d97ac`. Red side: OTS-1508 attempt 2.

@@ -1,5 +1,5 @@
 diff --git a/zig/build/qmmf_prompt_host.zig b/zig/build/qmmf_prompt_host.zig
-index 20feb9cf7..8cae69d4c 100644
+index 20feb9cf..8cae69d4 100644
 --- a/zig/build/qmmf_prompt_host.zig
 +++ b/zig/build/qmmf_prompt_host.zig
 @@ -54,4 +54,12 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, core: *std.Build.Module, st
@@ -16,7 +16,7 @@ index 20feb9cf7..8cae69d4c 100644
 +    step.dependOn(&fp8_tiles_contract.step);
  }
 diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
-index fe9440148..336daa12b 100644
+index fe944014..336daa12 100644
 --- a/zig/kernels/cuda/qmmf.cu
 +++ b/zig/kernels/cuda/qmmf.cu
 @@ -560,6 +560,25 @@ BF16_PROMPT_N64(false)
@@ -46,7 +46,7 @@ index fe9440148..336daa12b 100644
  struct PromptK32Tile {
      static constexpr int THREADS = 256, MT = 4, NT = 4;
 diff --git a/zig/kernels/cuda/qmmf_body.cuh b/zig/kernels/cuda/qmmf_body.cuh
-index 812be9d26..b2921950c 100644
+index 812be9d2..b2921950 100644
 --- a/zig/kernels/cuda/qmmf_body.cuh
 +++ b/zig/kernels/cuda/qmmf_body.cuh
 @@ -8,7 +8,8 @@
@@ -68,7 +68,7 @@ index 812be9d26..b2921950c 100644
              constexpr int SCALE_TILE = (MODE == FP4 || MODE == FP8G) ? 64 * 4 : 64 * 2;
              for (int c = tid; c < T::S / 16; c += T::THREADS) {
 diff --git a/zig/src/core/contract/measurements/pending_133.zig b/zig/src/core/contract/measurements/pending_133.zig
-index d2b9bf405..58610e48d 100644
+index d2b9bf40..58610e48 100644
 --- a/zig/src/core/contract/measurements/pending_133.zig
 +++ b/zig/src/core/contract/measurements/pending_133.zig
 @@ -163,4 +163,12 @@ pub const records = [_]Override{
@@ -85,7 +85,7 @@ index d2b9bf405..58610e48d 100644
 +    .{ .name = "qmmf FP8G prompt fused two-stage fp32", .usage = .{ .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 0, .static = 0, .bound = 0 }, .{ .regs = 155, .static = 0, .bound = 128 }, .{ .regs = 155, .static = 0, .bound = 128 } } },
  };
 diff --git a/zig/src/core/contract/qmmf_prompt_records.zig b/zig/src/core/contract/qmmf_prompt_records.zig
-index 622e55eb1..04492e959 100644
+index 622e55eb..04492e95 100644
 --- a/zig/src/core/contract/qmmf_prompt_records.zig
 +++ b/zig/src/core/contract/qmmf_prompt_records.zig
 @@ -49,9 +49,39 @@ fn mxRecord(comptime name: []const u8, comptime symbol: []const u8, comptime dyn
@@ -171,7 +171,7 @@ index 622e55eb1..04492e959 100644
 +    try std.testing.expectEqual(@as(u32, 128), records[12].launch.threads);
  }
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index a122a180f..c823e5d6b 100644
+index a122a180..c823e5d6 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -211,6 +211,49 @@ pub fn promptKsSymbol(comptime out: Out) [:0]const u8 {
@@ -439,7 +439,7 @@ index a122a180f..c823e5d6b 100644
      _ = @import("qmmf_many.zig");
      _ = @import("qmmf_quant.zig");
 diff --git a/zig/src/cuda/qmmf_prompt.zig b/zig/src/cuda/qmmf_prompt.zig
-index c3a9a7e01..a90e3f821 100644
+index c3a9a7e0..a90e3f82 100644
 --- a/zig/src/cuda/qmmf_prompt.zig
 +++ b/zig/src/cuda/qmmf_prompt.zig
 @@ -26,6 +26,18 @@ pub fn loadPrompt(l: *q.Lane, d: *const Driver) !void {
@@ -471,7 +471,7 @@ index c3a9a7e01..a90e3f821 100644
  }
  
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index a1f9bec79..0edac622d 100644
+index a1f9bec7..0edac622 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -77,6 +77,12 @@ pub fn promptGemm2() sys.environment.Error!bool {
@@ -488,7 +488,7 @@ index a1f9bec79..0edac622d 100644
  pub fn readoutFuse() sys.environment.Error!bool {
      return sys.environment.read(bool, "TF_FLASHNEXT_READOUT_FUSE", false);
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 6ed8487ee..40e28fced 100644
+index c5de4ab6..b85adaab 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -135,6 +135,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -501,7 +501,7 @@ index 6ed8487ee..40e28fced 100644
                  const chunk = try chunks.soloRows(busy, false);
                  const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 297862e21..1c76ac4ee 100644
+index 297862e2..1c76ac4e 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -153,6 +153,7 @@ const stock_rules = [_]Rule{
@@ -513,7 +513,7 @@ index 297862e21..1c76ac4ee 100644
      .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the decode rounds' piece)" },
      .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index c165b3603..e2c9c5c2b 100644
+index c165b360..e2c9c5c2 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
 @@ -613,6 +613,8 @@ pub const valid = [_]Case{
@@ -527,10 +527,10 @@ index c165b3603..e2c9c5c2b 100644
      .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "0", .n = 0 },
 diff --git a/zig/tests/cuda/contract_qmmf_fp8_tiles.zig b/zig/tests/cuda/contract_qmmf_fp8_tiles.zig
 new file mode 100644
-index 000000000..62507d7e5
+index 00000000..cbe71d79
 --- /dev/null
 +++ b/zig/tests/cuda/contract_qmmf_fp8_tiles.zig
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,380 @@
 +//! Block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES) against the stock 64x64 kernels: every byte equal.
 +//!
 +//! The two tiles are replacements, not approximations: a block reads two 64-column tiles of words and scales and
@@ -664,6 +664,12 @@ index 000000000..62507d7e5
 +    }
 +
 +    pub fn prepare(self: *Product, shape: c.Shape, fill: g.Fill, seed: u64) !bool {
++        // `takes` (fp8Prompt) and the served shapes' matmulOut read the setting: on for this product's own
++        // calls, the caller's value after — in the full kernel-contract suite the other registrations share
++        // this process and must not see it (mirrors `replaced`, which pins it off for the stock side).
++        const keep = cuda.qmmf.fp8_prompt_tiles;
++        cuda.qmmf.fp8_prompt_tiles = true;
++        defer cuda.qmmf.fp8_prompt_tiles = keep;
 +        if (self.d) |d| d.deinit();
 +        self.d = null;
 +        self.rig.reset();
@@ -747,6 +753,11 @@ index 000000000..62507d7e5
 +
 +    /// The tile's call. A planted control runs it at a 1.5x tensor scale; only here, never on the stock side.
 +    pub fn run(self: *Product) !void {
++        // the served shapes dispatch through matmulOut, which takes the tile only when the setting is on;
++        // the caller's value comes back after, so the rest of the suite keeps its own dispatches.
++        const keep = cuda.qmmf.fp8_prompt_tiles;
++        cuda.qmmf.fp8_prompt_tiles = true;
++        defer cuda.qmmf.fp8_prompt_tiles = keep;
 +        const shape = self.d.?.shape;
 +        var w = self.weight;
 +        if (self.control != null) w.scale = 1.5;
@@ -901,7 +912,7 @@ index 000000000..62507d7e5
 +    };
 +}
 diff --git a/zig/tests/cuda/contract_tests.zig b/zig/tests/cuda/contract_tests.zig
-index 44eb8c1be..dc39ecb4a 100644
+index 44eb8c1b..c29355ef 100644
 --- a/zig/tests/cuda/contract_tests.zig
 +++ b/zig/tests/cuda/contract_tests.zig
 @@ -19,6 +19,7 @@ const prefill_tile22_k = @import("contract_qmm_prefill_tile22.zig");
@@ -912,19 +923,24 @@ index 44eb8c1be..dc39ecb4a 100644
  const wide_k = @import("contract_projection_f32.zig");
  const rank_k = @import("contract_rank.zig");
  const writeback_k = @import("contract_flashnext_writeback.zig");
-@@ -254,6 +255,10 @@ fn registered(gpu: check.Gpu, opt: @import("contract_shard.zig").Options, t0: *i
+@@ -254,6 +255,15 @@ fn registered(gpu: check.Gpu, opt: @import("contract_shard.zig").Options, t0: *i
      };
      defer for (&halves) |*h| h.deinit();
      for (&halves) |*h| try kernels.append(a, h.kernel());
 +    // the block-FP8 prompt tiles (TF_FLASHNEXT_FP8_PROMPT_TILES): both tiles, both formats, and a planted control each
-+    var fp8_tiles = fp8_tiles_k.Registrations.init(gpu, s, &half_lane);
++    // on their own lane: loadPrompt fills fp8_wide/fp8_fused2 (it refuses non-sm_12x itself, and append registers
++    // nothing there either); the shared half_lane never loads the prompt, so passing it failed every row with
++    // PromptTileNotLoaded and left both controls missed (OTS-1508).
++    var fp8_lane = lane;
++    try fp8_lane.loadPrompt(gpu.d);
++    var fp8_tiles = fp8_tiles_k.Registrations.init(gpu, s, &fp8_lane);
 +    defer fp8_tiles.deinit();
 +    try fp8_tiles.append(cap, a, &kernels);
      var wide: [wide_k.modes.len * 2]wide_k.Product = undefined;
      for (wide_k.modes, 0..) |mode, i| {
          wide[i * 2] = .{ .rig = .{ .gpu = gpu, .s = s }, .lane = &lane, .mode = mode, .clusters = true };
 diff --git a/zig/tests/cuda/main.zig b/zig/tests/cuda/main.zig
-index b1dbef52a..c0e02ab80 100644
+index b1dbef52..c0e02ab8 100644
 --- a/zig/tests/cuda/main.zig
 +++ b/zig/tests/cuda/main.zig
 @@ -252,6 +252,7 @@ fn run(gpu: check.Gpu, cmd: []const u8, rest: []const [:0]const u8) !void {
@@ -936,7 +952,7 @@ index b1dbef52a..c0e02ab80 100644
      if (std.mem.eql(u8, cmd, "flashnext-hc")) return flashnext_hc_tests.run(gpu);
      if (std.mem.eql(u8, cmd, "flashnext-attn")) return flashnext_attn_tests.run(gpu);
 diff --git a/zig/tests/cuda/main_usage.zig b/zig/tests/cuda/main_usage.zig
-index c1fb05415..542204728 100644
+index c1fb0541..54220472 100644
 --- a/zig/tests/cuda/main_usage.zig
 +++ b/zig/tests/cuda/main_usage.zig
 @@ -35,6 +35,7 @@ pub const usage =
