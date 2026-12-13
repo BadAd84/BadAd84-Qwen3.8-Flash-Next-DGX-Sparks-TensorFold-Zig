@@ -125,3 +125,89 @@ rather than re-indexing `fuse_s`, so #5263's FP4 fused-split and 0041/0057's pro
 190/190 base `qmmf` functions SASS-identical at sm_121a. Tree `3e2b4c38`. The b25 receipts above do not carry over
 as-is (5 of 0001's 7 files differ on 5db); a confirmation leg on 5db (A = `main`, C = + 0064 with
 `TF_FLASHNEXT_FUSED_SPLIT=1`, 4 ABBA blocks, decode cells, cold 32k, goldens, nsys FUSE=1 census) gates the merge.
+
+## 5db confirmation, OTS-1508 attempt 2 (2026-12-13): FAIL at kernel-contract, no A/C measurement
+
+**Tested source:** `agent/senior/ots730-join-5db` @ `63fd1980cfac37d921b50dde4ff06a7604a9602b`.
+The 48-patch package on pristine `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` produced tree
+`3e2b4c388c937ecbb8427511bd5d778fb59b17ee`. One arm64/linux image served both intended arms:
+`tensorfold-qwen38:ots1508-3e2b4c38`, config id
+`sha256:ca3c671b1bfa0087c94ce45730bce1b4c211870d632132c76fd0d44b9878a009`.
+Its 71 ordered diff_ids hash to `8fd21a69157192587629686f17ae91fc471916402ff7ad2ed79b69b8a2617458`.
+The staged tar sha256 was `ea0525be400faebde5a20756a4d59c40b9665e656324ec7b8da7c3d04718c1d1`.
+The pre-load config-blob and post-load config/diff_ids gates both passed on spark6.
+
+Chain start was 12:48:33Z and the guarded window opened at 12:50:28Z. `tf-cuda-test kernel-contract`
+started at 12:50:40Z and finished at 15:07:26Z with rc 1. The driver stopped before the nsys template
+boots and all 16 measured boots, as required by the contract gate.
+
+### Raw contract result
+
+`out/step0/kernel-contract.log` sha256 `757eecf1235fc7eab1b623238b112cfacdfb79d9a784cdca2dbea0d4c0f04892`:
+
+```text
+SUMMARY 1578 kernels: 1574 pass gates 1-4, 4 fail, 18 known findings; 1083 controls: 1081 red as planted, 2 missed; 1241 limit problems
+FAIL kernel-contract: 4 gate failures, 2 controls missed, 1241 limit problems
+FAIL kernel-contract: TestFailed
+```
+
+The FP8G fused-split target itself passed: all eight FP8G gate rows passed, and both FP8G fused controls
+were red at shapes as planted. The generalized checker also found all eight BF16 and all eight MXFP8
+fused gates passing (`kinds=BF16,FP8G,MXFP8 fused_gates=24/24 fp8g_controls=2/2`).
+
+The abort came from the block-FP8 prompt-tile cases. Both tile forms and both output types failed every
+one of the four gates with `PromptTileNotLoaded` (16 gate rows total):
+
+| case | nonfinite | repeat | shapes | sums |
+|---|---|---|---|---|
+| wide 128x128, bf16 out | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` |
+| wide 128x128, fp32 out | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` |
+| fused, 2 stages, bf16 out | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` |
+| fused, 2 stages, fp32 out | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` | `PromptTileNotLoaded` |
+
+The two missed planted controls were therefore not unrelated global noise:
+
+```text
+CONTROL ERROR control: block FP8 prompt wide tile at a 1.5x tensor scale against the stock 64x64 kernel: PromptTileNotLoaded at shapes, so it proves nothing
+CONTROL MISSED control: block FP8 prompt wide tile at a 1.5x tensor scale against the stock 64x64 kernel: shapes did not go red
+CONTROL ERROR control: block FP8 prompt fused form at a 1.5x tensor scale against the stock 64x64 kernel: PromptTileNotLoaded at shapes, so it proves nothing
+CONTROL MISSED control: block FP8 prompt fused form at a 1.5x tensor scale against the stock 64x64 kernel: shapes did not go red
+```
+
+The checker correctly rejected the global control total (`1083 total, 1081 red, 2 missed`). Its `FAIL
+FP8G kernel-contract check failed` status label is broader than the raw defect: the FP8G fused gates
+passed, while the block-FP8 prompt tiles did not load. The earlier OTS-817 positive-control suite had
+1008 kernels and no `block FP8 prompt` rows, so it cannot waive these 5db failures.
+
+### Measurement cells
+
+No template or measured arm boot ran. There are no A/C env diffs, nsys censuses, per-arm goldens, decode
+replies, TTFT samples or performance estimates. Every pre-registered A/C cell is **NOT RUN**, not zero and
+not a measured regression:
+
+| cells | A | C |
+|---|---|---|
+| decode C=1/2/4/6/8, prose and code (10 cells) | NOT RUN | NOT RUN |
+| cold 32k TTFT, median of 3 | NOT RUN | NOT RUN |
+| per-arm golden 6/6 and 84 decode reply slots | NOT RUN | NOT RUN |
+| nsys engagement census | NOT RUN | NOT RUN |
+
+The post-restore scorer prints `VERDICT INCOMPLETE` because zero of 16 boots exists. That is the scorer's
+required incomplete-boot behavior, not a PASS or a performance result. The leg-level outcome is **FAIL at
+the kernel-contract gate**. `0064` must not merge on this evidence; the tile registration/loading failure
+needs Senior investigation before another A/C window.
+
+### Production and fleet restore
+
+Production was restored through `~/checkpoint-serve/start.sh` and then independently proved after the
+fleet returned: `checkpoint-2026-12-11`, image
+`sha256:a2de39b9ad74a5bf1e2ec3721117bfedf24540dbe4d94c3fc4b4d32581515180`, health 200,
+full env/argv identical to the pre-window capture, both supervisor units active and
+`watching: ranks running verdict=ok`, and restored production golden **6/6 identical** to the pre-window
+capture. `RESTORE-DONE` was written at 15:18:17Z and `window-guard.sh busy` returned free (rc 1).
+
+Router completion probes passed for `qwen3.8-local`, `glm5.3-local` and `ds4.1-local`; the ds cap was
+restored from 9 to 6. Junior was restored on `qwen3.8-local` at concurrency 4, Dispatcher at 2 and
+Sweeper at 1 on `qwen3.8-local`; DeepSeek stayed at 4. There were no Junior issues to reroute in this
+window. Per the EM's sequencing note, spark6 was left serving production rather than handed to another
+window.

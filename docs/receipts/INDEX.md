@@ -1030,7 +1030,7 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-597-evict-leg2/window.log` | `work/OTS-597-evict-leg2/window.log` | `aef5bf92592c5163` | (index only) |
 | `docs/receipts/OTS-738-parallel-sweep.md` | (authored here) | `ec612ac49389b619` | (index only) |
 | `docs/receipts/OTS-777/RESULT.md` | (authored here) | `55565f7d7e57feca` | (index only) |
-| `docs/receipts/OTS730/RESULT.md` | (authored here) | `9e16a3a617fec21c` | `patches/main-5db64b793e-r5-dev/RECORD.md`, `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
+| `docs/receipts/OTS730/RESULT.md` | (authored here) | `3e9dc38c90809e06` | `patches/main-5db64b793e-r5-dev/RECORD.md`, `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
 | `docs/receipts/EnvDefaults488/sites.txt` | (authored here) | `47a414ff72a6f2e0` | `dev.env`, `register.env` (OTS-488 Stage 2 / OTS-1227) |
 | `docs/receipts/EnvDefaults488/DEAD-ROWS.md` | (authored here) | `7129bcbc7be2169f` | `dev-env-unread-allow.txt`, `register.env` (OTS-1227) |
 | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` | (authored here) | `9c48afdd7a559db1` | `checkpoint.env` (OTS-488 Stage 4) |
