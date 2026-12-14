@@ -211,3 +211,123 @@ restored from 9 to 6. Junior was restored on `qwen3.8-local` at concurrency 4, D
 Sweeper at 1 on `qwen3.8-local`; DeepSeek stayed at 4. There were no Junior issues to reroute in this
 window. Per the EM's sequencing note, spark6 was left serving production rather than handed to another
 window.
+
+## 5db confirmation, OTS-1508 attempt 5 (2026-12-14): PASS
+
+### Tested artifact and window
+
+Source remained `agent/senior/ots730-join-5db` @ `63fd1980cfac37d921b50dde4ff06a7604a9602b`;
+the 48-patch package on pristine `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` produced tree
+`3e2b4c388c937ecbb8427511bd5d778fb59b17ee`. Both arms used the same arm64/linux image,
+`tensorfold-qwen38:ots1508-3e2b4c38-r2`. The r2 packaging adds exactly one layer,
+`/usr/local/bin/tensorfold-native` -> `/opt/tensorfold/native/bin/tensorfold-native`, without changing
+ENTRYPOINT or PATH. This fixed attempt 4's NVIDIA-entrypoint resolution failure without rebuilding the engine.
+
+- Image tar sha256 `265c4f42882145603c256a9c92d84ec9aeca5779d19e97a6606b72e4d32c83e0`.
+- Loaded config `sha256:8f54d47ca4436f21303ead20dcc15746e618746ea70abcf910f8310271e6e4d5`.
+- 72 ordered diff_ids hash to `3c403250b818f7e2ea04da7cd33526c96e01d43b5e1e19300de3551cb482c369`;
+  the first 71 match the attempt-2 list exactly.
+- Native binary sha256 `d8e24553ef7117c792a8a64ed61ed0e1d26f60b31f806322e76a34d57c1403b6`;
+  246-file fatbin aggregate `857a5ee00825ef74996b6c164d51f07c4a39135f9db5e5ee45902db174d80642`.
+- Entrypoint, WorkingDir and PATH equal production; the only env difference from production is that the
+  retired `TENSORFOLD_VISION_PYTHONPATH` is absent. `docker run --rm --network none <image>
+  tensorfold-native --version` passed without an `--entrypoint` override and printed `tensorfold-native 1.4.2`.
+- Driver manifest `d592b2817dd2afcda8ff93adf89c7e874330057b80a01db0e2f26f50fff23b2f`; two self-test
+  runs passed 25 checks with 11 seeded failures.
+
+The chain started at 02:05:21Z and the guarded window at 02:05:37Z. `TPL-A` booted with health 200 in
+88.4 seconds. The driver completed at 04:00:58Z in **115 minutes, 16/16 boots, no time cut**, in this order:
+
+```text
+01-A 02-C 03-C 04-A 05-A 06-C 07-C 08-A 09-A 10-C 11-C 12-A 13-A 14-C 15-C 16-A
+```
+
+Arm A had `TF_FLASHNEXT_FUSED_SPLIT=0`; arm C inherited the branch value `=1`. The full env diff was
+exactly that one switch. Every boot returned health 200 and passed its image/env identity check.
+
+### Contract and engagement
+
+Standalone `tf-cuda-test fp8-tiles` passed rc 0 with **16/16 gate rows PASS**, a **4-kernel** summary,
+**2/2 controls red**, and 0 missed. Its log sha256 is
+`75d9240e189423244ec6647ebc1d370db97865151751a560714a7b963acabc89`. The attempt-2 full-contract
+receipt also passed the exact allow-list checker: generalized fused gates **24/24**, FP8G controls **2/2**,
+only the 16 known `PromptTileNotLoaded` rows and two corresponding controls, with zero unexpected failures.
+
+The first-profiled-boot nsys census contained both prefill and decode tables and proved the intended arm
+difference:
+
+| fused-split kind | A launches | C launches |
+|---|---:|---:|
+| FP8G | 0 | 52,848 |
+| BF16 | 0 | 3,651 |
+| MXFP8 | 0 | 1,556 |
+| FP4 | 0 | 0 |
+| FP8 | 0 | 0 |
+
+`ENGAGEMENT-CHECK PASS` requires and found zero launches of every fused-split form on A and positive FP8G
+engagement on C.
+
+### Exactness and performance
+
+`GOLDEN-CHECK PASS`: every boot was golden **6/6 identical** to the reference. `REPLY-CHECK PASS`: all
+**84/84** decode reply slots were present, with A-A-diff 0 and A-C-diff 0. Raw `rows.jsonl` sha256 is
+`2acd63846a15dd225c2890440b61131f8f8d175d38f8edfefabc205a2a2050f3`.
+
+| cell | A | C | C gain | A band | paired gain 95% CI |
+|---|---:|---:|---:|---:|---:|
+| C=1 prose aggregate tok/s | 66.3079 | 67.0821 | +1.17% | 3.63% | [-0.21%, +2.55%] |
+| C=1 code aggregate tok/s | 110.4454 | 111.6673 | +1.11% | 3.63% | [+0.29%, +1.92%] |
+| C=2 prose aggregate tok/s | 104.2841 | 104.4003 | +0.11% | 1.67% | [-0.97%, +1.20%] |
+| C=2 code aggregate tok/s | 170.5916 | 171.6312 | +0.61% | 1.47% | [-0.26%, +1.48%] |
+| C=4 prose aggregate tok/s | 151.2560 | 152.5532 | +0.86% | 2.48% | [-0.48%, +2.19%] |
+| C=4 code aggregate tok/s | 237.0554 | 240.4479 | +1.43% | 2.37% | [+0.03%, +2.83%] |
+| C=6 prose aggregate tok/s | 185.8815 | 188.2352 | +1.27% | 1.24% | [+0.66%, +1.87%] |
+| C=6 code aggregate tok/s | 293.1045 | 297.6679 | +1.56% | 1.17% | [+0.89%, +2.23%] |
+| C=8 prose aggregate tok/s | 209.9644 | 211.9666 | +0.95% | 1.84% | [-0.91%, +2.81%] |
+| C=8 code aggregate tok/s | 334.7027 | 338.9648 | +1.27% | 0.98% | [+0.62%, +1.93%] |
+| cold 32k TTFT s, median of 3 | 16.0907 | 16.2263 | -0.84% | 7.10% | [-4.68%, +2.99%] |
+
+All intervals use four complete paired blocks. Every decode point estimate is positive. The required
+C=6 code interval **[+0.89%, +2.23%]** and C=8 code interval **[+0.62%, +1.93%]** both exclude zero.
+The cold-TTFT difference is within A's band. The raw scorer reports `SLOWER-CELLS []`,
+`DECODE-NOT-FASTER []`, `REQUIRED-INTERVAL-FAIL []`, and **`VERDICT PASS`**. Raw `analysis.txt` sha256 is
+`519a90d81934d855572f10da1ce77313449501d94d03fa00246c97dbe76b7f73`.
+
+### Independent OTS-1620 receipt
+
+After all 16 boots and before production restore, the separately built OTS-1620 runner executed
+`kernel-contract "block FP8 prompt"` and returned **PASS**, rc 0, with 16/16 gate rows, both planted
+controls red and zero missed. Its raw summary is:
+
+```text
+SUMMARY 4 kernels: 4 pass gates 1-4, 0 fail, 0 known findings; 2 controls: 2 red as planted, 0 missed; 0 limit problems
+```
+
+The raw log sha256 is `7b9667e9fc69253e6e8f0695429d80cf3a708a3e7cb10b5c4a4e354de59d97ac`.
+This is independent evidence for OTS-1620 and did not alter OTS-1508's pre-registered verdict.
+
+### Production and fleet restore
+
+The chain recorded `driver-rc0 analysis-rc0 restore-rc1`: the restore script checked the supervisor while
+its own restore process was visible. After that process cleared, the independent final proof passed at
+04:09:13Z: production `checkpoint-2026-12-11`, image
+`sha256:a2de39b9ad74a5bf1e2ec3721117bfedf24540dbe4d94c3fc4b4d32581515180`, health 200,
+full env/argv identical, both supervisor units active, `watching: ranks running verdict=ok`, and production
+golden **6/6 identical**. Both restore markers were written and `window-guard.sh busy` returned free (rc 1).
+The final-production-proof log sha256 is `912c049f52ef2940e719fca82ef4abd815394183edbce569cc16896934103a5a`.
+
+Router completions passed for `qwen3.8-local`, `glm5.3-local` and `ds4.1-local`. Junior was restored on
+`qwen3.8-local` at concurrency 4 and Dispatcher at concurrency 2; Sweeper stayed on its pre-window
+`ds4.1-local` at concurrency 1. DeepSeek cap was already 7 at closeout and was verified there. OTS-1640
+was returned to Junior because no Haiku run started; OTS-1623 remained `in_review` and was not rerun.
+The router restore/probe log sha256 is `ad6aaeb76600e9e1569ab094a3ec179477d6b0b970845fe408efe477821fdb7e`.
+
+The attached raw evidence archive (`ots1508-attempt5-raw.tar.gz`, sha256
+`420ec43df83ca2612c9eb52364832115f465ade66f1d37151ffe8ac6bceab1a9`) contains 517 collected files:
+all boot/cell/server logs, `rows.jsonl`, env and image checks, textual nsys censuses, standalone and
+attempt-2 contract receipts, OTS-1620 output and driver/restore logs. Only the large profiler databases
+were excluded.
+
+**Leg verdict: PASS.** This satisfies the pre-registered 5db confirmation for `0064`: exact on every boot,
+positive on every decode cell, no cell slower beyond A's band, and the required C=6/C=8 code intervals
+clear of zero. Senior sign-off and merge remain separate gates; no merge is performed by this receipt.
