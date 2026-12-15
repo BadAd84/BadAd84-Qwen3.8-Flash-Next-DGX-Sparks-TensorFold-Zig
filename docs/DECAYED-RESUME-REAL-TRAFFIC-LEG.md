@@ -1,6 +1,9 @@
 # Real-traffic replay measurement leg for `TF_CACHE_EVICT=decayed_resume` (OTS-905)
 
-Status: SPEC, pre-registered (host-only prep; do not run without a booked spark6 window on OTS-391).
+Status: RUN and CLOSED (OTS-988, spark6 2026-12-15 18:24-19:26Z). Verdict **FAIL on a valid run**, Senior verdict
+DROP: `decayed_resume` is retired as a default candidate and kept as an opt-in knob off; `TF_CACHE_EVICT=main`
+stays the default. Receipt `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md`. Everything below stays
+as the pre-registered method (the harness, the trace and the pass rules are what the window followed).
 Harness: `scripts/qwen38/zig/bench/evict_replay.py` (stdlib-only, unit-tested in `scripts/qwen38/zig/bench/tests/test_evict_replay.py`).
 Frozen trace: `scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json` (`sha256: c3cbb03deaa93fa86421d9a0b4eefb76cb016dbb5c0d9e58dcdbc0ff080e5a02`).
 
@@ -228,3 +231,25 @@ Identical commands as section 3 with `--reply-tokens 0` on both `run` and `cold-
 | `99-COLD` (`--prompt-cache-gib 0`) | ~4 min boot + ~2 min cold prefill + ~1.5 min decode across 8 sampled turns | ~8 min | 15 min |
 | Close / restore | same | ~8 min | 15 min |
 | **Total (sensitivity, `--reply-tokens 0`)** | **4 ABBA boots + 1 cold boot + open/restore** | **~136 min (~2 h 16 min)** | **180 min (3 h)** |
+
+## 7. Result as run (2026-12-15, OTS-988)
+
+The primary leg ran on spark6 18:24-19:26Z, on the `main` composition image at `c7d87802` (tree `3742cf5e`),
+production shape (`--parallel 8 --context 262144 --kv-cache fp8`, `CACHE_GIB=13`), with the frozen trace at
+`--reply-tokens 16 --time-scale 0.0` (130 requests, 116 resumed turns, seed 905): ABBA with a fresh boot per
+arm (`01-A`, `02-B`, `03-B`, `04-A`) and one `99-COLD` reference (`--prompt-cache-gib 0`).
+
+**The leg was valid**, so its verdict counts: the env audit showed `TF_CACHE_EVICT` as the only difference
+between arms (`01-A` against `04-A` is empty), each boot's evictions were counted under its own policy, and
+8/8 exactness probes per arm came back with 0 mismatches.
+
+**The verdict is FAIL.** The resumed turns lost **10.8 points of hit rate** (A 0.8362 against B 0.7284; the
+pre-registered floor is 0, so any drop fails) and **6.5 points of cached-token ratio** (A 0.7371 against
+B 0.6723). The arm engaged and then cost: boot `credited_victims` 143 and 150 on B against 0 on A, while the
+eviction totals are close (A 459, B 434) - the loss is in which states the policy chose to keep, not how many
+were dropped. p50 and p95 sat inside their floors and mixed in sign, so there is no latency win to trade
+against the hit-rate loss. The sensitivity leg (`--reply-tokens 0`) was not run and is not queued: it was the
+upgrade path for a PASS, and a hit-rate FAIL leaves nothing for it to rescue.
+
+`TF_CACHE_EVICT=main` stays the default; the lever is retired as a default candidate and kept opt-in, off.
+Receipt: `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md`.

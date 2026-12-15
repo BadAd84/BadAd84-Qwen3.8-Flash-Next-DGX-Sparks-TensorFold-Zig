@@ -1041,6 +1041,16 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/Checkpoint2026-12-11/ots1227-E-final.txt` | (spark6 OTS-1227 Window E) | `35e876f7d937183d` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
 | `docs/receipts/Checkpoint2026-12-11/ots1227-E2-final.txt` | (spark6 OTS-1227 Window E2) | `0d72b058f29ae913` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
 | `docs/receipts/Checkpoint2026-12-11/ots1227-G-final.txt` | (spark6 OTS-1368 Window G) | `66ae04d0aa21b97f` | `checkpoint.env`, `register.env`, `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` | (authored here) | `20f9dfa6fd87826a` | `checkpoint.env`, `register.env`, `docs/KNOB-COVERAGE.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/verdict.json` | `spark6:work/OTS-988/out/verdict.json` | `1cdd86ba41aabae3` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/compare.log` | `spark6:work/OTS-988/out/compare.log` | `1cdd86ba41aabae3` | (index only) |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/env-diff-audit.txt` | `spark6:work/OTS-988/out/env-diff-audit.txt` | `9908573d764d167c` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/effective-shape.txt` | `spark6:work/OTS-988/out/effective-shape.txt` | `5d175c902c097538` | (index only) |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/out/01-A/result.json` | `spark6:work/OTS-988/out/01-A/result.json` | `106f84e9b94f7f3b` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/out/02-B/result.json` | `spark6:work/OTS-988/out/02-B/result.json` | `399b0a55102e991c` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/out/03-B/result.json` | `spark6:work/OTS-988/out/03-B/result.json` | `a5a2412180aa91e6` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/out/04-A/result.json` | `spark6:work/OTS-988/out/04-A/result.json` | `77667e1e1c0ab84f` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-988-decayed-resume-real-traffic/out/99-COLD/cold.json` | `spark6:work/OTS-988/out/99-COLD/cold.json` | `e02b11246ccd1afa` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
 
 ## Already tracked elsewhere
 

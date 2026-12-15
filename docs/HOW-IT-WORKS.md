@@ -88,6 +88,14 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
 
 ## 4. Decisions log (newest first)
 
+- 2026-12-15 - `TF_CACHE_EVICT=decayed_resume` retired as a default candidate: the OTS-988 real-traffic replay
+  ABBA on spark6 (`c7d87802`, tree `3742cf5e`, trace `c3cbb03d…`) FAILed a valid run on resumed hit rate
+  -0.108 (0.8362 -> 0.7284, floor 0) and cached-token ratio -0.065, with the arm demonstrably engaged (boot
+  `credited_victims` 143 and 150 on B against 0 on A, evictions counted only under each arm's own policy), exact
+  8/8 per arm and 99-COLD clean. `TF_CACHE_EVICT=main` stays the default; 0053/0054/0055 stay on `main` as an
+  opt-in knob, off, and the 0053 eviction counters stay useful. Senior verdict DROP, so OTS-407's "a null is not
+  a retirement" rule does not reopen it - this is a measured negative. Receipt
+  `docs/receipts/OTS-988-decayed-resume-real-traffic/`. No `production` change, no hotfix port - OTS-988, OTS-1743.
 - 2026-12-10 - OTS-488 Stages 1-2 resync onto upstream `5db64b793e9f` (`patches/main-5db64b793e-r5-dev`, 45 patches, composed tree `6af02489d7fd`): unified `main` (`0004` Windows fix, `0046` `packers_max=16`, `0051`-`0055`, `0060` contract `SMS`/`ABSENT` + `qmmf_ld` 13.3 receipts) and `checkpoint-resync-qwen` (`0050`, `0056`, `0057`/`0051`, `0058`/`0060`, `0059`), retired upstream-merged `0001` (#4075), `0014` (#3218), `0024` (#5738), `0042-single-slice` + `0043-round-prof` (#5704, keeping `cuda_part_rows_test.zig` as `0042-part-rows-test.patch`), updated `dev.env`/`checkpoint.env`/`register.env`/`qwen6-start.sh`/`zprof.sh` for `TF_CUDA_CARVEOUT=1` (OTS-1063 + #2763), `TF_FLASHNEXT_ROUND_PROFILE=0`, `MTP_WEIGHTS=checkpoint`, and 136 new `5db64b793e` table rows (`docs/receipts/EnvDefaults488/sites.txt`); Stage 3 GPU legs queued before `main` merge - OTS-488.
 - 2026-12-06 - The stale sm_121 contract records repaired as 0060 in the r5-dev composition - OTS-777.
 - 2026-12-05 - `PARALLEL=24` rejected and rolled back to 8: the OTS-763 24 h canary hit `NoRoom` on real
@@ -195,7 +203,8 @@ spark6 serve `:8888` -> benchmarks and receipts -> `docs/receipts/` -> `dev.env`
 - **In flight (Multica project "Qwen3.8 Flash Next TensorFold"; snapshot as of 2026-12-07, run `multica issue list
   --project <project-id>` for live state):** the long-prompt PARALLEL sweep N=8/12/16 (OTS-798, in progress; S1
   memory model OTS-799 done, its S2 GPU leg OTS-800 parked in backlog with the other Claude-owned GPU legs per
-  OTS-984); the open spark6 leg, the decayed-resume real-traffic ABBA (OTS-988, blocked on the OTS-391 queue);
+  OTS-984); the decayed-resume real-traffic ABBA (OTS-988) is closed - FAIL on a valid run, the lever retired as
+  a default candidate and kept opt-in off (receipt `docs/receipts/OTS-988-decayed-resume-real-traffic/`, OTS-1743);
   upstream PR rounds on #5704, #3218, #2763 and issue #6216 (OTS-626, OTS-254, OTS-627, OTS-684, in review;
   OTS-642 and OTS-176 blocked); the Lever #1 int4_prompt_kernel upstream candidate (OTS-172, in progress, with
   OTS-892 and OTS-175 in backlog); the logprobs upstream PR (OTS-790, in progress); the GLM port-multi-fill packet

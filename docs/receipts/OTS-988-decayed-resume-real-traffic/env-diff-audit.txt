@@ -1,0 +1,4 @@
+01-A vs 02-B: diff=['TF_CACHE_EVICT=decayed_resume', 'TF_CACHE_EVICT=main']
+01-A vs 03-B: diff=['TF_CACHE_EVICT=decayed_resume', 'TF_CACHE_EVICT=main']
+01-A vs 04-A: diff=[]
+PASS env.txt differs only in TF_CACHE_EVICT across 01-A..04-A

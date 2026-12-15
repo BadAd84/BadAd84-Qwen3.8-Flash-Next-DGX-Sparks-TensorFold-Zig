@@ -1,0 +1,88 @@
+{
+  "verdict": "FAIL",
+  "invalid_reasons": [],
+  "fail_reasons": [
+    "resumed_hit_rate dropped: B=0.7284 < A=0.8362 - floor 0.0000",
+    "resumed_cached_token_ratio dropped: B=0.6723 < A=0.7371 - floor 0.0025",
+    "cell 16k_48k p50 regressed: B=9.357s > A=7.741s + floor 0.046s"
+  ],
+  "warnings": [],
+  "comparisons": {
+    "resumed_ttft_p50_s": {
+      "a_mean": 7.726871692750592,
+      "b_mean": 8.06476953874926,
+      "delta_b_minus_a": 0.33789784599866834,
+      "a_floor": 0.5366902265004683
+    },
+    "resumed_ttft_p95_s": {
+      "a_mean": 49.10583331049929,
+      "b_mean": 47.65662107850039,
+      "delta_b_minus_a": -1.4492122319988994,
+      "a_floor": 1.648829985500015
+    },
+    "resumed_hit_rate": {
+      "a_mean": 0.8362068965517241,
+      "b_mean": 0.728448275862069,
+      "delta_b_minus_a": -0.10775862068965514,
+      "a_floor": 0.0
+    },
+    "resumed_cached_token_ratio": {
+      "a_mean": 0.7370605985925134,
+      "b_mean": 0.6723439305566965,
+      "delta_b_minus_a": -0.06471666803581688,
+      "a_floor": 0.002541800158821439
+    }
+  },
+  "cell_checks": {
+    "lt16k": {
+      "a_mean": 6.004267123750196,
+      "b_mean": 5.839842478500032,
+      "delta_b_minus_a": -0.16442464525016476,
+      "a_floor": 0.10379804850072105
+    },
+    "16k_48k": {
+      "a_mean": 7.741098145000251,
+      "b_mean": 9.356671061500492,
+      "delta_b_minus_a": 1.6155729165002413,
+      "a_floor": 0.046489940001265495
+    },
+    "48k_80k": {
+      "a_mean": 8.314584518000174,
+      "b_mean": 9.016499750250205,
+      "delta_b_minus_a": 0.7019152322500304,
+      "a_floor": 1.288034432999666
+    },
+    "ge80k": {
+      "a_mean": 7.1951798239997515,
+      "b_mean": 7.2446143474990095,
+      "delta_b_minus_a": 0.04943452349925792,
+      "a_floor": 0.894127074001517
+    }
+  },
+  "exact_summary": {
+    "A1": {
+      "checked": 8,
+      "direct_mismatch_count": 0,
+      "direct_mismatches": [],
+      "mismatches": []
+    },
+    "A2": {
+      "checked": 8,
+      "direct_mismatch_count": 0,
+      "direct_mismatches": [],
+      "mismatches": []
+    },
+    "B1": {
+      "checked": 8,
+      "direct_mismatch_count": 0,
+      "direct_mismatches": [],
+      "mismatches": []
+    },
+    "B2": {
+      "checked": 8,
+      "direct_mismatch_count": 0,
+      "direct_mismatches": [],
+      "mismatches": []
+    }
+  }
+}
