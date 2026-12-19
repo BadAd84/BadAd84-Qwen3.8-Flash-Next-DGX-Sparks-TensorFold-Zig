@@ -1,0 +1,46 @@
+# OTS-1909 read sites: composed 57554ff216 tree + r5-dev 42 patches + 0066 (OTS-1909 scratch commit 2e6ca4c5b7 on /srv/ssd/scratch/OTS-1909/tree), one line per setting the r2 dev build must state. The DRAFT rows are the 0058 read sites, cited by the candidate verdicts.
+TENSORFOLD_COPY_MISS  zig/src/native/cuda_startup_phase.zig:14: if (try environment.read(?u8, "TENSORFOLD_COPY_MISS", null)) |v| h.cfg.copy_miss = @fromBackingInt(@intCast(v));
+TENSORFOLD_COPY_RAMP  zig/src/native/cuda_startup_phase.zig:15: if (try environment.read(?u8, "TENSORFOLD_COPY_RAMP", null)) |v| h.cfg.copy_ramp = @fromBackingInt(@intCast(v));
+TENSORFOLD_COPY_RESYNC  zig/src/native/cuda_startup_phase.zig:17: if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC", null)) |v| h.host.resync = v;
+TENSORFOLD_COPY_RESYNC_PROMPT_ONLY  zig/src/native/cuda_startup_phase.zig:18: if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", null)) |v| h.host.resync_prompt_only = v;
+TENSORFOLD_COPY_SHARED  zig/src/native/cuda_startup_phase.zig:16: if (try environment.read(?bool, "TENSORFOLD_COPY_SHARED", null)) |v| h.cfg.copy_shared = v;
+TENSORFOLD_PREFILL_BETWEEN  zig/src/platform/environment_safe_rules.zig:24: .{ .name = "TENSORFOLD_PREFILL_BETWEEN", .scope = .common, .kind = .u32, .trim = " \t", .first_digit = true, .forms = "a whole row bound from 0 to 4294967295 for a long prompt's own chunks a visit beside decoders (0: one chunk)" },
+TF_ADAPTIVE_DEPTH  zig/src/core/lanes/config.zig:178: const adaptive_depth = try @import("sys").environment.read(bool, "TF_ADAPTIVE_DEPTH", false);
+TF_CUDA_PEER_FORCE_HOST  zig/src/cuda/peer_fabric_policy.zig:4: return sys.environment.read(bool, "TF_CUDA_PEER_FORCE_HOST", false);
+TF_CUDA_PEER_RING  zig/src/cuda/peer_fabric_policy.zig:8: return sys.environment.read(bool, "TF_CUDA_PEER_RING", false);
+TF_CUDA_PEER_TIMEOUT_MS  zig/src/cuda/peer_fabric_policy.zig:11: return sys.environment.read(u64, "TF_CUDA_PEER_TIMEOUT_MS", 120_000);
+TF_CUDA_VMM_SLEEP_WAKE  zig/src/platform/environment_cuda_vmm_sleep_valid.zig:9: .{ .name = "TF_CUDA_VMM_SLEEP_WAKE", .raw = "0", .n = 0 },
+TF_EDIT_CACHE  zig/src/core/lanes/config.zig:179: const edit_cache = try @import("sys").environment.read(bool, "TF_EDIT_CACHE", false);
+TF_ERNIE55_DRAFT_HALVES  zig/src/families/ernie5_5/native.zig:248: const halves = own.m.peer != null and try @import("sys").environment.read(bool, "TF_ERNIE55_DRAFT_HALVES", true);
+TF_ERNIE55_HEAD_HALVES  zig/src/families/ernie5_5/backend.zig:52: const on = m.halves != null and try @import("sys").environment.read(bool, "TF_ERNIE55_HEAD_HALVES", true);
+TF_ERNIE55_PDL  zig/src/families/ernie5_5/native.zig:98: own.k.lane.pdl = sm >= 90 and try @import("sys").environment.read(bool, "TF_ERNIE55_PDL", true);
+TF_FLASHNEXT_GDN_VSPLIT  zig/src/families/flashnext/cuda_batch_kernels.zig:82: .gdn_vsplit = @import("sys").environment.read(bool, "TF_FLASHNEXT_GDN_VSPLIT", false) catch false,
+TF_FLASHNEXT_HEAD_MXFP8  zig/src/platform/environment_flashnext_rules.zig:6: .{ .name = "TF_FLASHNEXT_HEAD_MXFP8", .scope = .flashnext, .kind = .flag, .blank_default = false, .forms = "0 or 1 (default 0; MXFP8 lm_head re-code host contract, 1 is refused until a backend loads it)" },
+TF_FLASHNEXT_HEAD_SCREEN  zig/src/families/flashnext/cuda_head_screen.zig:139: return environment.value(bool, "TF_FLASHNEXT_HEAD_SCREEN", raw, false);
+TF_FLASHNEXT_MESSAGE_STARTS  zig/src/native/snap_rules.zig:18: rules.message_starts = @import("sys").environment.read(u8, "TF_FLASHNEXT_MESSAGE_STARTS", rules.message_starts) catch rules.message_starts;
+TF_FLASHNEXT_TP_SHARED_DRAWS  zig/src/platform/environment_tp_nap.zig:1: //! Flash Next TP rules (TF_FLASHNEXT_TP_HOST_NAP, TF_FLASHNEXT_TP_SHARED_DRAWS) and their valid-value rows.
+TF_INDEXED_SUFFIX  zig/src/core/lanes/config.zig:181: const indexed_suffix = try @import("sys").environment.read(bool, "TF_INDEXED_SUFFIX", false);
+TF_INKLING2_PROMPT_ROWS  zig/src/families/inkling2/loop_prompt_rows.zig:7: const raw = env.read(?u32, "TF_INKLING2_PROMPT_ROWS", null) catch return max_rows;
+TF_LOOP_GUARD_STRICT  zig/src/core/lanes/long_loop.zig:19: return @import("sys").environment.read(bool, "TF_LOOP_GUARD_STRICT", false) catch false;
+TF_PROMPT_MESSAGE_STARTS_HEAD  zig/src/core/prompt_message_starts.zig:21: out.head_message_starts = @import("sys").environment.read(u8, "TF_PROMPT_MESSAGE_STARTS_HEAD", r.head_message_starts) catch r.head_message_starts;
+TF_Q4_ROWPAR_QKN  zig/src/platform/environment_qwen4_fast_valid.zig:31: .{ .name = "TF_Q4_ROWPAR_QKN", .raw = "0", .n = 0 },
+TF_QWEN35_CUDA_ANCHOR  zig/src/platform/environment_safe_rules.zig:19: .{ .name = "TF_QWEN35_CUDA_ANCHOR", .scope = .cuda, .kind = .flag, .blank_default = false, .forms = "0 or 1 (one aligned suffix checkpoint for a raw Qwen CUDA prompt, default 0)" },
+TF_QWEN35_CUDA_INLINE  zig/src/platform/environment_safe_rules.zig:20: .{ .name = "TF_QWEN35_CUDA_INLINE", .scope = .cuda, .kind = .flag, .blank_default = false, .forms = "0 or 1 (take that checkpoint within one Qwen CUDA prompt pass, default 0)" },
+TF_QWEN35_CUDA_NVFP4_PREFILL_V2  zig/src/cuda/nvfp4_prefill.zig:9: pub const flag = "TF_QWEN35_CUDA_NVFP4_PREFILL_V2";
+TF_QWEN35_CUDA_TAIL  zig/src/platform/environment_qwen35_tail_valid.zig:3: .{ .name = "TF_QWEN35_CUDA_TAIL", .raw = "0", .n = 0 },
+TF_QWEN35_CUDA_THOR_W4A16  zig/src/cuda/nvfp4_thor.zig:13: pub const flag = "TF_QWEN35_CUDA_THOR_W4A16";
+TF_QWEN4_CUDA_EXL3_ITEMS  zig/src/families/qwen4/cuda_exl3.zig:86: const tile = try @import("sys").environment.read(u64, "TF_QWEN4_CUDA_EXL3_ITEMS", 0);
+TF_QWEN4_CUDA_EXL3_OVERLAP  zig/src/families/qwen4/cuda_exl3.zig:196: const trial = try @import("sys").environment.read(bool, "TF_QWEN4_CUDA_EXL3_OVERLAP", false);
+TF_QWEN4_DFLASH_SHARED_2  zig/src/families/qwen4/native_host.zig:250: const shared_two = try @import("sys").environment.read(bool, "TF_QWEN4_DFLASH_SHARED_2", false);
+TF_QWEN4_PREFILL_INVARIANT  zig/src/platform/environment_qwen4_fast_valid.zig:6: .{ .name = "TF_QWEN4_PREFILL_INVARIANT", .raw = "0", .n = 0 },
+TF_QWEN4_SSD_SPARSE_STATE  zig/src/platform/environment_qwen4_fast_valid.zig:8: .{ .name = "TF_QWEN4_SSD_SPARSE_STATE", .raw = "0", .n = 0 },
+TF_SUFFIX_VOTE  zig/src/core/lanes/config.zig:180: const suffix_vote = try @import("sys").environment.read(bool, "TF_SUFFIX_VOTE", false);
+TF_VERIFY_SINK_AUDIT  zig/src/platform/environment_safe_rules.zig:149: .{ .name = "TF_VERIFY_SINK_AUDIT", .scope = .common, .kind = .flag, .blank_default = false, .forms = "0 or 1 (default 0; 1 fills each verify pool's sink with NaN canaries and hashes live pages around every verify step)" },
+TF_VULKAN_ARGREDUCE_SG  zig/src/vulkan/argreduce_sg.zig:16: return environment.value(bool, "TF_VULKAN_ARGREDUCE_SG", raw, false);
+TF_VULKAN_FINITE_LOGITS_SG  zig/src/vulkan/greedy.zig:207: return environment.value(bool, "TF_VULKAN_FINITE_LOGITS_SG", raw, false);
+TF_VULKAN_GDN_SPLIT_SG  zig/src/vulkan/gdn_split_fold.zig:18: return environment.value(bool, "TF_VULKAN_GDN_SPLIT_SG", raw, false);
+TF_VULKAN_NORM_SUBGROUP  zig/src/vulkan/norm_subgroup_optin.zig:7: return environment.value(bool, "TF_VULKAN_NORM_SUBGROUP", raw, false);
+TF_VULKAN_PLE_SHUFFLE  zig/src/vulkan/ple_path.zig:26: return environment.value(bool, "TF_VULKAN_PLE_SHUFFLE", raw, false);
+TF_X_DECODE_FEEDBACK  zig/src/native/cuda_decode_feedback_refusal.zig:8: return refusalFor(try @import("sys").environment.read(bool, "TF_X_DECODE_FEEDBACK", false));
+TF_FLASHNEXT_DRAFT_PROPOSE  zig/src/families/flashnext/cuda_mtp_check.zig:112: try @import("sys").environment.read(?f64, "TF_FLASHNEXT_DRAFT_PROPOSE", null),
+TF_FLASHNEXT_DRAFT_CONTINUE  zig/src/families/flashnext/cuda_mtp_check.zig:113: try @import("sys").environment.read(?f64, "TF_FLASHNEXT_DRAFT_CONTINUE", null),

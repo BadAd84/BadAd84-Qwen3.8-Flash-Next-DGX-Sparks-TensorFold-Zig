@@ -1032,6 +1032,7 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-777/RESULT.md` | (authored here) | `55565f7d7e57feca` | (index only) |
 | `docs/receipts/OTS730/RESULT.md` | (authored here) | `0ebb9facfa6868ea` | `patches/main-5db64b793e-r5-dev/RECORD.md`, `scripts/qwen38/zig/target/env/dev.env`, `scripts/qwen38/zig/target/env/register.env` |
 | `docs/receipts/EnvDefaults488/sites.txt` | (authored here) | `47a414ff72a6f2e0` | `dev.env`, `register.env` (OTS-488 Stage 2 / OTS-1227) |
+| `docs/receipts/CKPTR2-EnvDefaults/sites.txt` | (authored here) | `f5a59d5700d9b9f5` | `dev.env`, `register.env` (OTS-1909 S2, the 57554ff216 resync rows + the 0058 read sites) |
 | `docs/receipts/EnvDefaults488/DEAD-ROWS.md` | (authored here) | `7129bcbc7be2169f` | `dev-env-unread-allow.txt`, `register.env` (OTS-1227) |
 | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` | (authored here) | `9c48afdd7a559db1` | `checkpoint.env` (OTS-488 Stage 4) |
 | `docs/receipts/Checkpoint2026-12-11/ots1227-Bp-final.txt` | (spark6 OTS-1227 Window B') | `f4f9f9cb1131ed0f` | `docs/receipts/Checkpoint2026-12-11/RECEIPT.md` |
