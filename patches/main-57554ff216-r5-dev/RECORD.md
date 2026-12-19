@@ -18,3 +18,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0018 | readout-fuse | the same three; `halfBelow(sm_count)` in qmmf `Lane.load` | `readoutNative` runs tile, then fused epilogue (`nativeHcAct`), then generic; fused up+mix after the small up tile; hcact/upmix functions load beside upstream's half_below | test-flashnext-readout-fused-host, test-flashnext-fused-split-host |
 | 0021 | int4-autoround | upstream `want_screen` head path, `extraMoeRows`, `cuda_batch_state` layout | head sourcing branches on `headIsInt4`; `s.tail` ahead of the exchange pad row; four rows join the strict env table (counts 76) | test-flashnext-int4-host, test-int4-host, test-flashnext-int4-prompt-host |
 | 0027 | draft-head-format | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
+| 0036 | int4-test-fixtures | clean after 0021 | applies as is on the seated base | test-flashnext-int4-host |
