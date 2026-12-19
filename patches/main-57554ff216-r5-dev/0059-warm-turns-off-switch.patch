@@ -1,0 +1,293 @@
+diff --git a/docs/environment-names.md b/docs/environment-names.md
+index 3824bc728..094a22b5b 100644
+--- a/docs/environment-names.md
++++ b/docs/environment-names.md
+@@ -222,6 +222,11 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TENSORFOLD_API_KEY` | release, tool, test | other |
+ | `TENSORFOLD_BENCHMARK_TOKEN` | release, tool, test | other |
+ | `TENSORFOLD_CHECKPOINT_SHA256` | release, tool, test | other |
++| `TENSORFOLD_COPY_MISS` | release, tool, test | other |
++| `TENSORFOLD_COPY_RAMP` | release, tool, test | other |
++| `TENSORFOLD_COPY_RESYNC` | release, tool, test | other |
++| `TENSORFOLD_COPY_RESYNC_PROMPT_ONLY` | release, tool, test | other |
++| `TENSORFOLD_COPY_SHARED` | release, tool, test | other |
+ | `TENSORFOLD_CUDA_KERNELS` | release, tool, test | loads |
+ | `TENSORFOLD_CUDA_MEMORY_LIMIT_GB` | release, tool, test | other |
+ | `TENSORFOLD_DEVICE_CHECK` | release, tool | other |
+@@ -266,6 +271,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | release, tool, test | other |
+ | `TENSORFOLD_PRIORITY_AGE_MS` | release, tool, test | other |
+ | `TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS` | release, tool, test | other |
++| `TENSORFOLD_WARM_TURNS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_CONNECT_SECONDS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_STALL_SECONDS` | release, tool, test | other |
+ | `TENSORFOLD_REQUEST_JOURNAL` | release, tool, test | writes-content |
+diff --git a/docs/environment-names/runtime-a.md b/docs/environment-names/runtime-a.md
+index e6b38b45d..c26d7fab8 100644
+--- a/docs/environment-names/runtime-a.md
++++ b/docs/environment-names/runtime-a.md
+@@ -67,6 +67,7 @@ See the [inventory](../environment-names.md) for scopes and auditing.
+ | `TF_FLASHNEXT_BATCH_DRAWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_BATCH_GDN_WIDE` | release, tool, test | other |
+ | `TF_FLASHNEXT_BATCH_HEADS` | release, tool, test | other |
++| `TF_FLASHNEXT_CHECK_LOG` | release, tool, test | logs |
+ | `TF_FLASHNEXT_CHUNK` | release, tool, test | other |
+ | `TF_FLASHNEXT_CHUNK_SOLO` | release, tool, test | other |
+ | `TF_FLASHNEXT_CONFIDENCE` | release, tool, test | other |
+@@ -74,12 +75,24 @@ See the [inventory](../environment-names.md) for scopes and auditing.
+ | `TF_FLASHNEXT_DEPTH_LOG` | release, tool, test | logs |
+ | `TF_FLASHNEXT_DRAFTS` | release, tool, test | other |
+ | `TF_FLASHNEXT_DRAFTS_GREEDY` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_AHEAD` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_CONTINUE` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_DEPTH_SHARED` | release, tool, test | other |
+ | `TF_FLASHNEXT_DRAFT_HEAD` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_PROPOSE` | release, tool, test | other |
++| `TF_FLASHNEXT_DRAFT_ROW_MS` | release, tool, test | other |
+ | `TF_FLASHNEXT_DUMP` | release, tool, test | loads |
+ | `TF_FLASHNEXT_FACT_ROWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_FIRST_EARLY` | release, tool, test | other |
++| `TF_FLASHNEXT_FP8_PROMPT_TILES` | release, tool, test | other |
+ | `TF_FLASHNEXT_FUSED_SPLIT` | release, tool, test | other |
++| `TF_FLASHNEXT_GATHER_CACHE_MIB` | release, tool, test | other |
++| `TF_FLASHNEXT_GATHER_DIRECT` | release, tool, test | other |
+ | `TF_FLASHNEXT_GATHER_EARLY` | release, tool, test | other |
++| `TF_FLASHNEXT_GATHER_LOCK_SCALES` | release, tool, test | other |
++| `TF_FLASHNEXT_GATHER_LOG` | release, tool, test | logs |
++| `TF_FLASHNEXT_GATHER_READ` | release, tool, test | other |
++| `TF_FLASHNEXT_GATHER_THREADS` | release, tool, test | other |
+ | `TF_FLASHNEXT_GDN_CHAIN_TPR` | release, tool, test | other |
+ | `TF_FLASHNEXT_GDN_FUSED` | release, tool, test | other |
+ | `TF_FLASHNEXT_GDN_LANES` | release, tool, test | other |
+@@ -89,10 +102,16 @@ See the [inventory](../environment-names.md) for scopes and auditing.
+ | `TF_FLASHNEXT_GREEDY_WIDE` | release, tool, test | other |
+ | `TF_FLASHNEXT_GROUPED_ROWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_HC_FUSE` | release, tool, test | other |
++| `TF_FLASHNEXT_HC_Q12` | release, tool, test | other |
+ | `TF_FLASHNEXT_HEAD_MXFP8` | release, tool, test | other |
++| `TF_FLASHNEXT_HEAD_PIECE` | release, tool, test | other |
++| `TF_FLASHNEXT_HEAD_ROW_TILES` | release, tool, test | other |
+ | `TF_FLASHNEXT_HEAD_SCREEN` | release, tool, test | other |
+ | `TF_FLASHNEXT_HIP_EXL3` | tool, test | other |
+ | `TF_FLASHNEXT_HIP_TAIL_GRAPH` | tool, test | other |
++| `TF_FLASHNEXT_INT4_PROMPT_DOWN` | release, tool, test | other |
++| `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | release, tool, test | other |
++| `TF_FLASHNEXT_INT4_TILE` | release, tool, test | other |
+ | `TF_FLASHNEXT_KEEP_INPASS` | release, tool, test | other |
+ | `TF_FLASHNEXT_KEEP_LATE` | release, tool, test | other |
+ | `TF_FLASHNEXT_KV_PAGES` | release, tool, test | other |
+@@ -112,20 +131,31 @@ See the [inventory](../environment-names.md) for scopes and auditing.
+ | `TF_FLASHNEXT_PENALTIES` | release, tool, test | other |
+ | `TF_FLASHNEXT_PLE_IO` | release, tool, test | other |
+ | `TF_FLASHNEXT_PREFILL_MTP_LEAN` | release, tool, test | other |
++| `TF_FLASHNEXT_PREFILL_TAIL` | release, tool, test | other |
++| `TF_FLASHNEXT_PRODUCT_STREAMS` | release, tool, test | other |
+ | `TF_FLASHNEXT_PROFILE` | release, tool, test | logs |
+ | `TF_FLASHNEXT_PROMPT` | release, tool, test | other |
+ | `TF_FLASHNEXT_PROMPT_BF16` | release, tool, test | other |
+ | `TF_FLASHNEXT_PROMPT_EXPERT_TILE` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_GEMM2` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_KS_GROUP` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_KS_N` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_MX128` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_SHARED_DIRECT` | release, tool, test | other |
++| `TF_FLASHNEXT_PROMPT_SYNC` | release, tool, test | other |
++| `TF_FLASHNEXT_READOUT_FUSE` | release, tool, test | other |
+ | `TF_FLASHNEXT_READOUT_FUSED` | release, tool, test | other |
+ | `TF_FLASHNEXT_READOUT_ROWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_REPEAT` | release, tool, test | other |
+ | `TF_FLASHNEXT_REPEAT_CACHE` | release, tool, test | other |
++| `TF_FLASHNEXT_ROUND_MS` | release, tool, test | other |
+ | `TF_FLASHNEXT_ROUND_PROFILE` | release, tool, test | logs |
+ | `TF_FLASHNEXT_ROUTED_PLAN` | release, tool, test | other |
+ | `TF_FLASHNEXT_SAMPLED_HEADS` | release, tool, test | other |
+ | `TF_FLASHNEXT_SCALE_INDEX` | release, tool, test | other |
+ | `TF_FLASHNEXT_SEED` | release, tool, test | other |
+ | `TF_FLASHNEXT_SHARD_HEAD` | release, tool, test | other |
++| `TF_FLASHNEXT_SHARED_EARLY_ROWS` | release, tool, test | other |
+ | `TF_FLASHNEXT_SHARED_SIDE` | release, tool, test | other |
+ | `TF_FLASHNEXT_SPLIT_DENSE` | release, tool, test | other |
+ | `TF_FLASHNEXT_TABLE_WARM` | release, tool, test | other |
+diff --git a/docs/environment-names/runtime-b.md b/docs/environment-names/runtime-b.md
+index 9e49c5b1f..1de00ec68 100644
+--- a/docs/environment-names/runtime-b.md
++++ b/docs/environment-names/runtime-b.md
+@@ -30,6 +30,7 @@ See the [inventory](../environment-names.md) for scopes and auditing.
+ | `TF_QMMF_EXACT_TILE` | release, tool, test | other |
+ | `TF_QMMF_HALF_BELOW` | release, tool, test | other |
+ | `TF_QMMF_HALF_BN` | release, tool, test | other |
++| `TF_QMMF_LDO` | release, tool, test | other |
+ | `TF_QMMF_PROMPT16_SMALLM` | release, tool, test | other |
+ | `TF_QWEN27_COPIES` | release, tool, test | other |
+ | `TF_QWEN27_FIT_FOOTPRINT_BYTES` | release, tool, test | other |
+diff --git a/docs/environment.md b/docs/environment.md
+index 001d880ff..b02fdfae8 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -40,6 +40,7 @@ Diagnostics quote and escape the supplied text so it cannot create another termi
+ | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | Whole percentage 0 through 100; default 50 |
+ | `TENSORFOLD_PREFIX_WAIT_MS` | Whole milliseconds 0 through 4294967295; zero disables waiting; default 60000 |
+ | `TENSORFOLD_PRIORITY_AGE_MS` | Whole milliseconds 0 through 4294967295; default 0. Above 0, a background request queued for at least this long may be admitted before foreground requests. Eligibility, memory and lane limits still apply; 0 keeps foreground-first FIFO |
++| `TENSORFOLD_WARM_TURNS` | Exactly `0` or `1`, read when a CUDA family builds its prompt cache; default 1. `0` turns warm turns off: the cache keeps as it does on a multi-rank engine, no warm pass is scheduled after a reply and `/v1` reports `warm_turns` false. `1` (or unset) keeps the family's own warm rule (Flash Next waits 150 ms before a warm pass). Other values are refused at startup |
+ | `TENSORFOLD_PULL_CONNECT_SECONDS` | Whole seconds 1 through 4294967295; how long `pull` waits for a connection to the hub, the storage host or the proxy; default 30 |
+ | `TENSORFOLD_PULL_STALL_SECONDS` | Whole seconds 1 through 4294967295; how long `pull` waits for the next byte before it resumes the file with a range request (at most 3 times); default 60 |
+ | `TENSORFOLD_RESTORE_PREFETCH` | Whole unsigned 64-bit count, capped at 65536; zero disables reading ahead; default 2 |
+diff --git a/docs/forced-path-sweep.md b/docs/forced-path-sweep.md
+index b4adf8523..aaa3da31a 100644
+--- a/docs/forced-path-sweep.md
++++ b/docs/forced-path-sweep.md
+@@ -212,6 +212,7 @@ These are test/checkpoint paths, logging, resource or admission settings, not ex
+ | qwen35 | `TENSORFOLD_MEMORY_RESERVE_GIB` | Generic HIP device-memory admission reserve; resource setting only. |
+ | qwen35 | `TENSORFOLD_PREFILL_SHARE` | Shared cross-family lane scheduler share rather than a Qwen-specific kernel/backend selector; scheduling equality is covered by core lane-host tests. |
+ | qwen35 | `TENSORFOLD_UNIFIED_HOST_COUNTS` | Unified-memory accounting input, not a model kernel path. |
++| qwen35 | `TENSORFOLD_WARM_TURNS` | Prompt-cache warm-pass scheduling only; replies keep their kernels, math and tokens either way. |
+ | qwen35 | `TF_COST_KEY_TRACE` | Cost-key component logging only. |
+ | qwen35 | `TF_CUDA_DEVICE` | Physical CUDA device ordinal, not an alternative kernel implementation. |
+ | qwen35 | `TF_CUDA_POOL_AFTER_WARMUP` | Idle DFlash pool resize/rollback resource lifecycle, not an arithmetic path selector. |
+diff --git a/tools/zig/forced_path_qwen35.json b/tools/zig/forced_path_qwen35.json
+index 9094acc18..e61fc7c33 100644
+--- a/tools/zig/forced_path_qwen35.json
++++ b/tools/zig/forced_path_qwen35.json
+@@ -1991,6 +1991,11 @@
+     }
+   ],
+   "non_selectors": [
++    {
++      "name": "TENSORFOLD_WARM_TURNS",
++      "kind": "environment",
++      "reason": "Prompt-cache warm-pass scheduling only; replies keep their kernels, math and tokens either way."
++    },
+     {
+       "name": "TF_TIMING",
+       "kind": "environment",
+diff --git a/zig/src/native/cuda_host_store.zig b/zig/src/native/cuda_host_store.zig
+index 9a48c8e09..112f6585b 100644
+--- a/zig/src/native/cuda_host_store.zig
++++ b/zig/src/native/cuda_host_store.zig
+@@ -15,7 +15,7 @@ pub fn open(h: anytype, comptime F: type, gpa: Allocator, loaded: anytype, o: ap
+         // rules and budget from the family's snap_* declarations (cuda_snaps.zig)
+         const image: ?*const pc.rows.Image = if (F == nemotron.native) &cuda_disk.image else if (comptime @import("cuda_glm_disk.zig").serves(F)) &@import("cuda_glm_disk.zig").image else if (comptime cuda_disk.keptDisk(F)) |K| &K.image else null;
+         const copies: pc.Snapshots = .{ .ptr = loaded.target, .vtable = &snaps.Snaps(F, image).vtable };
+-        var rules = snaps.storeRules(F, o.tp, @import("cuda_startup.zig").rows(F, loaded));
++        var rules = try snaps.warmRules(snaps.storeRules(F, o.tp, @import("cuda_startup.zig").rows(F, loaded)), o.tp == 1);
+         if (@hasDecl(F, "raw_tail_switch")) {
+             const requested = try @import("sys").environment.read(bool, F.raw_tail_switch, false);
+             rules.tail = requested and o.tp == 1 and !o.slide and o.drafter == null and (o.mtp_drafts orelse 0) == 0 and o.confidential_keep_seconds == 0;
+diff --git a/zig/src/native/cuda_snaps.zig b/zig/src/native/cuda_snaps.zig
+index d411b7848..a5737c6ee 100644
+--- a/zig/src/native/cuda_snaps.zig
++++ b/zig/src/native/cuda_snaps.zig
+@@ -13,6 +13,17 @@ pub fn cacheRules(comptime F: type) api.prompt_cache.Rules {
+     return rules;
+ }
+ 
++/// `rules` with warm turns kept only when `one_rank` and TENSORFOLD_WARM_TURNS is not 0 (unset keeps the family's rule; a malformed value refuses).
++pub fn warmRules(rules: api.prompt_cache.Rules, one_rank: bool) !api.prompt_cache.Rules {
++    return warmRulesFor(rules, one_rank, try @import("sys").environment.read(bool, "TENSORFOLD_WARM_TURNS", true));
++}
++
++fn warmRulesFor(rules: api.prompt_cache.Rules, one_rank: bool, on: bool) api.prompt_cache.Rules {
++    var r = rules;
++    if (!one_rank or !on) r.warm = .off;
++    return r;
++}
++
+ /// The family's own wait before a warm pass's first chunk (0: none); `request_starts_warm_quiet` only when opted in.
+ pub fn warmQuiet(comptime F: type) u64 {
+     if (@hasDecl(F, "request_starts_warm_quiet")) return if (requestStep(F) > 0) F.request_starts_warm_quiet else 0;
+@@ -74,6 +85,20 @@ pub fn cacheBudget(comptime F: type, target: anytype, cache: u64) !u64 {
+     return if (@hasDecl(F, "snap_ready")) cache - try F.snap_ready(target, cache) else cache;
+ }
+ 
++test "TENSORFOLD_WARM_TURNS=0 turns the warm rule off, on and one rank keep it" {
++    const Warm = struct {
++        pub const warm_quiet: u64 = 1;
++    };
++    const base = cacheRules(Warm);
++    try std.testing.expect(base.warm == .waits);
++    try std.testing.expect(warmRulesFor(base, true, true).warm == .waits);
++    try std.testing.expect(warmRulesFor(base, true, false).warm == .off);
++    try std.testing.expect(warmRulesFor(base, false, true).warm == .off);
++    // nothing else in the rules moves
++    var off = warmRulesFor(base, true, false);
++    off.warm = .waits;
++    try std.testing.expectEqual(base, off);
++}
+ test "a family with snap_grid keeps on its chunk starts, any other at any row as Nemotron does" {
+     const Glm = struct {
+         pub const snap_grid: u32 = 2048;
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index fd0edc980..d0faf5ac1 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -103,6 +103,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TENSORFOLD_PRESSURE_CACHE_PERCENT", .scope = .common, .kind = .percent, .trim = " \t", .forms = "a whole percentage from 0 to 100" },
+     .{ .name = "TENSORFOLD_PREFIX_WAIT_MS", .scope = .common, .kind = .u32, .trim = " \t", .first_digit = true, .forms = "whole milliseconds from 0 to 4294967295 (0 disables waiting)" },
+     .{ .name = "TENSORFOLD_PRIORITY_AGE_MS", .scope = .common, .kind = .u32, .trim = " \t", .first_digit = true, .forms = "whole milliseconds from 0 to 4294967295 (0 keeps foreground-first FIFO)" },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 1; 0 turns warm turns off)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "a whole unsigned 64-bit read count (0 disables reading ahead; capped at 65536)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH_GIB", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "a whole unsigned 64-bit GiB count (capped at 16777216)" },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH_MS", .scope = .common, .kind = .u64, .trim = " \t", .first_digit = true, .forms = "whole unsigned 64-bit milliseconds (capped at 1099511627776)" },
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index cbeb44330..18dfbaefd 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -149,6 +149,10 @@ test "environment: range, enum, whitespace and native prompt geometry refusals a
+         .{ "TF_Q35_GROUP_PROJ", "2" },                            .{ "TF_Q35_GROUP_PROJ", "on" },
+         .{ "TF_QMMF_HALF_BN", "2" },                              .{ "TF_QMMF_HALF_BN", "on" },
+         .{ "TF_QMMF_EXACT_TILE", "2" },                           .{ "TF_QMMF_EXACT_TILE", "on" },
++        .{ "TENSORFOLD_WARM_TURNS", "2" },                        .{ "TENSORFOLD_WARM_TURNS", "on" },
++        .{ "TENSORFOLD_COPY_MISS", "second" },                    .{ "TENSORFOLD_COPY_RAMP", "triple" },
++        .{ "TENSORFOLD_COPY_SHARED", "2" },                       .{ "TENSORFOLD_COPY_RESYNC", "on" },
++        .{ "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", "2" },
+         .{ "TF_MINIMAX_GRAPHS", "2" },                            .{ "TF_MINIMAX_GRAPHS", "on" },
+         .{ "TF_MTP_TREES", "yes" },                               .{ "TF_MTP_BATCH", "off" },
+         .{ "TF_QWEN_POOL_LOG", "true" },                          .{ "TF_COST_KEY_TRACE", "on" },
+@@ -162,8 +166,7 @@ test "environment: range, enum, whitespace and native prompt geometry refusals a
+         .{ "TF_GLM_KV_SPLIT", "true" },                           .{ "TF_PREFILL_CHUNK", "0" },
+         .{ "TF_PREFILL_CHUNK", "520" },                           .{ "TF_PREFILL_KEEP", "true" },
+         .{ "TF_PREFILL_AHEAD", "0" },                             .{ "TF_PREFILL_TIMEOUT_S", "0" },
+-        .{ "TF_PREFILL_TIMEOUT_S", "86401" },
+-        .{ "TF_FLASHNEXT_GATHER_THREADS", "129" },
++        .{ "TF_PREFILL_TIMEOUT_S", "86401" },                     .{ "TF_FLASHNEXT_GATHER_THREADS", "129" },
+     }) |c| try t.expectError(error.InvalidEnvironment, e.parse(c[0], c[1]));
+     try t.expectEqual(@as(?u64, null), try e.parse("TF_CUDA_DEVICE", "   "));
+     try t.expectEqual(@as(?u64, 0), try e.parse("TF_Q27_COPY_ROWS", "+0"));
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 40e1222f2..df25b4e73 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -87,6 +87,8 @@ pub const valid = [_]Case{
+     .{ .name = "TENSORFOLD_PRESSURE_CACHE_PERCENT", .raw = "0", .n = 0 },
+     .{ .name = "TENSORFOLD_PREFIX_WAIT_MS", .raw = "\t4294967295 ", .n = std.math.maxInt(u32) },
+     .{ .name = "TENSORFOLD_PRIORITY_AGE_MS", .raw = " 30000\t", .n = 30000 },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .raw = "0", .n = 0 },
++    .{ .name = "TENSORFOLD_WARM_TURNS", .raw = "1", .n = 1 },
+     .{ .name = "TENSORFOLD_PULL_CONNECT_SECONDS", .raw = " 30\t", .n = 30 },
+     .{ .name = "TENSORFOLD_PULL_STALL_SECONDS", .raw = "4294967295", .n = std.math.maxInt(u32) },
+     .{ .name = "TENSORFOLD_RESTORE_PREFETCH", .raw = " 0\t", .n = 0 },
+diff --git a/zig/tests/fixtures/forced-path-sweep.json b/zig/tests/fixtures/forced-path-sweep.json
+index f74bd71ea..e3303721c 100644
+--- a/zig/tests/fixtures/forced-path-sweep.json
++++ b/zig/tests/fixtures/forced-path-sweep.json
+@@ -10,6 +10,7 @@
+     "TENSORFOLD_PREFILL_SHARE",
+     "TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS",
+     "TENSORFOLD_UNIFIED_HOST_COUNTS",
++    "TENSORFOLD_WARM_TURNS",
+     "TF_ANE_COLUMNS",
+     "TF_CACHE_EVICT",
+     "TF_COST_KEY_TRACE",
+@@ -3334,6 +3335,12 @@
+       "reason": "Unified-memory accounting input, not a model kernel path.",
+       "family": "qwen35"
+     },
++    {
++      "name": "TENSORFOLD_WARM_TURNS",
++      "kind": "environment",
++      "reason": "Prompt-cache warm-pass scheduling only; replies keep their kernels, math and tokens either way.",
++      "family": "qwen35"
++    },
+     {
+       "name": "TF_COST_KEY_TRACE",
+       "kind": "environment",
