@@ -47,7 +47,7 @@ index 434f19a06..191a892e0 100644
 +    .{ .launch = .{ .name = "qmmf FP8G fp32 out 32-row tile, fused slices", .symbol = "_ZN7tf_qmmf11qmmf_kernelILi3ELi32ELi64ELi1ELi4ELi4ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii", .image = "qmmf", .threads = 128, .dynamic = 33792 }, .usage = .{ .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 123, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 }, .{ .regs = 79, .static = 0, .bound = 128 } } },
  };
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index b5a6d93d2..0b1f776d1 100644
+index 2a6e56c88..0b1f776d1 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -291,6 +291,7 @@ pub const Lane = struct {
@@ -75,15 +75,6 @@ index b5a6d93d2..0b1f776d1 100644
          if (fs) return null;
          const hn = if (l.half_n != null) @import("qmmf_half.zig").index(w.mode) else null;
          const bm: usize = p.bm;
-@@ -502,7 +504,7 @@ pub const Lane = struct {
-             .block = .{ .x = threads, .y = 1, .z = 1 },
-             .shared = if (half) halfShared(w.mode) else sharedBytes(w.mode, @intCast(bm)),
-             .cluster = if (p.cluster) .{ .x = 1, .y = 1, .z = p.sk } else null,
--            .pdl = l.pdl,
-+            .pdl = false, // the strided entries carry no PDL wait
-         }, s, &args);
-     }
- 
 @@ -660,7 +662,7 @@ pub const Lane = struct {
          const rows_t = (m + bm - 1) / bm;
          const hm = halfModeIndex(w.mode);

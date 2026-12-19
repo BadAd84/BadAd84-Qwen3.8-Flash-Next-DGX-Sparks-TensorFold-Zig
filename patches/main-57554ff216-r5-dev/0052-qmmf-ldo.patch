@@ -178,7 +178,7 @@ index ae9fa8002..692b337e8 100644
      @import("gb10_many_records.zig").records ++
      @import("nvfp4_tile_pending.zig").records ++
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index 17e3bea4e..08d60713b 100644
+index 17e3bea4e..1f9111c59 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -111,6 +111,21 @@ pub fn halfSymbol(comptime mode: Mode, comptime cluster: bool, comptime wide: bo
@@ -312,7 +312,7 @@ index 17e3bea4e..08d60713b 100644
 +            .block = .{ .x = threads, .y = 1, .z = 1 },
 +            .shared = if (half) halfShared(w.mode) else sharedBytes(w.mode, @intCast(bm)),
 +            .cluster = if (p.cluster) .{ .x = 1, .y = 1, .z = p.sk } else null,
-+            .pdl = l.pdl,
++            .pdl = false, // the strided entries carry no PDL wait
 +        }, s, &args);
 +    }
 +

@@ -24,7 +24,7 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0046 | draft-head-int4 | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
 | 0048 | shared-gu-fork | upstream HC/MoE restructure (`extraMoeRows`) | env counts 77; the long-context and split-lane fakes gain `shared_fused`, `shared_direct`, `sharedSwiGLUGu` and a capture-status stub | test-flashnext-shared-gu-host, cuda_split_lane_test, cuda_long_context_test |
 | 0050 | qmmf-limit-records-133 | contract records tail in `pending_133.zig` | 13 prompt/shared-down records appended after upstream's quarter and EXL3 rows; `registry_union` eval quota doubled for the longer list | test-cuda-host |
-| 0052 | qmmf-ldo | clean | the strided `matmulInto` launch sets `.pdl = false` (the PDL launch scan admits only attributed launches) | test-qmmf-stride-host, test-cuda-host |
+| 0052 | qmmf-ldo | clean | the strided `matmulInto` launch sets `.pdl = false`: the PDL launch scan admits only attributed launches, and on the old base these entries launched with PDL although they carry no PDL wait (a possible race with `TF_QMMF_LDO` and PDL both on; S3 should know) | test-qmmf-stride-host, test-cuda-host |
 | 0053 | evict-counter | `f7f565635` (`Counts` gains `spliced`); `e92061bf6` and `475eb005f` touch no eviction counter | `evicted_by_policy` + `eviction_policy_names` added to upstream's Counts line | test-prompt-cache-host, test-prompt-cache-miss-host |
 | 0054 | resume-carry-min-prefix | same Counts line | `credited_victims` joins the line | test-prompt-cache-host |
 | 0055 | disk-recall-credit | clean after 0053 | applies as is on the seated base | test-prompt-cache-host, test-paged-prompt-cache-host |

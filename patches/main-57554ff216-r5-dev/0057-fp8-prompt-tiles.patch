@@ -171,7 +171,7 @@ index 622e55eb1..04492e959 100644
 +    try std.testing.expectEqual(@as(u32, 128), records[12].launch.threads);
  }
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index 08d60713b..b5a6d93d2 100644
+index 1f9111c59..2a6e56c88 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -215,6 +215,49 @@ pub fn promptKsSymbol(comptime out: Out) [:0]const u8 {
