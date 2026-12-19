@@ -21,3 +21,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0036 | int4-test-fixtures | clean after 0021 | applies as is on the seated base | test-flashnext-int4-host |
 | 0041 | prompt-ks-tile | upstream `quarter` / `use_fused` / `use_cluster` select in qmmf `matmulOut` | `ks` arm joins the pick, columns, band and shared size; quarter and cluster logic untouched | test-qmmf-prompt-contract-host, test-qmmf-prompt-scratch-host |
 | 0044 | env-prompt-ks-cases | env tail line | valid-case rows joined by the env_valid resolver | test-environment-host |
+| 0046 | draft-head-int4 | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
