@@ -1,0 +1,525 @@
+diff --git a/zig/src/core/lane_host.zig b/zig/src/core/lane_host.zig
+index 1f387c83f..76eb9d1c1 100644
+--- a/zig/src/core/lane_host.zig
++++ b/zig/src/core/lane_host.zig
+@@ -42,6 +42,8 @@ pub const LaneHost = struct {
+     core: *lanes.Engine,
+     info_: Info,
+     min_match: i64 = 4,
++    resync: bool = false, // copy proposers resume the source right after an edit (lanes/proposer.zig Params.resync)
++    resync_prompt_only: bool = true, // ... and only copies out of the prompt arm one
+     proposers: ?Proposers = null, // a family's own copy proposer (null: lanes.SuffixLookup at `min_match`)
+     mutex: std.Io.Mutex = .init,
+     wake: std.Io.Condition = .init,
+diff --git a/zig/src/core/lane_stream.zig b/zig/src/core/lane_stream.zig
+index c13db94bb..b7c37d529 100644
+--- a/zig/src/core/lane_stream.zig
++++ b/zig/src/core/lane_stream.zig
+@@ -93,7 +93,12 @@ pub fn open(h: *LaneHost, job: *Job) bool {
+     const handoff = !memory_active and @import("lane_export.zig").exporting(h, job, &reuse);
+     if (h.proposers) |ps| {
+         job.custom = ps.make(ps.ctx, h.gpa, r.prompt, r.eos) catch return !h.drop(job, "the drafter could not start");
+-    } else job.proposer = lanes.SuffixLookup.init(h.gpa, .{ .min_match = h.min_match, .indexed_suffix = h.core.cfg.indexed_suffix and r.drafts, .vote_below = if (h.core.cfg.suffix_vote) h.core.cfg.enter_match else 0, .prior_reply = if (r.drafts) r.draft_token_ids else &.{}, .codec = r.copy_codec, .prompt_len = effective_prompt.len }) catch return !h.drop(job, "the drafter could not start");
++    } else {
++        // with resyncs the threshold is the round loop's entry gate: a match the loop drops cannot hide a resync
++        const min_match = if (h.resync) @max(h.min_match, h.core.cfg.enter_match) else h.min_match;
++        const source_end = if (h.resync_prompt_only) r.prompt.len else std.math.maxInt(usize);
++        job.proposer = lanes.SuffixLookup.init(h.gpa, .{ .min_match = min_match, .indexed_suffix = h.core.cfg.indexed_suffix and r.drafts, .vote_below = if (h.core.cfg.suffix_vote) h.core.cfg.enter_match else 0, .prior_reply = if (r.drafts) r.draft_token_ids else &.{}, .codec = r.copy_codec, .prompt_len = effective_prompt.len, .resync = h.resync, .resync_source_end = source_end }) catch return !h.drop(job, "the drafter could not start");
++    }
+     var proposer = job.custom orelse job.proposer.proposer();
+     if (r.drafts) if (r.draft_patterns) |patterns| {
+         job.patterns = h.gpa.create(lanes.proposer.Pair) catch {
+diff --git a/zig/src/core/lanes/config.zig b/zig/src/core/lanes/config.zig
+index 574c813d7..b91982160 100644
+--- a/zig/src/core/lanes/config.zig
++++ b/zig/src/core/lanes/config.zig
+@@ -161,8 +161,17 @@ pub const Config = struct {
+     enter_match: i64 = 8, // matching tokens a copy needs (rejects coincidental indentation)
+     copy_rate: f64 = 0.94, // a copied token's chance of landing in allocation
+     lone_copies: bool = true, // Model.lone_copies
++    /// A lone stream's copy window after a round that kept fewer than all its rows: back to first_copy, or kept.
++    copy_miss: CopyMiss = .first,
++    /// ... and after a round that kept every copied row: twice the width plus one, or straight to max_copy.
++    copy_ramp: CopyRamp = .double,
++    /// Streams in shared rounds take that ramp too, for copies out of the prompt only; false: they keep first_copy.
++    copy_shared: bool = false,
+     k: Constants = .{},
+ 
++    pub const CopyMiss = enum { first, keep };
++    pub const CopyRamp = enum { double, jump };
++
+     pub fn init(gpa: Allocator, m: Model, max_rows: u32, max_draft: u32) !Config {
+         if (max_rows < 1) return error.BadMaxRows;
+         const adaptive_depth = try @import("sys").environment.read(bool, "TF_ADAPTIVE_DEPTH", false);
+@@ -318,6 +327,10 @@ test "setup derives widths like Python" {
+     var steady = try Config.init(gpa, .{ .exact_width = 16, .mtp = true, .speculate = true, .drafts = 4, .depth_rate = 0.08 }, 16, 15);
+     defer steady.deinit(gpa);
+     try std.testing.expectEqual(@as(f64, 0.08), steady.k.depth_rate);
++    // the copy policy's defaults are the widening rule as it stands: shared rounds copy first_copy rows
++    try std.testing.expectEqual(Config.CopyMiss.first, c.copy_miss);
++    try std.testing.expectEqual(Config.CopyRamp.double, c.copy_ramp);
++    try std.testing.expect(!c.copy_shared);
+ }
+ 
+ test "checkSharedPrices: an unpriced shared-drafting setup is refused, every other shape passes" {
+diff --git a/zig/src/core/lanes/engine.zig b/zig/src/core/lanes/engine.zig
+index 0820bac97..b004d33c5 100644
+--- a/zig/src/core/lanes/engine.zig
++++ b/zig/src/core/lanes/engine.zig
+@@ -329,10 +329,7 @@ pub const Engine = struct {
+                 const own: usize = own_end - 1;
+                 if (p.kind == .copy) {
+                     win.observeCopied(e, s, p.recalled, own_kept, own);
+-                    if (e.alone or e.cfg.shared_copy_ramp) {
+-                        const width = s.copy_width orelse e.cfg.first_copy;
+-                        s.copy_width = if (own_kept == own) @min(e.cfg.max_copy, 2 * width + 1) else e.cfg.first_copy;
+-                    }
++                    win.rampCopy(e, s, p.recalled, own_kept, own);
+                 } else if (p.kind == .head) {
+                     if (p.lanes) |l| if (s.odds != null) s.observeLanes(l, path);
+                     const ds = try accept.depths(a, parents);
+diff --git a/zig/src/core/lanes/proposer.zig b/zig/src/core/lanes/proposer.zig
+index a9741895d..bae0c4a28 100644
+--- a/zig/src/core/lanes/proposer.zig
++++ b/zig/src/core/lanes/proposer.zig
+@@ -98,6 +98,20 @@ pub const Params = struct {
+     max_scan: usize = 0,
+     /// Chain index (newest pos + prev link) vs per-n-gram list; both give the same proposals.
+     chain: bool = true,
++    /// After a copy window misses, propose the source where it resumes past the edit, with no new suffix match.
++    resync: bool = false,
++    /// Resyncs that land nothing before the pending miss is dropped.
++    resync_tries: u32 = 2,
++    /// Source tokens past the miss searched for the last two tokens the target wrote.
++    resync_span: usize = 24,
++    /// ... and searched for the last token alone (an insertion, or a replacement longer than one token).
++    resync_near: usize = 4,
++    /// Tokens the target may write past a miss before the resync is dropped.
++    resync_wait: usize = 32,
++    /// Rows the missed copy must have landed to arm a resync: a copy that was copying, not a coincidence.
++    resync_min_kept: i64 = 2,
++    /// Only a copy whose source lies before this history index arms a resync (the host passes the prompt's length).
++    resync_source_end: usize = std.math.maxInt(usize),
+ };
+ 
+ /// Continuations with enough matching context; silent for `silence_rounds` asks after rejection, not rounds.
+@@ -126,6 +140,14 @@ pub const SuffixLookup = struct {
+     replay: @import("replay_draft.zig").Replay = .{},
+     last_source: enum { none, raw, json, vote, replay } = .none,
+     json: json_copy.JsonCopy,
++    last_from: usize = 0, // where the last proposal that returned tokens read them from
++    last_len: usize = 0, // the history's length at that proposal
++    last_out: bool = false, // the latest ask returned tokens
++    last_resync: bool = false, // ... and a resync, not a suffix match, placed them
++    resync_miss: ?usize = null, // the history index of the first draft the target rejected (null: none pending)
++    resync_base: usize = 0, // the history's length right after that round
++    resync_tried: u32 = 0, // resyncs since that miss that landed nothing
++    resyncs: i64 = 0, // proposals a resync placed
+ 
+     pub fn init(gpa: Allocator, params: Params) !SuffixLookup {
+         if (params.ngram < 1 or params.ngram > max_ngram) return error.BadNgram;
+@@ -320,12 +342,15 @@ pub const SuffixLookup = struct {
+         s.last_confident = false;
+         s.last_end = 0;
+         s.last_source = .none;
++        s.last_out = false;
++        s.last_resync = false;
+         const changed = s.indexed > history.len or (s.indexed != 0 and !std.mem.eql(u32, &s.keyAt(history, s.indexed), &s.last_key));
+         if (changed) {
+             s.clearIndex();
+             s.indexed = 0;
+             s.json.deinit();
+             s.json = .init(s.gpa);
++            s.resync_miss = null;
+         }
+         if (max_draft <= 0) return s.out.items;
+         if (s.params.prior_reply.len != 0 and history.len >= s.params.prompt_len) {
+@@ -363,7 +388,7 @@ pub const SuffixLookup = struct {
+                 }
+             }
+         }
+-        return s.emitRaw(history, raw);
++        return s.emitRawOrResync(history, tail, raw, max_draft);
+     }
+ 
+     fn emitRaw(s: *SuffixLookup, history: []const u32, raw: RawMatch) ![]const u32 {
+@@ -375,9 +400,33 @@ pub const SuffixLookup = struct {
+         try s.out.appendSlice(s.gpa, history[raw.end..][0..raw.count]);
+         s.proposals += 1;
+         s.proposed_tokens += @intCast(raw.count);
++        s.last_out = true;
++        s.last_from = raw.end;
++        s.last_len = history.len;
+         return s.out.items;
+     }
+ 
++    fn emitRawOrResync(s: *SuffixLookup, history: []const u32, tail: []const u32, raw: RawMatch, max_draft: i64) ![]const u32 {
++        if (raw.count > 0) return s.emitRaw(history, raw);
++        s.last_match = raw.len;
++        s.last_end = raw.end;
++        const best_end = s.resyncFrom(history, tail) orelse return s.out.items;
++        s.last_resync = true;
++        s.last_match = s.params.confident_match;
++        s.last_end = best_end;
++        const count = @min(history.len - best_end, @as(usize, @intCast(max_draft)));
++        try s.out.appendSlice(s.gpa, history[best_end..][0..count]);
++        if (s.out.items.len > 0) {
++            s.last_source = .raw;
++            s.proposals += 1;
++            s.proposed_tokens += @intCast(s.out.items.len);
++            s.resyncs += 1;
++            s.last_out = true;
++            s.last_from = best_end;
++            s.last_len = history.len;
++        }
++        return s.out.items;
++    }
+     const none = std.math.maxInt(u32);
+ 
+     /// An n-gram's earlier positions, newest first: the chain's links, or the list read backwards.
+@@ -403,6 +452,49 @@ pub const SuffixLookup = struct {
+         }
+     };
+ 
++    /// Where the source resumes past the pending miss: a deletion, a substitution, or the tokens written matched.
++    fn resyncFrom(s: *const SuffixLookup, history: []const u32, tail: []const u32) ?usize {
++        if (!s.params.resync or tail.len != 0) return null;
++        const miss = s.resync_miss orelse return null;
++        if (history.len < s.resync_base or history.len - s.resync_base >= s.params.resync_wait) return null;
++        if (s.resync_tried >= s.params.resync_tries) return null;
++        const written = history[s.resync_base - 1 ..];
++        if (written.len == 0) return null;
++        const last = written[written.len - 1];
++        const end = history.len - written.len;
++        if (written.len >= 2) {
++            const prev = written[written.len - 2];
++            var j = miss;
++            while (j + 1 < end and j <= miss + s.params.resync_span) : (j += 1) {
++                if (j >= 1 and history[j - 1] == prev and history[j] == last) return j + 1;
++            }
++        }
++        var j = miss;
++        while (j + 1 < end and j <= miss + s.params.resync_near) : (j += 1) {
++            if (history[j] == last) return j + 1;
++        }
++        return if (written.len == 1 and miss + 1 < history.len) miss + 1 else null;
++    }
++
++    /// A missed copy that was landing arms a resync; false: a resync landed nothing, so it spends a try alone.
++    fn observeResync(s: *SuffixLookup, proposed: i64, accepted: i64) bool {
++        if (accepted >= proposed) {
++            s.resync_miss = null;
++            return true;
++        }
++        if (s.last_resync and accepted == 0) {
++            s.resync_tried += 1;
++            return false;
++        }
++        s.resync_miss = null;
++        if (accepted >= s.params.resync_min_kept and s.last_from < s.params.resync_source_end) {
++            s.resync_miss = s.last_from + @as(usize, @intCast(accepted));
++            s.resync_base = s.last_len + @as(usize, @intCast(accepted)) + 1;
++            s.resync_tried = 0;
++        }
++        return true;
++    }
++
+     fn joined(history: []const u32, tail: []const u32, i: usize) u32 {
+         return if (i < history.len) history[i] else tail[i - history.len];
+     }
+@@ -427,6 +519,7 @@ pub const SuffixLookup = struct {
+             s.json.observe(proposed, accepted, s.params.window, s.params.silence_rounds);
+             return;
+         }
++        if (s.params.resync and !s.observeResync(proposed, accepted)) return;
+         try s.recent.append(s.gpa, accepted);
+         if (s.recent.items.len > s.params.window) {
+             const drop = s.recent.items.len - s.params.window;
+@@ -485,6 +578,103 @@ test "suffix lookup copies the continuation after a repeated n-gram" {
+     try std.testing.expectEqual(@as(i64, 3), s.last_match);
+ }
+ 
++test "a resync proposes the source past an edit, realigns on what the target wrote, and gives up bounded" {
++    const gpa = std.testing.allocator;
++    var s = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2, .resync = true });
++    defer s.deinit();
++    var ctx: std.ArrayList(u32) = .empty;
++    defer ctx.deinit(gpa);
++    try ctx.appendSlice(gpa, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    try std.testing.expectEqualSlices(u32, &.{ 4, 5, 6, 7, 8 }, try s.propose(ctx.items, 5));
++    try std.testing.expect(!s.last_resync);
++    // the target kept 4 and 5, then said 50 for 6 (a substitution): the context grew by the kept rows and its own
++    try s.observe(5, 2);
++    try ctx.appendSlice(gpa, &.{ 4, 5, 50 });
++    try std.testing.expectEqualSlices(u32, &.{ 7, 8, 9, 1, 2 }, try s.propose(ctx.items, 5));
++    try std.testing.expect(s.last_resync and s.last_match >= 24);
++    try std.testing.expectEqual(@as(usize, 6), s.last_end);
++    // the same proposal again on the same context, at the width asked
++    try std.testing.expectEqualSlices(u32, &.{ 7, 8 }, try s.propose(ctx.items, 2));
++    try s.observe(2, 2);
++    try ctx.appendSlice(gpa, &.{ 7, 8, 60 });
++    try std.testing.expectEqual(@as(usize, 0), (try s.propose(ctx.items, 5)).len);
++    try std.testing.expectEqual(@as(?usize, null), s.resync_miss);
++    // a deletion: copying 1 2 3, the target skips 4 and says 5 at once, so the source resumes at 6
++    var t = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2, .resync = true, .resync_min_kept = 0 });
++    defer t.deinit();
++    var c2: std.ArrayList(u32) = .empty;
++    defer c2.deinit(gpa);
++    try c2.appendSlice(gpa, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    _ = try t.propose(c2.items, 3);
++    try t.observe(3, 0);
++    try c2.append(gpa, 5);
++    try std.testing.expectEqualSlices(u32, &.{ 6, 7, 8 }, try t.propose(c2.items, 3));
++    // a resync that lands nothing spends a try; while the target is still inside its edit it gets no proposal
++    try t.observe(3, 0);
++    try std.testing.expectEqual(@as(u32, 1), t.resync_tried);
++    try c2.appendSlice(gpa, &.{ 70, 71 });
++    try std.testing.expectEqual(@as(usize, 0), (try t.propose(c2.items, 3)).len);
++    try c2.append(gpa, 6);
++    try std.testing.expectEqualSlices(u32, &.{ 7, 8, 9 }, try t.propose(c2.items, 3));
++    try std.testing.expect(t.last_resync);
++    // two resyncs that land nothing end this miss, and none of them silences the proposer
++    try t.observe(3, 0);
++    try c2.append(gpa, 80);
++    try std.testing.expectEqual(@as(usize, 0), (try t.propose(c2.items, 3)).len);
++    try std.testing.expectEqual(@as(i64, 0), t.silent_for);
++}
++
++test "a resync is armed only by a copy that was landing, and only out of the prompt" {
++    const gpa = std.testing.allocator;
++    var s = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2, .resync = true });
++    defer s.deinit();
++    var ctx: std.ArrayList(u32) = .empty;
++    defer ctx.deinit(gpa);
++    try ctx.appendSlice(gpa, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    // a coincidental match the target leaves at once: nothing pends, the next ask needs a suffix match again
++    _ = try s.propose(ctx.items, 3);
++    try s.observe(3, 1);
++    try ctx.appendSlice(gpa, &.{ 4, 50 });
++    try std.testing.expectEqual(@as(?usize, null), s.resync_miss);
++    try std.testing.expectEqual(@as(usize, 0), (try s.propose(ctx.items, 3)).len);
++    // a reply repeating its own lines (its source past the prompt) never resyncs
++    var t = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2, .resync = true, .resync_source_end = 2 });
++    defer t.deinit();
++    var c2: std.ArrayList(u32) = .empty;
++    defer c2.deinit(gpa);
++    try c2.appendSlice(gpa, &.{ 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    _ = try t.propose(c2.items, 3);
++    try t.observe(3, 2);
++    try c2.appendSlice(gpa, &.{ 4, 5, 50 });
++    try std.testing.expectEqual(@as(?usize, null), t.resync_miss);
++    try std.testing.expectEqual(@as(usize, 0), (try t.propose(c2.items, 3)).len);
++    // the same copy out of the prompt does arm one
++    var u = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2, .resync = true, .resync_source_end = 11 });
++    defer u.deinit();
++    var c3: std.ArrayList(u32) = .empty;
++    defer c3.deinit(gpa);
++    try c3.appendSlice(gpa, &.{ 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    _ = try u.propose(c3.items, 3);
++    try u.observe(3, 2);
++    try c3.appendSlice(gpa, &.{ 4, 5, 50 });
++    try std.testing.expectEqualSlices(u32, &.{ 7, 8, 9 }, try u.propose(c3.items, 3));
++}
++
++test "resync off leaves every proposal and the silence rule as they were" {
++    const gpa = std.testing.allocator;
++    var s = try SuffixLookup.init(gpa, .{ .ngram = 2, .min_match = 2 });
++    defer s.deinit();
++    var ctx: std.ArrayList(u32) = .empty;
++    defer ctx.deinit(gpa);
++    try ctx.appendSlice(gpa, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3 });
++    _ = try s.propose(ctx.items, 5);
++    try s.observe(5, 2);
++    try ctx.appendSlice(gpa, &.{ 4, 5, 50 });
++    try std.testing.expectEqual(@as(usize, 0), (try s.propose(ctx.items, 5)).len);
++    try std.testing.expectEqual(@as(?usize, null), s.resync_miss);
++    try std.testing.expect(!s.last_resync);
++}
++
+ test "a drafted tail continues the history's copy, and history alone is indexed" {
+     const gpa = std.testing.allocator;
+     var s = try SuffixLookup.init(gpa, .{ .ngram = 3, .min_match = 4 });
+diff --git a/zig/src/core/lanes/stream.zig b/zig/src/core/lanes/stream.zig
+index a923a492f..cd03db645 100644
+--- a/zig/src/core/lanes/stream.zig
++++ b/zig/src/core/lanes/stream.zig
+@@ -261,6 +261,8 @@ pub const Stream = struct {
+     draft_chances: std.ArrayList(f64) = .empty, // last full head prices, retained through zero-row rounds
+     draft_chances_cut: ?usize = null, // first chance a cut left unknown (null: measured); a chances hook marks it
+     copy_width: ?u32 = null,
++    copy_prompt: bool = false, // the last copied window read out of the prompt (windows.rampCopy)
++
+     pub fn init(gpa: Allocator, spec: Spec) !Stream {
+         const init_think_open = spec.think_open orelse (spec.think_budget > 0 or (spec.loop_guard and spec.think_end >= 0));
+         var s: Stream = .{
+@@ -349,6 +351,7 @@ pub const Stream = struct {
+         s.draft_chances = .empty;
+         s.draft_chances_cut = null;
+         s.copy_width = null;
++        s.copy_prompt = false;
+         s.proposal_depth = null;
+     }
+ 
+diff --git a/zig/src/core/lanes/windows.zig b/zig/src/core/lanes/windows.zig
+index 62894e87f..b5d7c5503 100644
+--- a/zig/src/core/lanes/windows.zig
++++ b/zig/src/core/lanes/windows.zig
+@@ -219,7 +219,8 @@ fn headTrunk(e: *Engine, s: *Stream, p: Plan, levels: usize) !?fill.Trunk {
+ /// A copy from the context backed by `enter_match` ids (Python `_copy_proposal`), else Recall's when it should pay.
+ pub fn copyProposal(e: *Engine, s: *Stream) !Copy {
+     if (e.cfg.max_copy == 0 or s.force.items.len > 0 or (e.cfg.root_copies and s.root_copy_miss)) return .{};
+-    const width: u32 = if (e.alone) (s.copy_width orelse e.cfg.first_copy) else e.cfg.first_copy;
++    const ramped = e.alone or (e.cfg.copy_shared and s.copy_prompt);
++    const width: u32 = if (ramped) (s.copy_width orelse e.cfg.first_copy) else e.cfg.first_copy;
+     const most = @min(@as(i64, width), s.draftRoom() - 1);
+     if (s.proposer) |p| if (!e.alone or e.cfg.lone_copies) {
+         // a priced proposer's drafts are as it gives them, its none too: no width, length or match gate, no Recall
+@@ -482,6 +483,23 @@ pub fn observeCopied(e: *const Engine, s: *Stream, recalled: bool, kept: usize,
+     s.copied_broke[i] = copy_decay * s.copied_broke[i] + @as(f64, @floatFromInt(@intFromBool(kept < offered)));
+ }
+ 
++/// A copied window's next width: the lone ramp, which shared rounds take under copy_shared for prompt copies only.
++pub fn rampCopy(e: *const Engine, s: *Stream, recalled: bool, kept: usize, offered: usize) void {
++    const at: ?usize = if (recalled) null else if (s.proposer) |pr| pr.lastEnd() else null;
++    s.copy_prompt = if (at) |x| x <= s.prompt_len else false;
++    if (!e.alone and !e.cfg.shared_copy_ramp and !(e.cfg.copy_shared and s.copy_prompt)) return;
++    const width = s.copy_width orelse e.cfg.first_copy;
++    // The ramp is the state rule, not a cap: with copy drafts max_copy derives as exact_width - 1 (0 without
++    // them), and the lone ramp takes min(max_copy, 2 * width + 1), held at that boundary by the rampCopy tests.
++    s.copy_width = if (kept == offered) switch (e.cfg.copy_ramp) {
++        .double => @min(e.cfg.max_copy, 2 * width + 1),
++        .jump => e.cfg.max_copy,
++    } else switch (e.cfg.copy_miss) {
++        .first => e.cfg.first_copy,
++        .keep => width,
++    };
++}
++
+ /// A context copy's appended rows: each its parent's chance times the stream's copy rate; the drafts keep their own.
+ fn planChances(e: *Engine, p: Plan, n: usize) ![]const f64 {
+     if (!p.context_copy or p.branch_from == 0 or p.parents == null or n < p.branch_from) return nodeChances(e, p.stream, n);
+@@ -552,6 +570,55 @@ test "a copy is trusted after a long match, or out of the prompt early in the re
+     try std.testing.expect(!trustedCopy(&s)); // out of the prompt, past the reply's first tokens
+ }
+ 
++test "shared rounds take the lone ramp only under copy_shared, and only for copies out of the prompt" {
++    const a = std.testing.allocator;
++    const Cfg = @import("config.zig").Config;
++    var cfg = try Cfg.init(a, .{ .exact_width = 32, .first_copy_rows = 16, .mtp = true, .speculate = true, .drafts = 15, .hidden_rows = true, .batch_rows = 64, .max_streams = 8 }, 32, 31);
++    defer cfg.deinit(a);
++    try std.testing.expectEqual(@as(u32, 15), cfg.first_copy);
++    try std.testing.expectEqual(@as(u32, 31), cfg.max_copy);
++    var target: @import("fake.zig").Fake = .{ .gpa = a };
++    defer target.deinit();
++    var clock: @import("fake.zig").FixedClock = .{};
++    var e = Engine.init(a, &cfg, target.backend(), clock.clock());
++    defer e.deinit();
++    e.alone = false;
++    var look = try @import("proposer.zig").SuffixLookup.init(a, .{ .min_match = 4 });
++    defer look.deinit();
++    var prompt: [100]u32 = undefined;
++    for (&prompt, 0..) |*t, i| t.* = @intCast(1000 + i);
++    var s = try Stream.init(a, .{ .id = "s", .prompt = &prompt, .max_new = 400, .proposer = look.proposer() });
++    defer s.deinit(a);
++    try s.context.appendSlice(a, prompt[0..20]);
++    s.copy_width = 31;
++    s.copy_prompt = true;
++    // a stream in a shared round copies first_copy rows, whatever its ramp reached
++    try std.testing.expectEqual(@as(usize, 15), (try copyProposal(&e, &s)).tokens.len);
++    cfg.copy_shared = true;
++    try std.testing.expectEqual(@as(usize, 31), (try copyProposal(&e, &s)).tokens.len);
++    s.copy_prompt = false;
++    try std.testing.expectEqual(@as(usize, 15), (try copyProposal(&e, &s)).tokens.len);
++    // the ramp itself: the copy's source is read back from the proposer, so a prompt copy ramps in a shared round
++    s.copy_width = 15;
++    rampCopy(&e, &s, false, 15, 15);
++    try std.testing.expect(s.copy_prompt);
++    try std.testing.expectEqual(@as(?u32, 31), s.copy_width);
++    rampCopy(&e, &s, false, 3, 31);
++    try std.testing.expectEqual(@as(?u32, 15), s.copy_width);
++    cfg.copy_miss = .keep;
++    cfg.copy_ramp = .jump;
++    rampCopy(&e, &s, false, 3, 15);
++    try std.testing.expectEqual(@as(?u32, 15), s.copy_width);
++    rampCopy(&e, &s, false, 15, 15);
++    try std.testing.expectEqual(@as(?u32, 31), s.copy_width);
++    // with copy_shared off a shared round's copy never moves the width, and a recalled copy is not a prompt copy
++    cfg.copy_shared = false;
++    rampCopy(&e, &s, false, 3, 31);
++    try std.testing.expectEqual(@as(?u32, 31), s.copy_width);
++    rampCopy(&e, &s, true, 3, 31);
++    try std.testing.expect(!s.copy_prompt);
++}
++
+ /// The head's chance for each held draft, else (a sampled draw has none) chains from per-depth acceptance.
+ pub fn nodeChances(e: *Engine, s: *Stream, n: usize) ![]const f64 {
+     const a = e.arena.allocator();
+diff --git a/zig/src/native/cuda_startup_phase.zig b/zig/src/native/cuda_startup_phase.zig
+index 5b0440319..5d3d801ab 100644
+--- a/zig/src/native/cuda_startup_phase.zig
++++ b/zig/src/native/cuda_startup_phase.zig
+@@ -6,8 +6,19 @@ const lanes = @import("lanes");
+ const nemotron = @import("nemotron");
+ const kv_pages = @import("cuda_kv_pool.zig");
+ const family_memory = @import("cuda_family_memory.zig");
++const environment = @import("sys").environment;
+ pub const Hook = ?*const fn (*anyopaque, cuda.startup_watch.Phase) void;
+ 
++/// The copy policy from TENSORFOLD_COPY_*; every setting unset leaves the engine's own widening rule.
++fn copyPolicy(h: anytype) !void {
++    if (try environment.read(?u8, "TENSORFOLD_COPY_MISS", null)) |v| h.cfg.copy_miss = @enumFromInt(v);
++    if (try environment.read(?u8, "TENSORFOLD_COPY_RAMP", null)) |v| h.cfg.copy_ramp = @enumFromInt(v);
++    if (try environment.read(?bool, "TENSORFOLD_COPY_SHARED", null)) |v| h.cfg.copy_shared = v;
++    if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC", null)) |v| h.host.resync = v;
++    if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", null)) |v| h.host.resync_prompt_only = v;
++    std.log.info("copy policy: miss {s}, ramp {s}, shared rounds {s}, resync {s}", .{ @tagName(h.cfg.copy_miss), @tagName(h.cfg.copy_ramp), if (h.cfg.copy_shared) "ramp prompt copies" else "first width", if (!h.host.resync) "off" else if (h.host.resync_prompt_only) "prompt copies" else "every copy" });
++}
++
+ pub fn readiness(h: anytype, comptime F: type) void {
+     if (@hasDecl(F, "startup_phase")) h.startup_phase = F.startup_phase;
+     if (@hasDecl(F, "healthy")) h.health = .{ .ctx = h.family, .read = F.healthy };
+@@ -32,6 +43,7 @@ pub fn serve(h: anytype, io: std.Io, facts: lanes.Model, rows: u32, info: api.In
+     h.core = lanes.Engine.init(h.gpa, &h.cfg, callbacks.backend(h), clock);
+     errdefer h.core.deinit();
+     h.host = api.LaneHost.init(h.gpa, io, &h.core, info);
++    try copyPolicy(h);
+     h.host.on_thread = .{ .ctx = h, .run = callbacks.initThread };
+     h.host.memory = if (h.gpu != null) .{ .read = family_memory.read } else null;
+     h.host.explain = explain;
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index fc41f5789..59563ec22 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -340,6 +340,11 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_FACT_ROWS", .scope = .flashnext, .kind = .size, .only = &.{ 0, 64, 128 }, .forms = "0, 64 or 128 (default 64; 128 uses 128-pair items; 0 never takes the tiles)" },
+     .{ .name = "TF_FLASHNEXT_KV_PAGE_TEST", .scope = .flashnext, .kind = .size, .forms = "a page size the kernels take, whole blocks of the indexer's ratio up to the window (unset: off)" },
+     .{ .name = "TF_FLASHNEXT_CONFIDENCE", .scope = .flashnext, .kind = .signed_real, .forms = "a finite number (default -0.4)" },
++    .{ .name = "TENSORFOLD_COPY_MISS", .scope = .cuda, .kind = .word, .words = &.{ "first", "keep" }, .forms = "first or keep (the copy width after a miss; unset keeps the engine's rule)" },
++    .{ .name = "TENSORFOLD_COPY_RAMP", .scope = .cuda, .kind = .word, .words = &.{ "double", "jump" }, .forms = "double or jump (how the copy width grows; unset keeps the engine's rule)" },
++    .{ .name = "TENSORFOLD_COPY_SHARED", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 ramps prompt copies in shared rounds; unset keeps the engine's rule)" },
++    .{ .name = "TENSORFOLD_COPY_RESYNC", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 re-finds a copy's source after a miss; unset keeps the engine's rule)" },
++    .{ .name = "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 limits the resync's sources to the prompt; unset keeps the engine's rule)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT", .scope = .flashnext, .kind = .word, .words = &.{"rows"}, .forms = "rows for the rows path (unset or blank keeps the plain path)" },
+     .{ .name = "TENSORFOLD_API_KEY", .scope = .chat, .kind = .path, .trim = " \t\n\r\x0b\x0c", .forms = "API keys split by commas, without control characters (checked here by tensorfold chat --url)" },
+     .{ .name = "TF_FLASHNEXT_DRAFT_HEAD", .scope = .flashnext, .kind = .word, .words = &.{ "bf16", "affine4" }, .forms = "bf16 or affine4 (unset or blank keeps affine4, a bf16 language head's draft rows as 4-bit groups of 32; bf16 keeps the rows as stored)" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 9afaebef4..c2a7f9040 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -579,6 +579,16 @@ pub const valid = [_]Case{
+     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "0", .n = 0 },
+     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "4", .n = 4 },
+     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "4294967295", .n = std.math.maxInt(u32) },
++    .{ .name = "TENSORFOLD_COPY_MISS", .raw = "first", .n = 0 },
++    .{ .name = "TENSORFOLD_COPY_MISS", .raw = "keep", .n = 1 },
++    .{ .name = "TENSORFOLD_COPY_RAMP", .raw = "double", .n = 0 },
++    .{ .name = "TENSORFOLD_COPY_RAMP", .raw = "jump", .n = 1 },
++    .{ .name = "TENSORFOLD_COPY_SHARED", .raw = "0", .n = 0 },
++    .{ .name = "TENSORFOLD_COPY_SHARED", .raw = "1", .n = 1 },
++    .{ .name = "TENSORFOLD_COPY_RESYNC", .raw = "0", .n = 0 },
++    .{ .name = "TENSORFOLD_COPY_RESYNC", .raw = "1", .n = 1 },
++    .{ .name = "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", .raw = "0", .n = 0 },
++    .{ .name = "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", .raw = "1", .n = 1 },
+ } ++ @import("environment_exl3_small_m_valid.zig").cases(Case) ++ @import("environment_load_direct.zig").cases(Case) ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_nvfp4_prefill_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case) ++ @import("environment_ernie5_5_valid.zig").cases(Case) ++ @import("environment_pair_valid.zig").cases(Case) ++ @import("environment_prefill_between_valid.zig").cases(Case) ++ @import("environment_adaptive.zig").cases(Case) ++ @import("environment_hip_exl3_valid.zig").cases(Case) ++ @import("environment_draft_vocab_valid.zig").cases(Case) ++ @import("environment_qwen35_tail_valid.zig").cases(Case) ++ @import("environment_qwen35_anchor_valid.zig").cases(Case) ++ @import("environment_path_b_valid.zig").cases(Case) ++ @import("environment_tp_nap.zig").cases(Case) ++ @import("environment_head_screen_valid.zig").cases(Case) ++ @import("environment_nemochonk.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.

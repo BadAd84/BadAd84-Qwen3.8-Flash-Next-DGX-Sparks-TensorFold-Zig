@@ -12,3 +12,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 ## Seated by OTS-1929 (in progress)
 | patch | lever | upstream change adapted to | what was done | check that still covers it |
 |---|---|---|---|---|
+| 0002 | copy-resync | `532eb0e70`, `a5bf1f900`, `b8fdfc345` (indexed_suffix / vote_below / prior_reply in `SuffixLookup.init`) | `lane_stream.zig` keeps upstream's init fields and adds `resync`, the resync-aware `min_match` and `resync_source_end`; `windows.zig` keeps the ramp test and upstream's doc line. The five `TENSORFOLD_COPY_*` reads move from raw getenv to registry rows (the env-names and lean checks refuse a raw read) | test-lanes-host, test-indexed-suffix-flashnext-host, test-environment-host |
