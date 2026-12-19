@@ -1,0 +1,612 @@
+diff --git a/docs/environment.md b/docs/environment.md
+index 840cde9bd..0873e1095 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -179,6 +179,7 @@ Diagnostics quote and escape the supplied text so it cannot create another termi
+ | `TF_DENSE_PROMPT_BF16` | Exactly `0` or `1`; default on |
+ | `TF_TFQ5_SHAPE_SPLIT` | Metal TFQ5 decode (1-8 rows): exactly `0` or `1`; default `0`. `0` keeps the split-K chosen from the shape and the row count. `1` chooses it from the shape alone, so each of 2-8 batched rows sums in the same order as a one-row run; batched tokens can then differ from the default |
+ | `TF_DENSE_ROWS_COLS` | CUDA `dense_rows`: exactly `0` or `1`; default off. `1` selects the column-batched unscaled and scaled variants when the fatbin carries them; a missing variant keeps the default dispatch. Output arithmetic is unchanged, and unset, blank or `0` keeps the default dispatch |
++| `TF_QMMF_LDO` | Exactly `0` or `1`, read when Flash Next's CUDA pass launches; default off. `1` writes a mixed projection's block-FP8 segment and its BF16 tail straight into the consumer's wider rows, through a separate strided kernel family — no zero-padded columns and no column copy — and falls back wherever only dense rows exist (a reduce call's partials, the unsplit K32 prompt tile, the fused-split form). Every output bit is the dense form's |
+ | `TF_HY4_MEM_FLOOR_GIB` | Whole GiB of MemAvailable below which `tf-hy4-cuda-generate`'s loader stops; default 10 |
+ | `TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS` | Exactly `0` or `1`, checked when the CUDA backend starts; default off ([profiles](profiles.md)) |
+ | `TF_PROMPT_INTERMEDIATE` | Exactly `0` or `1`, checked when the CUDA backend starts; default off. `1` keeps Flash Next's ladder of intermediate prompt-cache checkpoints under a long prompt's history |
+diff --git a/zig/build/qmmf_prompt_host.zig b/zig/build/qmmf_prompt_host.zig
+index fe43a0186..847206bc0 100644
+--- a/zig/build/qmmf_prompt_host.zig
++++ b/zig/build/qmmf_prompt_host.zig
+@@ -58,4 +58,12 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, core: *std.Build.Module, st
+     }) }));
+     b.step("test-qmmf-dots-prompt-host", "The dots.mocr prompt shapes the dense engine serves stay prompt-eligible without a GPU").dependOn(&dots_shapes.step);
+     step.dependOn(&dots_shapes.step);
++    const stride_host = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
++        .root_source_file = b.path("zig/tests/cuda/qmmf_stride_host.zig"),
++        .target = host,
++        .link_libc = true,
++        .imports = &.{.{ .name = "cuda", .module = cuda }},
++    }) }));
++    b.step("test-qmmf-stride-host", "The lane's strided entries and their refusals without a GPU").dependOn(&stride_host.step);
++    step.dependOn(&stride_host.step);
+ }
+diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
+index 26e49bf7e..e2fc0cc8c 100644
+--- a/zig/kernels/cuda/qmmf.cu
++++ b/zig/kernels/cuda/qmmf.cu
+@@ -163,6 +163,46 @@ TF_SHARED_DOWN_FP4(tf_qmmf_shared32_fp4, 32, 64)
+ TF_SHARED_DOWN_FP4(tf_qmmf_shared64_fp4, 64, 64)
+ #undef TF_SHARED_DOWN_FP4
+ 
++// The strided body TF_QMMF_LDO engages: qmmf_body's arithmetic, bf16 out, the output's rows `ldo` apart (0: dense).
++// A separate definition, so qmmf_kernel's own body, ABI and instances stay exactly as they are.
++template <int MODE, int BM, int BN, int WM, int WN, int STAGES, bool F32, bool CLUSTER, bool FUSE>
++__device__ __forceinline__ void qmmf_ld_body(
++        const __nv_bfloat16* __restrict__ x, const unsigned char* __restrict__ w, const uint8_t* __restrict__ bs,
++        float scale, void* __restrict__ out, float* __restrict__ part, int M, int N, int K, int SK, int npad, int ldx,
++        int group, int ldo) {
++#define TF_QMMF_LDO ldo
++#include "qmmf_body.cuh"
++#undef TF_QMMF_LDO
++}
++
++// The strided entries: the forms the mixed projections' segments take (Pass.lane), at the generic kernel's tiles.
++// The block-FP8 head is unsliced, so it has the plain tiles; the BF16 tail slices K four ways at these widths, so it
++// has the cluster, fused and 16x32 half forms and no plain one.
++#define TF_QMMF_LD(NAME, MODE, BM, CLUSTER, FUSE) \
++extern "C" __global__ void __launch_bounds__(128) NAME( \
++        const __nv_bfloat16* __restrict__ x, const unsigned char* __restrict__ w, const uint8_t* __restrict__ bs, \
++        float scale, void* __restrict__ out, float* __restrict__ part, int M, int N, int K, int SK, int npad, \
++        int ldx, int group, int ldo) { \
++    qmmf_ld_body<MODE, BM, 64, 1, 4, 4, false, CLUSTER, FUSE>(x, w, bs, scale, out, part, M, N, K, SK, npad, ldx, group, ldo); \
++}
++#define TF_QMMF_LD_HALF(NAME, MODE, BM, CLUSTER) \
++extern "C" __global__ void __launch_bounds__(128) NAME( \
++        const __nv_bfloat16* __restrict__ x, const unsigned char* __restrict__ w, const uint8_t* __restrict__ bs, \
++        float scale, void* __restrict__ out, float* __restrict__ part, int M, int N, int K, int SK, int npad, \
++        int ldx, int group, int ldo) { \
++    qmmf_ld_body<MODE, BM, 32, 1, 4, 4, false, CLUSTER, false>(x, w, bs, scale, out, part, M, N, K, SK, npad, ldx, group, ldo); \
++}
++TF_QMMF_LD(tf_qmmf_ld_fp8g_16, FP8G, 16, false, false)
++TF_QMMF_LD(tf_qmmf_ld_fp8g_32, FP8G, 32, false, false)
++TF_QMMF_LD(tf_qmmf_ld_fp8g_64, FP8G, 64, false, false)
++TF_QMMF_LD(tf_qmmf_ld_bf16_32c, BF16, 32, true, false)
++TF_QMMF_LD(tf_qmmf_ld_bf16_64c, BF16, 64, true, false)
++TF_QMMF_LD(tf_qmmf_ld_bf16_64f, BF16, 64, false, true)
++TF_QMMF_LD_HALF(tf_qmmf_ld_bf16_16h, BF16, 16, false)
++TF_QMMF_LD_HALF(tf_qmmf_ld_bf16_16hc, BF16, 16, true)
++#undef TF_QMMF_LD_HALF
++#undef TF_QMMF_LD
++
+ // The read-out's glue inside its two products (TF_FLASHNEXT_READOUT_FUSE), op for op as flashnext_hc.cu's.
+ __device__ __forceinline__ float hc_bsig(float x) { return tf_glue::rbf(tf_glue::tf_sigmoid(x)); }
+ __device__ __forceinline__ float hc_bsilu(float x) { return tf_glue::rbf(tf_glue::tf_silu(x)); }
+diff --git a/zig/kernels/cuda/qmmf_body.cuh b/zig/kernels/cuda/qmmf_body.cuh
+index fddac6b32..92d198795 100644
+--- a/zig/kernels/cuda/qmmf_body.cuh
++++ b/zig/kernels/cuda/qmmf_body.cuh
+@@ -396,21 +396,25 @@
+                     continue;
+                 }
+                 const float v0 = acc[i][j][2 * h] * scale, v1 = acc[i][j][2 * h + 1] * scale;
+-                if (F32) {
++                // TF_QMMF_LDO: the strided entries' rows `ldo` apart (0: dense). The shared slots pass `ldy`; the
++                // generic kernel has neither, so its `ld` is N and the pair store's test is the one it always made.
++                const int ld =
+ #ifdef TF_QMMF_STRIDED
+-                    float* dst = reinterpret_cast<float*>(out) + static_cast<size_t>(row) * ldy + col;
++                    ldy;
++#elif defined(TF_QMMF_LDO)
++                    TF_QMMF_LDO == 0 ? N : TF_QMMF_LDO;
+ #else
+-                    float* dst = reinterpret_cast<float*>(out) + static_cast<size_t>(row) * N + col;
++                    N;
+ #endif
++                if (F32) {
++                    float* dst = reinterpret_cast<float*>(out) + static_cast<size_t>(row) * ld + col;
+                     if (col < N) dst[0] = v0;
+                     if (col + 1 < N) dst[1] = v1;
+                 } else {
+-#ifdef TF_QMMF_STRIDED
+-                    __nv_bfloat16* dst = reinterpret_cast<__nv_bfloat16*>(out) + static_cast<size_t>(row) * ldy + col;
+-#else
+-                    __nv_bfloat16* dst = reinterpret_cast<__nv_bfloat16*>(out) + static_cast<size_t>(row) * N + col;
+-#endif
+-                    if (col + 1 < N && (N & 1) == 0)
++                    __nv_bfloat16* dst = reinterpret_cast<__nv_bfloat16*>(out) + static_cast<size_t>(row) * ld + col;
++                    // the pair store needs a 4-aligned address, so the test is the row stride's parity: an odd `ld`
++                    // alternates it row to row and takes the scalar stores (nobody reaches one today)
++                    if (col + 1 < N && (ld & 1) == 0)
+                         *reinterpret_cast<__nv_bfloat162*>(dst) = __floats2bfloat162_rn(v0, v1);
+                     else {
+                         if (col < N) dst[0] = __float2bfloat16_rn(v0);
+diff --git a/zig/src/core/contract/qmmf_ld_records.zig b/zig/src/core/contract/qmmf_ld_records.zig
+new file mode 100644
+index 000000000..c274cb10a
+--- /dev/null
++++ b/zig/src/core/contract/qmmf_ld_records.zig
+@@ -0,0 +1,42 @@
++//! The qmmf strided entries (TF_QMMF_LDO): the block-FP8 head's plain tiles and the BF16 tail's cluster, fused and
++//! 16x32 half forms, bf16 out, the rows `ldo` apart. Rows are nvcc 13.0.88's (OTS-601 step 0, 2026-12-03) for sm_80,
++//! sm_86, sm_89, sm_120a and sm_121a, in the registry's own column order (`limits.sms`: sm_80, sm_86, sm_89, sm_120,
++//! sm_121); `later_pending` keeps 13.2 and later from comparing rows a different compiler produced. nvcc 13.3.73 builds
++//! the same family at 56, 56, 108, 48, 56, 138, 40, 40 registers on sm_120a and sm_121a (spark6 live, 2026-12-03); the
++//! three entries where 13.0 differs are `bf16_32c` (47 against 48), `bf16_64f` (141 against 138) and `bf16_16h`
++//! (37 and 39 against 40).
++const std = @import("std");
++const registry = @import("registry.zig");
++const limits = @import("limits.zig");
++
++fn usage(regs: [5]u32) [5]limits.Usage {
++    var out: [5]limits.Usage = undefined;
++    for (&out, regs) |*u, count| u.* = .{ .regs = count, .static = 0, .bound = 128 };
++    return out;
++}
++
++pub const records = [_]registry.CudaRecord{
++    .{ .launch = .{ .name = "qmmf strided fp8g 16", .symbol = "tf_qmmf_ld_fp8g_16", .image = "qmmf", .threads = 128, .dynamic = 25600, .min_sm = 80 }, .usage = usage(.{ 92, 92, 92, 56, 56 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided fp8g 32", .symbol = "tf_qmmf_ld_fp8g_32", .image = "qmmf", .threads = 128, .dynamic = 33792, .min_sm = 80 }, .usage = usage(.{ 116, 116, 116, 56, 56 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided fp8g 64", .symbol = "tf_qmmf_ld_fp8g_64", .image = "qmmf", .threads = 128, .dynamic = 50176, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 164, 164, 164, 108, 108 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 32 cluster", .symbol = "tf_qmmf_ld_bf16_32c", .image = "qmmf", .threads = 128, .dynamic = 49152, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 64, 64, 64, 47, 47 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 64 cluster", .symbol = "tf_qmmf_ld_bf16_64c", .image = "qmmf", .threads = 128, .dynamic = 65536, .cluster = 4, .opt_in = true, .min_sm = 90 }, .usage = usage(.{ 64, 64, 64, 56, 56 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 64 fused", .symbol = "tf_qmmf_ld_bf16_64f", .image = "qmmf", .threads = 128, .dynamic = 65536, .opt_in = true, .min_sm = 80 }, .usage = usage(.{ 180, 180, 180, 141, 141 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 half16", .symbol = "tf_qmmf_ld_bf16_16h", .image = "qmmf", .threads = 128, .dynamic = 24576, .min_sm = 80 }, .usage = usage(.{ 72, 72, 72, 37, 39 }), .later_pending = true },
++    .{ .launch = .{ .name = "qmmf strided bf16 half16 cluster", .symbol = "tf_qmmf_ld_bf16_16hc", .image = "qmmf", .threads = 128, .dynamic = 24576, .cluster = 4, .min_sm = 90 }, .usage = usage(.{ 48, 48, 48, 40, 40 }), .later_pending = true },
++};
++
++test "the strided records hold nvcc 13.0 resources and keep 13.2 and later pending" {
++    try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, &records, true));
++    for (records) |record| {
++        // the rows are the 13.0 build's: a 13.0 gate compares them, 13.2 and later skip them
++        try std.testing.expectEqual(record.usage, registry.usageFor(record, .{ .major = 13, .minor = 0 }));
++        for (record.usage) |u| {
++            try std.testing.expect(u.regs > 0);
++            try std.testing.expectEqual(@as(u32, 0), u.static);
++            try std.testing.expectEqual(@as(u32, 128), u.bound);
++        }
++        for ([_]limits.Nvcc{ .{ .major = 13, .minor = 2 }, .{ .major = 13, .minor = 3 } }) |release|
++            try std.testing.expectEqual(registry.none, registry.usageFor(record, release));
++    }
++}
+diff --git a/zig/src/core/contract/registry_joins.zig b/zig/src/core/contract/registry_joins.zig
+index ae9fa8002..692b337e8 100644
+--- a/zig/src/core/contract/registry_joins.zig
++++ b/zig/src/core/contract/registry_joins.zig
+@@ -250,6 +250,7 @@ pub const all_cuda = @import("qmmf_prompt_records.zig").records ++
+     @import("qmmf_exact_records.zig").records ++
+     @import("moetile_records.zig").records ++
+     @import("qmmf_bf16_tails_records.zig").records ++
++    @import("qmmf_ld_records.zig").records ++
+     @import("qmmf_many_records.zig").records ++
+     @import("gb10_many_records.zig").records ++
+     @import("nvfp4_tile_pending.zig").records ++
+diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
+index 17e3bea4e..08d60713b 100644
+--- a/zig/src/cuda/qmmf.zig
++++ b/zig/src/cuda/qmmf.zig
+@@ -111,6 +111,21 @@ pub fn halfSymbol(comptime mode: Mode, comptime cluster: bool, comptime wide: bo
+     return std.fmt.comptimePrint(name, .{ @backingInt(mode), @intFromBool(wide), @intFromBool(cluster) });
+ }
+ 
++/// A strided entry's name (qmmf.cu's `tf_qmmf_ld_*`): the mode, the row tile, then `c` for a cluster or `f` for
++/// the fused form.
++pub fn ldSymbol(comptime mode: Mode, comptime bm: u32, comptime cluster: bool, comptime fused: bool) [:0]const u8 {
++    const m = if (mode == .fp8g) "fp8g" else "bf16";
++    const tile = if (bm == 16) "16" else if (bm == 32) "32" else "64";
++    if (fused) return "tf_qmmf_ld_" ++ m ++ "_64f";
++    return "tf_qmmf_ld_" ++ m ++ "_" ++ tile ++ (if (cluster) "c" else "");
++}
++
++/// The 16x32 half tile's strided entry (`16h`, `16hc`): the form a BF16 tail takes below TF_QMMF_HALF_BELOW.
++pub fn ldHalfSymbol(comptime mode: Mode, comptime cluster: bool) [:0]const u8 {
++    const m = if (mode == .fp8g) "fp8g" else "bf16";
++    return "tf_qmmf_ld_" ++ m ++ "_16h" ++ (if (cluster) "c" else "");
++}
++
+ /// Dynamic shared bytes of the half tile: a stage holds half the weights (and scales) of the 64-column tile's.
+ pub fn halfShared(mode: Mode) u32 {
+     const w: u32 = if (mode == .bf16) 32 * group * 2 else if (mode == .fp4) 32 * group / 2 else 32 * group;
+@@ -215,6 +230,10 @@ pub const Lane = struct {
+     mod: Module,
+     fns: [modes.len][7]Function, // per mode: lane16, lane16c, lane32, lane32c, lane64, lane64c, fused
+     f32_fns: [modes.len][7]Function,
++    /// The strided entries (TF_QMMF_LDO), bf16 out, the rows `ldo` apart: the block-FP8 head's plain tiles and the
++    /// BF16 tail's cluster, fused and 16x32 half forms. Null where a form has no entry; no other mode has a family.
++    ld_fp8g: [7]?Function = @splat(null),
++    ld_bf16: [9]?Function = @splat(null),
+     reduce: [2]Function, // by Out
+     reduce_cols: ?Function = null, // tf_qmmf_reduce_cols (load() sets it): matmulCols' reduce into strided rows
+     half: [2][2][2]Function, // by halfModeIndex, Out, then plain / cluster
+@@ -286,6 +305,26 @@ pub const Lane = struct {
+             f.* = try mod.function(name);
+             try f.allowDynamicShared(sharedBytes(.fp4, 64));
+         }
++        // the block-FP8 head: unsliced, so its plain tiles are the forms its calls take
++        inline for (row_tiles, 0..) |bm, ti| {
++            const f = try mod.function(ldSymbol(.fp8g, bm, false, false));
++            try f.allowDynamicShared(sharedBytes(.fp8g, bm));
++            l.ld_fp8g[ti * 2] = f;
++        }
++        // the BF16 tail: four K slices, so the cluster and fused forms, plus the half tile below half_below
++        inline for (.{ 32, 64 }, 0..) |bm, ti| {
++            const f = try mod.function(ldSymbol(.bf16, bm, true, false));
++            try f.allowDynamicShared(sharedBytes(.bf16, bm));
++            l.ld_bf16[(ti + 1) * 2 + 1] = f;
++        }
++        const fused = try mod.function(ldSymbol(.bf16, 64, false, true));
++        try fused.allowDynamicShared(sharedBytes(.bf16, 64));
++        l.ld_bf16[6] = fused;
++        inline for (.{ false, true }, 0..) |cl, ci| {
++            const f = try mod.function(ldHalfSymbol(.bf16, cl));
++            try f.allowDynamicShared(halfShared(.bf16));
++            l.ld_bf16[7 + ci] = f;
++        }
+         inline for (.{ Mode.mxfp8, Mode.bf16 }, 0..) |mode, mi| inline for (.{ false, true }, 0..) |wide, oi| inline for (.{ 16, 32 }, 0..) |bm, bi| {
+             const f = try mod.function(symbol(mode, bm, false, true, wide));
+             try f.allowDynamicShared(sharedBytes(mode, bm));
+@@ -350,6 +389,77 @@ pub const Lane = struct {
+         return l.matmulOut(s, x, ldx, m, w, y, .f32, part);
+     }
+ 
++    /// The strided instance for a form, or null where the mode has no entry for it (so the caller falls back).
++    fn ldEntry(l: *const Lane, mode: Mode, form: usize) ?Function {
++        return switch (mode) {
++            .fp8g => if (form < l.ld_fp8g.len) l.ld_fp8g[form] else null,
++            .bf16 => if (form < l.ld_bf16.len) l.ld_bf16[form] else null,
++            else => null,
++        };
++    }
++
++    /// The form a call would take, in the lane's instance order: the plain and cluster tiles, the fused block, and
++    /// the 16x32 half tile last. Null where the form has no strided entry: a reduce call's dense partials, the
++    /// prompt tiles, the fused-split form, and a mode with no family.
++    pub fn stridedForm(l: *const Lane, m: usize, w: Weight) ?usize {
++        const p = planFor(m, w, l.clusters);
++        if (p.reduce or l.usesPrompt(m, w)) return null;
++        const hm = halfModeIndex(w.mode);
++        const fs = l.fuse_split_n != 0 and p.cluster and w.n >= l.fuse_split_n and hm != null;
++        if (fs) return null;
++        const hn = if (l.half_n != null) @import("qmmf_half.zig").index(w.mode) else null;
++        const bm: usize = p.bm;
++        const rows_t = (m + bm - 1) / bm;
++        const half = (hm != null or hn != null) and p.bm == 16 and !p.fused and !fs and
++            rows_t * ((w.n + bn - 1) / bn) * p.sk < l.half_below;
++        if (half) return 7 + @as(usize, @intFromBool(p.cluster));
++        const ti: usize = if (p.bm == 16) 0 else if (p.bm == 32) 1 else 2;
++        return if (p.fused) 6 else ti * 2 + @intFromBool(p.cluster);
++    }
++
++    /// Whether matmulInto() takes this weight and row count: its mode has a strided entry for the form the call
++    /// would take, so a caller picks the engaged path up front and falls back otherwise.
++    pub fn stridedEligible(l: *const Lane, m: usize, w: Weight) bool {
++        const form = stridedForm(l, m, w) orelse return false;
++        return ldEntry(l, w.mode, form) != null;
++    }
++
++    /// matmul() with the outputs' rows `ldo` apart (0: dense): a mixed projection's segment writes the consumer's
++    /// wider rows from the strided entries, no zero-padded columns and no column copy. Refused where the form the
++    /// call would take has no strided entry (see stridedForm) or the weight's mode has no family.
++    pub fn matmulInto(l: *const Lane, s: Stream, x: u64, ldx: usize, m: usize, w: Weight, y: u64, ldo: usize) !void {
++        const form = stridedForm(l, m, w) orelse return error.StridedOutputUnsupported;
++        const f = ldEntry(l, w.mode, form) orelse return error.StridedOutputUnsupported;
++        const p = planFor(m, w, l.clusters);
++        const half = form >= 7;
++        const bm: usize = p.bm;
++        const cols: usize = if (half) 32 else bn;
++        const rows_t = (m + bm - 1) / bm;
++        const band = @max(1, @min(rows_t, (12 << 20) / (bm * w.k * 2)));
++        var args: launch_.Args = .{};
++        args.add(x);
++        args.add(w.codes);
++        args.add(w.scales);
++        args.add(w.scale);
++        args.add(y);
++        args.add(@as(u64, 0)); // no reduce form takes a stride: the partials stay dense
++        args.add(@as(i32, @intCast(m)));
++        args.add(@as(i32, @intCast(w.n)));
++        args.add(@as(i32, @intCast(w.k)));
++        args.add(@as(i32, @intCast(p.sk)));
++        args.add(@as(i32, @intCast(w.npad)));
++        args.add(@as(i32, @intCast(if (m == 1) w.k else ldx)));
++        args.add(@as(i32, @intCast(band)));
++        args.add(@as(i32, @intCast(ldo)));
++        try launch_.launch(f, .{
++            .grid = .{ .x = @intCast(rows_t * ((w.n + cols - 1) / cols)), .y = 1, .z = if (p.fused) 1 else p.sk },
++            .block = .{ .x = threads, .y = 1, .z = 1 },
++            .shared = if (half) halfShared(w.mode) else sharedBytes(w.mode, @intCast(bm)),
++            .cluster = if (p.cluster) .{ .x = 1, .y = 1, .z = p.sk } else null,
++            .pdl = l.pdl,
++        }, s, &args);
++    }
++
+     pub const matmulMany = @import("qmmf_many.zig").matmulMany;
+     /// matmulOut for prompt rows: MXFP8 weights of `prompt_mx_min_n` columns or more take the relaxed tile.
+     pub fn matmulPrompt(l: Lane, s: Stream, x: u64, ldx: usize, m: usize, w: Weight, y: u64, out: Out, part: u64) !void {
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 35a00818c..4d7d7814f 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -62,6 +62,24 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const ratio = wt.index_ratio;
+         const top = wt.index_top;
+         const idw = wt.index_idw;
++
++        /// TF_QMMF_LDO=1: a mixed projection's block-FP8 head and its BF16 tail write the consumer's rows directly
++        /// (Pass.lane), dropping the zero-padded columns and the copyCols pass. Default off.
++        fn ldoOn() bool {
++            return @import("sys").environment.read(bool, "TF_QMMF_LDO", false) catch false;
++        }
++
++        /// The engagement proof the GPU leg reads from the serve log alone: the first strided mixed segment's shapes,
++        /// then the running call count every 4,096th engagement. The off arm prints nothing.
++        var ldo_calls: usize = 0;
++        var ldo_logged = false;
++        fn ldoEngaged(m: usize, fp8_n: usize, tail_n: usize, ldo: usize) void {
++            ldo_calls += 1;
++            if (!ldo_logged or ldo_calls % 4096 == 0) {
++                ldo_logged = true;
++                std.debug.print("qmmf ldo: strided mixed segments engaged (TF_QMMF_LDO=1): fp8g n={d} + tail n={d}, rows {d}, ldo {d}, calls {d}\n", .{ fp8_n, tail_n, m, ldo, ldo_calls });
++            }
++        }
+         const cubin_qmm: [:0]const u8 = "_ZN6tf_qmm10qmm_kernelILi32ELi16ELi64ELi1ELi4ELi4ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKfPKjS3_S3_PvPfiiiiiii";
+         /// Pairs an expert item takes: the core rows kernel's tile.
+         const rows_tile: usize = cuda.experts.RowsExperts.tile;
+@@ -155,6 +173,27 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     if (w.tail) |t| {
+                         // block-FP8 rows with zero codes where the BF16 tail goes, then the tail's rows copied into place
+                         if (sk != 1) return error.UnexpectedTensor;
++                        // TF_QMMF_LDO: the strided entries write the head's own columns and the tail into place, both rows
++                        // `w.n` apart - no zero-padded columns, no copy. Only the plain, cluster and fused forms engage.
++                        if (ldoOn()) if (w.native) |native| {
++                            const fp8_head: cuda.qmmf.Weight = .{
++                                .mode = native.mode,
++                                .codes = native.codes,
++                                .scales = native.scales,
++                                .scale = native.scale,
++                                .n = @intCast(t.at),
++                                .k = native.k,
++                                .npad = native.npad,
++                                .act = native.act,
++                                .sk = native.sk,
++                            };
++                            if (t.at > 0 and self.k.stridedEligible(m, fp8_head) and self.k.stridedEligible(m, t.native)) {
++                                try self.k.nativeMatmulInto(self.stream, x, w.k, m, fp8_head, out, w.n);
++                                try self.k.nativeMatmulInto(self.stream, x, w.k, m, t.native, out + t.at * 2, w.n);
++                                ldoEngaged(m, t.at, t.n, w.n);
++                                return 1;
++                            }
++                        };
+                         const used = try tiles.matmul(self.k, self.stream, x, xs, w, out, part, self.s.native_part, m, sk, tiles.reducedOk(self.tri), self.hooks.prompt);
+                         if (used != 1) return error.UnexpectedTensor;
+                         try self.k.nativeMatmul(self.stream, x, w.k, m, t.native, self.s.tail, self.s.native_part, .bf16);
+diff --git a/zig/src/families/flashnext/cuda_batch_kernels.zig b/zig/src/families/flashnext/cuda_batch_kernels.zig
+index 965bc6d27..f8b1a26a3 100644
+--- a/zig/src/families/flashnext/cuda_batch_kernels.zig
++++ b/zig/src/families/flashnext/cuda_batch_kernels.zig
+@@ -260,6 +260,17 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 return error.UnexpectedTensor;
+             }
+ 
++            /// nativeMatmul with the outputs' rows `ldo` apart: a mixed projection's segment writes the consumer's wider
++            /// rows from the strided entries (TF_QMMF_LDO). Refused where only dense rows exist.
++            pub fn nativeMatmulInto(k: *const Kernels, s: cuda.Stream, x: u64, ldx: usize, m: usize, w: cuda.qmmf.Weight, y: u64, ldo: usize) !void {
++                return k.native_lane.matmulInto(s, x, ldx, m, w, y, ldo);
++            }
++
++            /// Whether nativeMatmulInto takes this weight and row count (the caller falls back otherwise).
++            pub fn stridedEligible(k: *const Kernels, m: usize, w: cuda.qmmf.Weight) bool {
++                return k.native_lane.stridedEligible(m, w);
++            }
++
+             /// nativeMatmul from a weight's 12-bit copy when it has one and a decode row tile carries it.
+             pub fn nativeMatmulQ12(k: *const Kernels, s: cuda.Stream, x: u64, ldx: usize, m: usize, w: cuda.qmmf.Weight, copy: ?cuda.DeviceBuffer, y: u64, part: u64, out: cuda.qmmf.Out) !void {
+                 if (copy) |image| if (k.q12) |fast| if (m <= cuda.qmmf_q12.max_rows)
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 522a2a390..adf01f7aa 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -141,6 +141,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_DENSE_ROWS_COLS", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 opts in to column-batched dense_rows variants when available; default 0)" },
+     .{ .name = "TF_QMMF_EXACT_TILE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0; experimental fixed-split NVFP4 MLP 16x128 tile on sm_120/121)" },
+     .{ .name = "NCCL_GRAPH_FILE", .scope = .cuda, .kind = .path, .forms = "a path without control characters to an NCCL topology graph XML file" },
++    .{ .name = "TF_QMMF_LDO", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 writes a mixed projection's block-FP8 segment and its BF16 tail straight into the consumer's rows, no zero-padded columns or column copy; default 0)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 reads the n-gram row cache through the page cache instead of O_DIRECT)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .max = 128, .forms = "0 to 128 readers (0 disables read-ahead; above 128 is refused)" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index 16dd9b4e4..67c8ad159 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -234,6 +234,8 @@ pub const valid = [_]Case{
+     .{ .name = "TF_QMMF_HALF_BN", .raw = "1", .n = 1 },
+     .{ .name = "TF_QMMF_PROMPT16_SMALLM", .raw = "0", .n = 0 },
+     .{ .name = "TF_QMMF_PROMPT16_SMALLM", .raw = "1", .n = 1 },
++    .{ .name = "TF_QMMF_LDO", .raw = "0", .n = 0 },
++    .{ .name = "TF_QMMF_LDO", .raw = "1", .n = 1 },
+     .{ .name = "TF_HY4_MEM_FLOOR_GIB", .raw = "10", .n = 10 },
+     .{ .name = "TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS", .raw = "0", .n = 0 },
+     .{ .name = "TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS", .raw = "1", .n = 1 },
+diff --git a/zig/tests/cuda/qmmf_stride_host.zig b/zig/tests/cuda/qmmf_stride_host.zig
+new file mode 100644
+index 000000000..b4fd381b2
+--- /dev/null
++++ b/zig/tests/cuda/qmmf_stride_host.zig
+@@ -0,0 +1,181 @@
++//! The lane's strided entries: the ldo argument, the forms that have none, and the served shapes, without a GPU.
++//! A mixed projection's segments (Pass.lane, TF_QMMF_LDO=1) pass the consumer's row pitch to the strided family;
++//! the generic kernel keeps its thirteen arguments, so the dense path and every other caller are unchanged.
++const std = @import("std");
++const cuda = @import("cuda");
++const qmmf = cuda.qmmf;
++
++/// The generic entries launch handle 10, the strided ones 20: the trace reads the ldo only from a strided launch
++/// (a dense launch's fourteenth slot is past the argument list, not an ldo).
++const Trace = struct {
++    var calls: usize = 0;
++    var handle: usize = 0;
++    var ldo: i32 = -1;
++    fn run(h: cuda.abi.Function, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: c_uint, _: cuda.abi.Stream, args: ?[*]?*anyopaque, _: ?[*]?*anyopaque) callconv(.c) cuda.abi.Result {
++        calls += 1;
++        handle = @intFromPtr(h.?);
++        ldo = if (handle == 20) @as(*const i32, @ptrCast(@alignCast(args.?[13].?))).* else -1;
++        return cuda.abi.success;
++    }
++};
++
++fn tracedLane() cuda.Driver {
++    var d: cuda.Driver = .{ .lib = undefined, .api = undefined };
++    d.api.cuLaunchKernel = Trace.run;
++    return d;
++}
++
++test "the strided entries carry ldo in a fourteenth argument; the dense call keeps thirteen" {
++    var d = tracedLane();
++    const f: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(10) };
++    const g: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(20) };
++    const og: ?cuda.Function = g;
++    var lane: qmmf.Lane = .{
++        .mod = undefined,
++        .fns = @splat(@splat(f)),
++        .f32_fns = @splat(@splat(f)),
++        .ld_fp8g = .{ og, null, og, null, og, null, null },
++        .ld_bf16 = .{ null, null, null, og, null, og, og, og, og },
++        .reduce = @splat(f),
++        .half = @splat(@splat(@splat(f))),
++        .clusters = false,
++    };
++    const s: cuda.Stream = .{ .d = &d, .handle = null };
++    // an unsplit block-FP8 weight: the plain cuLaunchKernel path, no cluster launch and no reduce partials
++    const w = try qmmf.pinned(qmmf.Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 2560, .k = 6144, .npad = 2560 }, 1);
++    try lane.matmul(s, 0, w.k, 1, w, 0, 0);
++    try std.testing.expectEqual(@as(usize, 10), Trace.handle); // the generic kernel, its thirteen arguments untouched
++    try std.testing.expectEqual(@as(i32, -1), Trace.ldo);
++    try lane.matmulInto(s, 0, w.k, 1, w, 0, 2560); // a mixed projection's segment: the consumer's rows
++    try std.testing.expectEqual(@as(usize, 20), Trace.handle); // the strided entry, not the generic one
++    try std.testing.expectEqual(@as(i32, 2560), Trace.ldo);
++    // an odd pitch reaches the kernel too: its epilogue's scalar stores keep every bit (a bfloat162 pair store at
++    // an odd row * ldo + col would be a misaligned access, so the guard tests the stride)
++    try lane.matmulInto(s, 0, w.k, 1, w, 0, 2177);
++    try std.testing.expectEqual(@as(i32, 2177), Trace.ldo);
++    try std.testing.expectEqual(@as(usize, 3), Trace.calls);
++    try std.testing.expect(lane.stridedEligible(1, w));
++}
++
++test "refused where the form has no strided entry" {
++    var d = tracedLane();
++    const f: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(10) };
++    const g: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(20) };
++    const og: ?cuda.Function = g;
++    const s: cuda.Stream = .{ .d = &d, .handle = null };
++    var lane: qmmf.Lane = .{
++        .mod = undefined,
++        .fns = @splat(@splat(f)),
++        .f32_fns = @splat(@splat(f)),
++        .ld_fp8g = .{ og, null, og, null, og, null, null },
++        .ld_bf16 = .{ null, null, null, og, null, og, og, og, og },
++        .reduce = @splat(f),
++        .half = @splat(@splat(@splat(f))),
++        .clusters = false,
++    };
++    // a reduce call's partials are dense [sk][m][n], so a stride on one is refused rather than silently dropped
++    const w4 = try qmmf.pinned(qmmf.Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 2560, .k = 6144, .npad = 2560 }, 4);
++    try std.testing.expect(!lane.stridedEligible(1, w4));
++    try std.testing.expectError(error.StridedOutputUnsupported, lane.matmulInto(s, 0, w4.k, 1, w4, 0, 512));
++    // a clustered FP8G call is a form the head never takes (it is unsliced), so the family has no entry for it
++    lane.clusters = true;
++    try std.testing.expect(!lane.stridedEligible(1, w4));
++    try std.testing.expectError(error.StridedOutputUnsupported, lane.matmulInto(s, 0, w4.k, 1, w4, 0, 512));
++    // the unsplit K32 prompt tile writes dense rows too (its own seven-argument launch ABI stays)
++    var pl: qmmf.Lane = .{
++        .mod = undefined,
++        .fns = @splat(@splat(f)),
++        .f32_fns = @splat(@splat(f)),
++        .ld_fp8g = .{ og, null, og, null, og, null, null },
++        .ld_bf16 = .{ null, null, null, og, null, og, og, og, og },
++        .reduce = @splat(f),
++        .half = @splat(@splat(@splat(f))),
++        .prompt = @splat(@splat(f)),
++        .prompt_k32 = .{ f, f },
++        .prompt_sms = 0,
++        .clusters = false,
++    };
++    const kw = try qmmf.pinned(qmmf.Weight{ .mode = .bf16, .codes = 0, .scales = 0, .n = 2560, .k = 3072, .npad = 2560 }, 1);
++    try std.testing.expect(pl.usesPrompt(512, kw));
++    try std.testing.expect(!pl.stridedEligible(512, kw));
++    try std.testing.expectError(error.StridedOutputUnsupported, pl.matmulInto(s, 0, kw.k, 512, kw, 0, 128));
++    // a mode with no family: MXFP8 mixed stacks never reach Pass.lane's tail branch
++    const mw = try qmmf.pinned(qmmf.Weight{ .mode = .mxfp8, .codes = 0, .scales = 0, .n = 2560, .k = 2560, .npad = 2560 }, 1);
++    try std.testing.expect(!lane.stridedEligible(1, mw));
++    try std.testing.expectError(error.StridedOutputUnsupported, lane.matmulInto(s, 0, mw.k, 1, mw, 0, 2560));
++}
++
++test "the served checkpoint's mixed stacks engage: block-FP8 head plus BF16 tail, both rows the consumer's" {
++    var d = tracedLane();
++    const f: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(10) };
++    const g: cuda.Function = .{ .d = &d, .handle = @ptrFromInt(20) };
++    const og: ?cuda.Function = g;
++    const s: cuda.Stream = .{ .d = &d, .handle = null };
++    // The INT4-AutoRound checkpoint's stitched stacks, from its safetensors headers (48 layers, hidden 2,560):
++    //   self_attn q|k|v are block FP8 (12,288 + 512 + 512) and indexer.index_qk_proj is BF16 (640) -> 13,952 a row
++    //   linear_attn in_proj_qkv|z are block FP8 (10,240 + 6,144) and in_proj_b|a are BF16 (48 + 48) -> 16,480 a row
++    const attn_head = try qmmf.pinned(qmmf.Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 13312, .k = 2560, .npad = 13312 }, 1);
++    const attn_tail: qmmf.Weight = .{ .mode = .bf16, .codes = 0, .scales = 0, .n = 640, .k = 2560, .npad = 640 };
++    const delta_head = try qmmf.pinned(qmmf.Weight{ .mode = .fp8g, .codes = 0, .scales = 0, .n = 16384, .k = 2560, .npad = 16384 }, 1);
++    const delta_tail: qmmf.Weight = .{ .mode = .bf16, .codes = 0, .scales = 0, .n = 96, .k = 2560, .npad = 96 };
++    // the head is one K slice; the tail's four (splitK: 10 tiles of 64 columns, 40 groups of 64)
++    try std.testing.expectEqual(@as(u32, 1), qmmf.slices(attn_head));
++    try std.testing.expectEqual(@as(u32, 4), qmmf.slices(attn_tail));
++    try std.testing.expectEqual(@as(u32, 1), qmmf.slices(delta_head));
++    try std.testing.expectEqual(@as(u32, 4), qmmf.slices(delta_tail));
++    try std.testing.expectEqual(@as(usize, 13952), @as(usize, attn_head.n) + attn_tail.n);
++    try std.testing.expectEqual(@as(usize, 16480), @as(usize, delta_head.n) + delta_tail.n);
++    // an sm_90+ lane: the tail's four slices meet in a cluster (decode rows) or one fused block (256 rows on), and
++    // below TF_QMMF_HALF_BELOW in the 16x32 half tile, so every row count the serve runs engages both segments.
++    var lane: qmmf.Lane = .{
++        .mod = undefined,
++        .fns = @splat(@splat(f)),
++        .f32_fns = @splat(@splat(f)),
++        .ld_fp8g = .{ og, null, og, null, og, null, null },
++        .ld_bf16 = .{ null, null, null, og, null, og, og, og, og },
++        .reduce = @splat(f),
++        .half = @splat(@splat(@splat(f))),
++        .prompt = .{ .{ f, f }, .{ f, f } },
++        .prompt_k32 = .{ f, f },
++        .prompt_ks = .{ f, f },
++        .prompt_sms = 48,
++        .clusters = true,
++    };
++    for ([_]usize{ 1, 8, 16, 64, 256, 512 }) |m| {
++        try std.testing.expect(lane.stridedEligible(m, attn_head));
++        try std.testing.expect(lane.stridedEligible(m, attn_tail));
++        try std.testing.expect(lane.stridedEligible(m, delta_head));
++        try std.testing.expect(lane.stridedEligible(m, delta_tail));
++    }
++    // from 1,024 rows the 640-column tail fills the prompt tile (its own seven-argument ABI, dense rows), so it
++    // falls back there while the unsliced head and the 96-column tail still engage; the padded path is the one
++    // today's serve already runs.
++    for ([_]usize{ 1024, 8192 }) |m| {
++        try std.testing.expect(lane.stridedEligible(m, attn_head));
++        try std.testing.expect(!lane.stridedEligible(m, attn_tail));
++        try std.testing.expect(lane.stridedEligible(m, delta_tail));
++    }
++    // a single decode row takes the 16x32 half tile for the tail: the cluster form would over-compute it
++    try std.testing.expectEqual(@as(usize, 8), lane.stridedForm(1, attn_tail).?);
++    try std.testing.expectEqual(@as(usize, 3), lane.stridedForm(17, attn_tail).?);
++    try std.testing.expectEqual(@as(usize, 5), lane.stridedForm(64, attn_tail).?);
++    try std.testing.expectEqual(@as(usize, 6), lane.stridedForm(256, attn_tail).?);
++    try std.testing.expectEqual(@as(usize, 0), lane.stridedForm(1, attn_head).?);
++    // the head launch carries the consumer's pitch (the whole mixed row), not its own width
++    Trace.calls = 0;
++    try lane.matmulInto(s, 0, 2560, 1, attn_head, 0, 13952);
++    try std.testing.expectEqual(@as(i32, 13952), Trace.ldo);
++    try std.testing.expectEqual(@as(usize, 1), Trace.calls);
++    // a lane without clusters: the tail's decode rows reduce into dense partials, so the caller falls back (the
++    // off arm's path) rather than engaging; prompt rows (256 on) still meet in one fused block.
++    lane.clusters = false;
++    for ([_]usize{ 1, 8, 16, 64 }) |m| {
++        try std.testing.expect(lane.stridedEligible(m, attn_head));
++        try std.testing.expect(!lane.stridedEligible(m, attn_tail));
++        try std.testing.expect(!lane.stridedEligible(m, delta_tail));
++    }
++    for ([_]usize{ 256, 512 }) |m| {
++        try std.testing.expect(lane.stridedEligible(m, attn_tail));
++        try std.testing.expect(lane.stridedEligible(m, delta_tail));
++    }
++}

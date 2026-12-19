@@ -24,3 +24,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0046 | draft-head-int4 | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
 | 0048 | shared-gu-fork | upstream HC/MoE restructure (`extraMoeRows`) | env counts 77; the long-context and split-lane fakes gain `shared_fused`, `shared_direct`, `sharedSwiGLUGu` and a capture-status stub | test-flashnext-shared-gu-host, cuda_split_lane_test, cuda_long_context_test |
 | 0050 | qmmf-limit-records-133 | contract records tail in `pending_133.zig` | 13 prompt/shared-down records appended after upstream's quarter and EXL3 rows; `registry_union` eval quota doubled for the longer list | test-cuda-host |
+| 0052 | qmmf-ldo | clean | the strided `matmulInto` launch sets `.pdl = false` (the PDL launch scan admits only attributed launches) | test-qmmf-stride-host, test-cuda-host |
