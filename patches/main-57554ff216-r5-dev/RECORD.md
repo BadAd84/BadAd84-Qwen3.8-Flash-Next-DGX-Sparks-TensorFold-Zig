@@ -22,3 +22,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0041 | prompt-ks-tile | upstream `quarter` / `use_fused` / `use_cluster` select in qmmf `matmulOut` | `ks` arm joins the pick, columns, band and shared size; quarter and cluster logic untouched | test-qmmf-prompt-contract-host, test-qmmf-prompt-scratch-host |
 | 0044 | env-prompt-ks-cases | env tail line | valid-case rows joined by the env_valid resolver | test-environment-host |
 | 0046 | draft-head-int4 | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
+| 0048 | shared-gu-fork | upstream HC/MoE restructure (`extraMoeRows`) | env counts 77; the long-context and split-lane fakes gain `shared_fused`, `shared_direct`, `sharedSwiGLUGu` and a capture-status stub | test-flashnext-shared-gu-host, cuda_split_lane_test, cuda_long_context_test |
