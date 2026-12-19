@@ -1,0 +1,1534 @@
+diff --git a/docs/environment.md b/docs/environment.md
+index 7e23f7a29..840cde9bd 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -520,6 +520,10 @@ stops the start with the variable, the supplied text and the accepted forms.
+ | `TENSORFOLD_CHECKPOINT_SHA256` | 64 hex digits of the checkpoint digest; unset hashes the checkpoint |
+ | `TENSORFOLD_PREFILL_SHARE` | Finite share greater than 0 and at most 1 (the lane host takes 0.01 to 1); presence selects decode sharing |
+ | `TF_FLASHNEXT_MTP_WEIGHTS` | Exactly `checkpoint` or `mxfp8`; unset or blank is `checkpoint`, the MTP drafter's rows as the checkpoint stores them. `mxfp8` re-codes the drafter's BF16 linears to MXFP8 as they load, leaving its two fusion projections and its shared expert as stored, on CUDA only: on Metal, HIP or XPU, or where a drafter linear is stored as anything but BF16, it stops the start naming the setting |
++| `TF_FLASHNEXT_INT4_TILE` | Whole pair count; `64` takes the 64-pair prompt tile, any other value 16-pair items; unset or blank keeps 16 |
++| `TF_FLASHNEXT_INT4_PROMPT_GATE_UP` | Exactly `0` or `1`; default off. `1` takes `int4_prompt_kernel` for the routed gate/up, the same bits from at most 64-pair items |
++| `TF_FLASHNEXT_INT4_PROMPT_DOWN` | Exactly `0` or `1`; default on. `0` never takes the prompt down, so its calls run `int4_kernel` |
++| `TF_FLASHNEXT_HEAD_ROW_TILES` | `1` (16-row items) or `2` (32-row items for calls past 16 rows, the head's weights read once for 32 rows); default 1 |
+ 
+ An on-by-default switch keeps the same kernels and bits as off; only the launch count changes.
+ The two row counts and the two draft counts keep their existing clamps after parsing.
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index ff342b61e..46a174b91 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -409,6 +409,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     step.dependOn(train_readout_step);
+     b.step("test-flashnext-readout-fused-host", "The fused read-out's down tile choice and its refusals by name, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"fused read-out:"} })).step);
+     b.step("test-flashnext-part-rows-host", "The MTP head's fc_h lane fits part, and the default chunk stays under three gigabytes").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "fc_h lane fits part", "scratch at the default chunk" } })).step);
++    b.step("test-flashnext-int4-host", "The INT4 port's packer tests and its published GPTQ config admitted through core.quant.gptq, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "shuffle puts input 2i", "packWords: a lane's word", "symmetric zero points and the kernel symbols", "INT4-AutoRound's published GPTQ config" } })).step);
+     b.step("test-living-host", "Family-neutral learner, saved form and commit gate on host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.living })).step);
+     const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
+     b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
+diff --git a/zig/build/cuda_host_more.zig b/zig/build/cuda_host_more.zig
+index 257ee8501..b70d3bd56 100644
+--- a/zig/build/cuda_host_more.zig
++++ b/zig/build/cuda_host_more.zig
+@@ -29,6 +29,10 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
+             step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
+         }
+     }
++    // the routed int4 dispatch's forms, plan tiles and fail-closed fallbacks (cuda_int4.zig)
++    const int4_prompt = b.addRunArtifact(b.addTest(.{ .root_module = flashnextModule(b, host, .debug, cuda, mods.core, mods.lanes, mods.qwen_vision, mods.api), .filters = &.{ "a routed int4 call takes the prompt forms", "a prompt gate/up plans at 64 pairs" } }));
++    b.step("test-flashnext-int4-prompt-host", "The routed int4 prompt dispatch, its plan tiles and its fail-closed fallbacks, without a GPU").dependOn(&int4_prompt.step);
++    step.dependOn(&int4_prompt.step);
+     const selected = b.option([]const u8, "modelopt-host-filter", "One portable ModelOpt regression") orelse "modelopt host:";
+     const run = b.addRunArtifact(b.addTest(.{ .root_module = mods.nemotron, .filters = &.{selected} }));
+     run.has_side_effects = true;
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 52eff32f8..7653a008b 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -135,6 +135,21 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+                 /// qmm.cu's arithmetic over m rows into out (bf16) or part (fp32 K slices); the slices.
+                 pub fn lane(self: *Self, x: u64, xs: u64, w: Q4, out: u64, part: u64, m: usize, sk: usize) !usize {
++                    // INT4-AutoRound's GPTQ int4 head: fn_int4.cu's dense rows
++                    if (w.int4) |m4| {
++                        if (sk != 1) return error.UnexpectedTensor;
++                        try @import("cuda_int4.zig").dense(&self.k.int4, self.stream, x, w.k, m4, out, false, m);
++                        return 1;
++                    }
++                    if (w.tail) |t| {
++                        // block-FP8 rows with zero codes where the BF16 tail goes, then the tail's rows copied into place
++                        if (sk != 1) return error.UnexpectedTensor;
++                        const used = try tiles.matmul(self.k, self.stream, x, xs, w, out, part, self.s.native_part, m, sk, tiles.reducedOk(self.tri), self.hooks.prompt);
++                        if (used != 1) return error.UnexpectedTensor;
++                        try self.k.nativeMatmul(self.stream, x, w.k, m, t.native, self.s.tail, self.s.native_part, .bf16);
++                        try ops.copyCols(self.k, self.stream, self.s.tail, t.n, out + t.at * 2, w.n, t.n, m);
++                        return 1;
++                    }
+                     return if (w.isSplitParts()) hc.laneParts(self, x, w, out, m, sk) else tiles.matmul(self.k, self.stream, x, xs, w, out, part, self.s.native_part, m, sk, tiles.reducedOk(self.tri), self.hooks.prompt);
+                 }
+                 pub fn sumSlices(self: *Self, part: u64, out: u64, bf16: bool, n: usize, sk: usize) !void {
+diff --git a/zig/src/families/flashnext/cuda_batch_kernels.zig b/zig/src/families/flashnext/cuda_batch_kernels.zig
+index a0671763d..965bc6d27 100644
+--- a/zig/src/families/flashnext/cuda_batch_kernels.zig
++++ b/zig/src/families/flashnext/cuda_batch_kernels.zig
+@@ -143,6 +143,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             exl3: ?cuda.exl3_experts.Experts = null,
+             /// TFQ5 routed experts grouped by expert for passes over cuda.tfq5_prompt.max_pair_rows rows.
+             tfq5_grouped: ?cuda.tfq5_prompt.Grouped = null,
++            /// INT4-AutoRound's GPTQ int4 routed experts and lm_head (cuda_int4.zig).
++            int4: @import("cuda_int4.zig").Kernels,
+             expert_tile: ?cuda.experts_tile.Tile = null,
+             /// Opt-in parallel-V bit-exact GDN prefill chain (TF_FLASHNEXT_GDN_VSPLIT=1, Qwen4-35B-A3B).
+             gdn_vsplit: ?GdnVsplit = null,
+@@ -214,6 +216,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 errdefer k.affine4_pack_mod.unload();
+                 k.affine_n = try cuda.qlinear.AffineNKernels.resolveWithSplit(d, k.affine8_mod, k.affine_prefill_mod, k.affine4_pack_mod, @intCast(sms), cap == 121, true);
+                 errdefer k.affine_n.deinit();
++                k.int4 = try @import("cuda_int4.zig").Kernels.load(d);
++                errdefer k.int4.deinit();
+                 k.nvfp4 = try cuda.experts.Nvfp4Experts.load(d, @intCast(sms));
+                 errdefer k.nvfp4.unload();
+                 k.fp8 = try cuda.experts.Fp8Experts.load(d, @intCast(sms));
+@@ -332,6 +336,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 if (k.gdn_vsplit) |*v| v.deinit();
+                 if (k.expert_tile) |*tile| tile.unload();
+                 if (k.bf16) |*b| b.unload();
++                k.int4.deinit();
+                 k.fp8.unload();
+                 k.nvfp4.unload();
+                 k.affine_n.deinit();
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index e8402483a..c7306c3d0 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -306,6 +306,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             shared_up: u64 = 0,
+             shared_act: u64 = 0,
+             shared_out: u64 = 0,
++            tail: u64 = 0, // a block-FP8 projection's BF16 tail [cap, wt.attn_tail_n], copied into place
+             y: u64 = 0,
+             branch: u64 = 0,
+             /// A layer's MoE output in fp32 [cap + 1, dims] when something adds to it.
+@@ -475,6 +476,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 s.shared_out = try s.add(gpa, d, cap * dims * 4);
+                 s.moe_act = try s.add(gpa, d, sizes.moeActBytes(cap, z.slots));
+                 if (z.exl3) s.exl3_scratch = try s.add(gpa, d, sizes.exl3Bytes(cap, z.slots));
++                s.tail = try s.add(gpa, d, cap * wt.attn_tail_n * 2);
+                 s.y = try s.add(gpa, d, (pairs + sizes.extraMoeRows(z.tp) * z.slots) * dims * 4); // exchange pad rows
+                 s.branch = try s.add(gpa, d, cap * dims * 2);
+                 s.moe_f32 = try s.add(gpa, d, (cap + sizes.extraMoeRows(z.tp)) * dims * 4);
+diff --git a/zig/src/families/flashnext/cuda_config.zig b/zig/src/families/flashnext/cuda_config.zig
+index 3760f37f4..48f01e99a 100644
+--- a/zig/src/families/flashnext/cuda_config.zig
++++ b/zig/src/families/flashnext/cuda_config.zig
+@@ -10,6 +10,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const widths = @import("cuda_widths.zig").NS(S);
+         const h = @import("cuda_config_helpers.zig");
+         const rope_mod = @import("cuda_config_rope.zig").NS(S);
++        const core = @import("core");
++        const gptq = core.quant.gptq;
+ 
+         /// One config field and the value the kernels and buffers assume.
+         const Want = struct { name: []const u8, value: i64 };
+@@ -224,7 +226,23 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         /// The neurons a Living Weights pocket adds to each shared expert.
+         const learned_key = widths.learned_key;
+ 
+-        /// The first semantic setting the kernels would ignore.
++        /// The export's GPTQ config as core.quant.gptq admits it (`why` names a refusal); the int4 rows this family stores.
++        fn gptqMismatch(gpa: std.mem.Allocator, root: std.json.ObjectMap, text: std.json.ObjectMap, why: *core.modelopt.Why) !?[]const u8 {
++            var c = (gptq.config(gpa, root, why) catch |e| switch (e) {
++                error.UnsupportedQuantization => return "quantization_config",
++                else => return e,
++            }) orelse return "quantization_config.quant_method";
++            defer c.deinit();
++            for ([_][]const u8{ "model.language_model.layers.0.mlp.experts.0.gate_proj", "model.language_model.layers.47.mlp.experts.511.down_proj" }) |m| {
++                if (!c.quantized(m)) return "quantization_config.routed_experts";
++            }
++            for ([_][]const u8{ "model.language_model.layers.0.linear_attn.in_proj_qkv", "model.language_model.layers.3.self_attn.q_proj", "model.language_model.layers.0.mlp.shared_expert.gate_proj", "model.language_model.layers.0.mlp.gate", "model.language_model.embed_tokens", "model.language_model.layers.0.attn_hyper_connection.input_mix_weight_up" }) |m| {
++                if (c.quantized(m)) return "quantization_config.dynamic";
++            }
++            return geometry(text);
++        }
++
++        /// The first semantic setting the kernels would ignore: eps, RoPE, gates, activations, layer roles, the head's layer.
+         pub fn semantics(text: std.json.ObjectMap) ?[]const u8 {
+             const eps = float(given(text, "rms_norm_eps") orelse return "rms_norm_eps") orelse return "rms_norm_eps";
+             if (@as(f32, @floatCast(eps)) != wt.eps) return "rms_norm_eps"; // the kernels take eps as fp32
+@@ -277,17 +295,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const qcfg = qc orelse object(text, "quantization_config");
+             const is_exl3 = if (qcfg) |q| holds(q.get("quant_method") orelse .null, .{ .word = "exl3" }) else false;
+             const selected: Mode = if (is_tfq3) .tfq3 else if (is_exl3) .exl3 else if (quant != null) .affine else if (fp8Admitted() and isFp8(qc)) .fp8 else .modelopt;
++            var why: core.modelopt.Why = .{};
+             var field = switch (selected) {
+                 .tfq3 => tfq3Mismatch(text, quant),
+                 .exl3 => exl3Mismatch(text, qcfg.?),
+                 .affine => mismatch(text, quant),
+-                .modelopt => if (qc) |q| modeloptMismatch(text, q) else "quantization",
++                .modelopt => if (qc) |q| (if (given(q, "quant_method") != null and holds(q.get("quant_method").?, .{ .word = "gptq" })) try gptqMismatch(gpa, root, text, &why) else modeloptMismatch(text, q)) else "quantization",
+                 .fp8 => if (qc) |q| fp8Mismatch(text, q) else "quantization",
+             };
+             if (field == null) if (given(root, "tie_word_embeddings")) |v| if (!holds(v, .{ .flag = false })) {
+                 field = "tie_word_embeddings";
+             };
+             if (field == null) return .{ .mode = selected, .widths = widthsOf(text).widths };
++            if (why.len != 0) std.log.err("flashnext: {s}", .{why.text()});
+             std.log.err("flashnext: config.json's {s} differs from the supported Flash Next CUDA layout", .{field.?});
+             return error.UnsupportedCheckpoint;
+         }
+@@ -347,6 +367,51 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             try text.put(gpa, "mtp", .{ .object = mtp.* });
+         }
+ 
++        test "INT4-AutoRound's published GPTQ config is admitted through core.quant.gptq; what the family cannot store is named" {
++            var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
++            defer arena.deinit();
++            const a = arena.allocator();
++            var text: std.json.ObjectMap = .empty;
++            var rope_params: std.json.ObjectMap = .empty;
++            var mtp: std.json.ObjectMap = .empty;
++            var kinds: std.json.Array = .init(a);
++            var ple: std.json.Array = .init(a);
++            try served(a, &text, &rope_params, &mtp, &kinds, &ple);
++            // config.json's quantization_config as azampatti/Qwen3.8-Flash-Next-125B-A5B-INT4-AutoRound publishes it
++            const published =
++                \\{"quant_method": "gptq", "bits": 4, "group_size": 128, "desc_act": false, "sym": true, "lm_head": true,
++                \\ "dynamic": {"+:.*lm_head$": {"bits": 4}, "-:.*linear_attn.*": {}, "-:.*self_attn.*": {},
++                \\ "-:.*hyper_connection.*": {}, "-:.*visual.*": {}, "-:.*shared_expert.*": {}, "-:.*\\.ple\\..*": {},
++                \\ "-:.*embed.*": {}, "-:.*fc_hidden.*": {}, "-:.*layers\\.48\\..*": {}, "-:.*\\.gate$": {}}}
++            ;
++            const Case = struct { drop: ?[]const u8 = null, add: ?[]const u8 = null, head: bool = true, bits: i64 = 4, refused: ?[]const u8 = null, why: []const u8 = "" };
++            const cases = [_]Case{
++                .{},
++                .{ .head = false }, // the "+:" rule stores the head int4 without the flag
++                .{ .head = false, .drop = "+:.*lm_head$", .refused = "quantization_config", .why = "quantization_config.lm_head" },
++                .{ .add = "-:.*experts.*", .refused = "quantization_config.routed_experts" },
++                .{ .drop = "-:.*shared_expert.*", .refused = "quantization_config.dynamic" },
++                .{ .drop = "-:.*hyper_connection.*", .refused = "quantization_config.dynamic" },
++                .{ .drop = "-:.*\\.gate$", .refused = "quantization_config.dynamic" },
++                .{ .bits = 8, .refused = "quantization_config", .why = "quantization_config.bits" },
++            };
++            for (cases) |c| {
++                var quant = (try std.json.parseFromSliceLeaky(std.json.Value, a, published, .{})).object;
++                var dynamic = quant.get("dynamic").?.object;
++                if (c.drop) |k| try std.testing.expect(dynamic.swapRemove(k));
++                if (c.add) |k| try dynamic.put(a, k, .{ .object = .empty });
++                try quant.put(a, "dynamic", .{ .object = dynamic });
++                try quant.put(a, "lm_head", .{ .bool = c.head });
++                try quant.put(a, "bits", .{ .integer = c.bits });
++                var root: std.json.ObjectMap = .empty;
++                try root.put(a, "quantization_config", .{ .object = quant });
++                var why: core.modelopt.Why = .{};
++                const got = try gptqMismatch(a, root, text, &why);
++                if (c.refused) |want| try std.testing.expectEqualStrings(want, got orelse "accepted") else try std.testing.expect(got == null);
++                if (c.why.len == 0) try std.testing.expectEqual(@as(usize, 0), why.len) else try std.testing.expect(std.mem.startsWith(u8, why.text(), c.why));
++            }
++        }
++
+         test "the served shapes pass and a 6-bit checkpoint or another width is named" {
+             var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+             defer arena.deinit();
+diff --git a/zig/src/families/flashnext/cuda_fp8_experts_load.zig b/zig/src/families/flashnext/cuda_fp8_experts_load.zig
+index 819af0f77..14ed1e3c9 100644
+--- a/zig/src/families/flashnext/cuda_fp8_experts_load.zig
++++ b/zig/src/families/flashnext/cuda_fp8_experts_load.zig
+@@ -73,20 +73,54 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const one = try Shape.of(dims, width);
+             if (out.up.len != one.up or out.down.len != one.down or out.up_scale.len != one.up_scale or out.down_scale.len != one.down_scale) return error.UnexpectedTensor;
+             const half = one.up_scale / 2;
+-            const gate = try part(store, prefix, i, "gate_proj", width, dims, out.up_scale[0..half]);
+-            const up = try part(store, prefix, i, "up_proj", width, dims, out.up_scale[half..]);
++            // BF16 experts (INT4-AutoRound's MTP layer) are re-coded into these: drafts only, so any coding keeps the replies
++            const scratch = try a.alloc(u8, 3 * width * dims);
++            defer a.free(scratch);
++            const gate = try part(store, prefix, i, "gate_proj", width, dims, out.up_scale[0..half], scratch[0 .. width * dims]);
++            const up = try part(store, prefix, i, "up_proj", width, dims, out.up_scale[half..], scratch[width * dims .. 2 * width * dims]);
+             try fx.packGateUp(a, out.up, gate, up, width, dims);
+-            fx.packOne(out.down, try part(store, prefix, i, "down_proj", dims, width, out.down_scale), dims, width);
++            fx.packOne(out.down, try part(store, prefix, i, "down_proj", dims, width, out.down_scale, scratch[2 * width * dims ..]), dims, width);
+         }
+ 
+-        /// One projection's E4M3 weight [n, k]; its BF16 weight_scale_inv widened into `scale`.
+-        fn part(store: anytype, prefix: []const u8, i: usize, name: []const u8, n: usize, k: usize, scale: []f32) ![]const u8 {
++        /// E4M3 [n, k] and its BF16 weight_scale_inv, widened exactly; a BF16 weight goes into `scratch` block by block.
++        fn part(store: anytype, prefix: []const u8, i: usize, name: []const u8, n: usize, k: usize, scale: []f32, scratch: []u8) ![]const u8 {
+             var buf: [512]u8 = undefined;
++            const w = try store.get(try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}.weight", .{ prefix, i, name }));
++            if (w.dtype == .bf16) {
++                if (!w.is(.bf16, &.{ n, k }) or w.bytes.len != n * k * 2 or scratch.len != n * k or scale.len != (n / blk) * (k / blk)) return error.UnexpectedTensor;
++                for (0..n / blk) |bi| for (0..k / blk) |bj| {
++                    var top: f32 = 0;
++                    for (0..blk) |r| for (0..blk) |c| {
++                        top = @max(top, @abs(bf16At(w.bytes, (bi * blk + r) * k + bj * blk + c)));
++                    };
++                    const e = exponentFor(top);
++                    scale[bi * (k / blk) + bj] = std.math.ldexp(@as(f32, 1.0), e);
++                    for (0..blk) |r| for (0..blk) |c| {
++                        const at = (bi * blk + r) * k + bj * blk + c;
++                        scratch[at] = @import("core").exlr8.codec.e4m3FromF32(std.math.ldexp(bf16At(w.bytes, at), -e));
++                    };
++                };
++                return scratch;
++            }
++            // stored E4M3 rows go through the shared block-FP8 reader
+             const h = try core.quant.fp8.read(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, i, name }), n, k, .bf16, null);
+             try core.quant.fp8.widen(h.scale_inv, scale, true);
+             return h.weight.bytes;
+         }
+ 
++        fn bf16At(bytes: []const u8, i: usize) f32 {
++            return @bitCast(@as(u32, std.mem.readInt(u16, bytes[i * 2 ..][0..2], .little)) << 16);
++        }
++
++        /// The least power of two that brings `top` to 448 or under, as its exponent (0 for an all-zero block).
++        fn exponentFor(top: f32) i32 {
++            if (!(top > 0) or !std.math.isFinite(top)) return 0;
++            var e: i32 = @intFromFloat(@ceil(@log2(top / 448.0)));
++            while (std.math.ldexp(top, -e) > 448.0) e += 1;
++            while (e > -126 and std.math.ldexp(top, -(e - 1)) <= 448.0) e -= 1;
++            return std.math.clamp(e, -126, 127);
++        }
++
+         test {
+             _ = @import("cuda_fp8_experts_load_test.zig").NS(S);
+         }
+diff --git a/zig/src/families/flashnext/cuda_int4.zig b/zig/src/families/flashnext/cuda_int4.zig
+new file mode 100644
+index 000000000..e7a42d88f
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_int4.zig
+@@ -0,0 +1,570 @@
++//! The checkpoint's GPTQ int4 experts and lm_head packed for fn_int4.cu: 4-bit codes, an fp16 scale a 128 inputs.
++const std = @import("std");
++const cuda = @import("cuda");
++
++const grouped = cuda.grouped;
++/// experts.cu's plan tile: the items of a decode call hold up to 16 pairs.
++pub const plan_tile: usize = 16;
++
++/// One layer's routed experts: up = [E][gate, up] and down = [E] packed matrices with their scales.
++pub const Experts = struct {
++    up: u64 = 0,
++    up_s: u64 = 0,
++    down: u64 = 0,
++    down_s: u64 = 0,
++    count: u32 = 0,
++    /// the intermediate width (gate/up outputs, down inputs)
++    width: u32 = 0,
++    dims: u32 = 0,
++    /// down's input group: 128, or 64 where a slice of the width cuts a group of 128
++    gs_down: u32 = 128,
++};
++
++/// One packed matrix [n outputs, k inputs] (the head).
++pub const Mat = struct { w: u64 = 0, s: u64 = 0, n: u32 = 0, k: u32 = 0, gs: u32 = 128 };
++
++pub const checkpoint_group = 128;
++
++/// Words a packed [n, k] matrix holds (8 codes a word).
++pub fn wordsOf(n: usize, k: usize) usize {
++    return n * k / 8;
++}
++
++/// fp16 scales a packed [n, k] matrix holds at groups of `gs`.
++pub fn scalesOf(n: usize, k: usize, gs: usize) usize {
++    return n * (k / gs);
++}
++
++/// A GPTQ word's codes reordered for the kernel: nibble i = input 2i, nibble i + 4 = input 2i + 1 (pair p at shift 4p).
++pub fn shuffle(w: u32) u32 {
++    var out: u32 = 0;
++    inline for (0..4) |i| {
++        out |= ((w >> (8 * i)) & 0xF) << (4 * i);
++        out |= ((w >> (8 * i + 4)) & 0xF) << (4 * (i + 4));
++    }
++    return out;
++}
++
++/// One checkpoint matrix: qweight int32 [k_full / 8, n_full] and scales fp16 [k_full / 128, n_full], little-endian.
++pub const Source = struct { qweight: []const u8, scales: []const u8, n_full: usize, k_full: usize };
++
++pub const Slice = struct { n0: usize, n: usize, k0: usize, k: usize, gs: usize };
++
++/// A slice the kernels take: groups of 128 (the checkpoint's own; a group of 64 has no kernel in upstream's fn_int4.cu and
++/// is refused by name), whole n8 tiles, in bounds.
++fn checkSlice(src: Source, sl: Slice) !void {
++    if (sl.gs != checkpoint_group) return error.UnsupportedGroup;
++    if (sl.n == 0 or sl.k == 0 or sl.n % 8 != 0 or sl.k % sl.gs != 0 or sl.k0 % sl.gs != 0) return error.BadSlice;
++    if (sl.n0 + sl.n > src.n_full or sl.k0 + sl.k > src.k_full or src.k_full % checkpoint_group != 0) return error.BadSlice;
++    if (src.qweight.len != src.k_full / 8 * src.n_full * 4 or src.scales.len != src.k_full / checkpoint_group * src.n_full * 2) return error.BadLength;
++}
++
++/// Columns [n0, n0 + n) and inputs [k0, k0 + k) of `src` in the kernel's word order: [n/8][k/gs][32][gs/32].
++pub fn packWords(src: Source, sl: Slice, out: []u32) !void {
++    try checkSlice(src, sl);
++    if (out.len != wordsOf(sl.n, sl.k)) return error.BadLength;
++    const kg = sl.k / sl.gs;
++    const per = sl.gs / 32;
++    var at: usize = 0;
++    for (0..sl.n / 8) |nt| for (0..kg) |g| for (0..32) |lane| {
++        const col = sl.n0 + nt * 8 + lane / 4;
++        const t = lane % 4;
++        for (0..per) |b| {
++            const kp = (sl.k0 + g * sl.gs + b * 32) / 8 + t;
++            out[at] = shuffle(std.mem.readInt(u32, src.qweight[(kp * src.n_full + col) * 4 ..][0..4], .little));
++            at += 1;
++        }
++    };
++}
++
++/// The scales of the same slice: fp16 bits [n/8][k/gs][8].
++pub fn packScales(src: Source, sl: Slice, out: []u16) !void {
++    try checkSlice(src, sl);
++    const kg = sl.k / sl.gs;
++    if (out.len != scalesOf(sl.n, sl.k, sl.gs)) return error.BadLength;
++    var at: usize = 0;
++    for (0..sl.n / 8) |nt| for (0..kg) |g| for (0..8) |c| {
++        const col = sl.n0 + nt * 8 + c;
++        const row = (sl.k0 + g * sl.gs) / checkpoint_group;
++        out[at] = std.mem.readInt(u16, src.scales[(row * src.n_full + col) * 2 ..][0..2], .little);
++        at += 1;
++    };
++}
++
++/// AutoGPTQ v1 symmetric zero points: every nibble of qzeros [k_full / 128, n_full / 8] is 7 (8 minus one).
++pub fn zerosAreSymmetric(qzeros: []const u8) bool {
++    var i: usize = 0;
++    while (i + 8 <= qzeros.len) : (i += 8) if (std.mem.readInt(u64, qzeros[i..][0..8], .little) != 0x7777777777777777) return false;
++    while (i < qzeros.len) : (i += 1) if (qzeros[i] != 0x77) return false;
++    return true;
++}
++
++/// Code q of input k, column n of `src` (0..15; the weight is (q - 8) * scale).
++pub fn code(src: Source, n: usize, k: usize) u4 {
++    const w = std.mem.readInt(u32, src.qweight[((k / 8) * src.n_full + n) * 4 ..][0..4], .little);
++    return @intCast((w >> @intCast(4 * (k % 8))) & 0xF);
++}
++
++pub fn scale(src: Source, n: usize, k: usize) f32 {
++    const h: f16 = @bitCast(std.mem.readInt(u16, src.scales[((k / checkpoint_group) * src.n_full + n) * 2 ..][0..2], .little));
++    return @floatCast(h);
++}
++
++/// The dequantized weight of input k, column n: (q - 8) * scale, exact in fp32.
++pub fn weight(src: Source, n: usize, k: usize) f32 {
++    return @as(f32, @floatFromInt(@as(i32, code(src, n, k)) - 8)) * scale(src, n, k);
++}
++
++/// A whole matrix packed for the kernels and uploaded: the head (groups of 128 over all its inputs).
++pub fn uploadMat(gpa: std.mem.Allocator, d: *const cuda.Driver, src: Source) !struct { mat: Mat, w: cuda.DeviceBuffer, s: cuda.DeviceBuffer } {
++    const sl: Slice = .{ .n0 = 0, .n = src.n_full, .k0 = 0, .k = src.k_full, .gs = checkpoint_group };
++    const words = try gpa.alloc(u32, wordsOf(sl.n, sl.k));
++    defer gpa.free(words);
++    try packWords(src, sl, words);
++    const scales = try gpa.alloc(u16, scalesOf(sl.n, sl.k, sl.gs));
++    defer gpa.free(scales);
++    try packScales(src, sl, scales);
++    var wb = try cuda.DeviceBuffer.fromHost(d, std.mem.sliceAsBytes(words));
++    errdefer wb.free();
++    const sb = try cuda.DeviceBuffer.fromHost(d, std.mem.sliceAsBytes(scales));
++    return .{ .mat = .{ .w = wb.ptr, .s = sb.ptr, .n = @intCast(sl.n), .k = @intCast(sl.k), .gs = checkpoint_group }, .w = wb, .s = sb };
++}
++
++// ---- the kernels -------------------------------------------------------------------------------------------------
++
++const warps = 4;
++/// [kind: gate/up SwiGLU, down fp32, down bf16; all groups of 128][NT: 1, 2, 4]
++const n_kinds = 3;
++const nts = [_]usize{ 1, 2, 4 };
++/// row tiles of 16 a pass: 1 (decode), 2 (prompt items of up to 64 pairs, the head's 32-row items)
++const mts = [_]usize{ 1, 2 };
++
++fn symbol(comptime gs: usize, comptime nt: usize, comptime mt: usize, comptime mats: usize, comptime epi: usize) [:0]const u8 {
++    return std.fmt.comptimePrint("_ZN10tf_fn_int411int4_kernelILi{d}ELi{d}ELi{d}ELi{d}ELi{d}ELi4EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_iPvifi", .{ gs, nt, mt, mats, epi });
++}
++
++/// The plan tile of prompt calls (items of up to 64 pairs, two 16-row tiles); smaller calls keep plan_tile (16).
++pub const prompt_tile: usize = 64;
++pub const prompt_pairs: usize = 2048;
++
++/// Every call takes 16-pair items unless TF_FLASHNEXT_INT4_TILE=64 (the same bits either way).
++pub fn tileFor(pairs: usize) usize {
++    return tileForWanted(pairs, wantedTile());
++}
++
++/// TF_FLASHNEXT_INT4_TILE's value: the decode tile a caller wants (plan_tile, 16, when unset or unreadable).
++pub fn wantedTile() usize {
++    return @import("sys").environment.read(usize, "TF_FLASHNEXT_INT4_TILE", plan_tile) catch plan_tile;
++}
++
++/// The decode tile of a call of `pairs`: 16-pair items unless `want` is the prompt tile and the call is a prompt call.
++pub fn tileForWanted(pairs: usize, want: usize) usize {
++    return if (want == prompt_tile and pairs >= prompt_pairs) prompt_tile else plan_tile;
++}
++
++/// The plan tile of a routed call: the 64-pair prompt tile when the prompt gate/up takes it, else the decode tile.
++pub fn planTile(pairs: usize, pgu: bool, want: usize) usize {
++    return if (pgu) prompt_tile else tileForWanted(pairs, want);
++}
++
++/// Whether the prompt down needs a second plan: gate/up kept a tile other than the prompt down's (a prompt down after
++/// a 16-pair gate/up re-plans at `prompt_down_tile`, the same bytes).
++pub fn downReplan(tile: usize) bool {
++    return tile != prompt_down_tile;
++}
++
++const kinds = [n_kinds]struct { gs: usize, mats: usize, epi: usize }{
++    .{ .gs = 128, .mats = 2, .epi = 2 }, .{ .gs = 128, .mats = 1, .epi = 0 }, .{ .gs = 128, .mats = 1, .epi = 3 },
++};
++
++pub const symbols = blk: {
++    var out: [n_kinds][nts.len][mts.len][:0]const u8 = undefined;
++    for (kinds, 0..) |k, i| for (nts, 0..) |nt, j| for (mts, 0..) |mt, q| {
++        out[i][j][q] = symbol(k.gs, nt, mt, k.mats, k.epi);
++    };
++    break :blk out;
++};
++
++/// The routed down of prompt calls (int4_prompt_kernel: a block an (item of up to 64 pairs, 128 columns), 8 warps).
++pub const prompt_down_tile: usize = 64;
++const prompt_threads = 256;
++/// [gs 128][fp32, bf16 out]: 2 stages
++const prompt_stages = [1]usize{2};
++
++fn promptSymbol(comptime gs: usize, comptime epi: usize, comptime st: usize) [:0]const u8 {
++    return std.fmt.comptimePrint("_ZN10tf_fn_int418int4_prompt_kernelILi{d}ELi1ELi{d}ELi2ELi4ELi2ELi4ELi{d}EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi", .{ gs, epi, st });
++}
++
++pub const prompt_symbols = [1][2][:0]const u8{
++    .{ promptSymbol(128, 0, 2), promptSymbol(128, 3, 2) },
++};
++
++/// int4_prompt_kernel's dynamic shared memory: stages x (64 rows of a group, 16 n8 tiles' words and scales).
++pub fn promptSmem(gs: usize, stages: usize) u32 {
++    return @intCast(stages * (64 * gs * 2 + 16 * 32 * (gs / 32) * 4 + 16 * 16));
++}
++
++/// The routed gate/up of prompt calls on int4_prompt_kernel: {row warps, column warps, row tiles, n8 tiles, stages}.
++pub const PromptGu = struct { wr: usize, wc: usize, rt: usize, wn: usize, stages: usize };
++pub const prompt_gu: PromptGu = .{ .wr = 2, .wc = 4, .rt = 2, .wn = 4, .stages = 3 };
++
++pub const prompt_gu_symbol = std.fmt.comptimePrint("_ZN10tf_fn_int418int4_prompt_kernelILi128ELi2ELi2ELi{d}ELi{d}ELi{d}ELi{d}ELi{d}EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi", .{ prompt_gu.wr, prompt_gu.wc, prompt_gu.rt, prompt_gu.wn, prompt_gu.stages });
++
++/// int4_prompt_kernel's dynamic shared memory for `mats` matrices, `br` rows and `bt` n8 tiles a block.
++pub fn promptSmemOf(gs: usize, mats: usize, br: usize, bt: usize, stages: usize) u32 {
++    return @intCast(stages * (br * gs * 2 + mats * bt * 32 * (gs / 32) * 4 + mats * bt * 16));
++}
++
++pub fn promptGuRows(p: PromptGu) usize {
++    return p.wr * p.rt * 16;
++}
++pub fn promptGuTiles(p: PromptGu) usize {
++    return p.wc * p.wn;
++}
++pub fn promptGuSmem(p: PromptGu) u32 {
++    return promptSmemOf(128, 2, promptGuRows(p), promptGuTiles(p), p.stages);
++}
++
++/// sm_121's (GB10's) opt-in shared memory a block.
++pub const sm121_smem_optin = 101376;
++comptime {
++    std.debug.assert(promptGuSmem(prompt_gu) <= sm121_smem_optin);
++}
++
++/// Whether a block of prompt_gu fits a GPU: its dynamic plus `static` shared memory within the opt-in limit.
++pub fn promptGuFits(static: usize, optin: usize) bool {
++    return promptGuSmem(prompt_gu) + static <= optin;
++}
++
++/// Whether gateUpPrompt takes a call on `ex`: whole column blocks, K groups of 128, aligned rows, words and stores.
++pub fn gateUpPromptFits(ex: Experts, x: u64, x_stride: usize, out: u64) bool {
++    const cols = 8 * promptGuTiles(prompt_gu);
++    return ex.width % cols == 0 and ex.dims % 128 == 0 and x_stride % 8 == 0 and x % 16 == 0 and ex.up % 16 == 0 and ex.up_s % 16 == 0 and out % 8 == 0;
++}
++
++pub const Kernels = struct {
++    module: cuda.Module,
++    fns: [n_kinds][nts.len][mts.len]cuda.Function,
++    /// resident blocks of each function on this GPU (occupancy x SMs)
++    blocks: [n_kinds][nts.len][mts.len]usize,
++    /// the prompt down: [gs 128][fp32, bf16] and their resident blocks
++    pdown: [1][2]cuda.Function,
++    pdown_blocks: [1][2]usize,
++    /// the head's row tiles a pass past 16 rows: 2 (TF_FLASHNEXT_HEAD_ROW_TILES=2) reads the weights once for 32 rows
++    head_mt: usize = 1,
++    pgu_fn: cuda.Function,
++    pgu_blocks: usize,
++    pgu_ready: bool = false,
++    pgu: bool = false,
++
++    pub fn load(d: *const cuda.Driver) !Kernels {
++        if (!cuda.kernels.available) return error.BuiltWithoutKernels;
++        var device: c_int = 0;
++        var sms_c: c_int = 0;
++        var optin_c: c_int = 0;
++        try d.check(d.api.cuDeviceGet(&device, 0), "cuDeviceGet");
++        try d.check(d.api.cuDeviceGetAttribute(&sms_c, .multiprocessor_count, device), "cuDeviceGetAttribute");
++        try d.check(d.api.cuDeviceGetAttribute(&optin_c, .max_shared_memory_per_block_optin, device), "cuDeviceGetAttribute");
++        const sms: usize = @intCast(sms_c);
++        var k: Kernels = undefined;
++        k.module = try cuda.Module.load(d, cuda.kernels.fn_int4);
++        errdefer k.module.unload();
++        for (symbols, 0..) |row, i| for (row, 0..) |cols, j| for (cols, 0..) |s, q| {
++            k.fns[i][j][q] = try k.module.function(s);
++            k.blocks[i][j][q] = @as(usize, @max(1, try k.fns[i][j][q].occupancy(warps * 32, 0))) * sms;
++        };
++        for (0..1) |g| for (0..2) |o| {
++            const sm = promptSmem(128, prompt_stages[g]);
++            k.pdown[g][o] = try k.module.function(prompt_symbols[g][o]);
++            try k.pdown[g][o].allowDynamicShared(sm);
++            k.pdown_blocks[g][o] = @as(usize, @max(1, try k.pdown[g][o].occupancy(prompt_threads, sm))) * sms;
++        };
++        const sm_gu = promptGuSmem(prompt_gu);
++        k.pgu_fn = try k.module.function(prompt_gu_symbol);
++        const static: usize = @intCast(try k.pgu_fn.attribute(.shared_size_bytes));
++        k.pgu_ready = promptGuFits(static, @intCast(optin_c));
++        k.pgu_blocks = 0;
++        if (k.pgu_ready) {
++            try k.pgu_fn.allowDynamicShared(sm_gu);
++            k.pgu_blocks = @as(usize, @max(1, try k.pgu_fn.occupancy(@intCast(prompt_gu.wr * prompt_gu.wc * 32), sm_gu))) * sms;
++        }
++        const want_pgu = @import("sys").environment.read(bool, "TF_FLASHNEXT_INT4_PROMPT_GATE_UP", false) catch false;
++        k.pgu = want_pgu and k.pgu_ready;
++        k.head_mt = @import("sys").environment.read(usize, "TF_FLASHNEXT_HEAD_ROW_TILES", 1) catch return error.BadSetting;
++        std.log.info("int4 kernels: prompt gate/up {s}, lm_head {s}", .{ if (k.pgu) "int4_prompt_kernel" else "int4_kernel", if (k.head_mt == 2) "32-row items past 16 rows" else "16-row items" });
++        return k;
++    }
++
++    pub fn deinit(k: *Kernels) void {
++        k.module.unload();
++    }
++};
++
++fn int(x: usize) c_int {
++    return @intCast(x);
++}
++
++/// The widest n8-tile count whose units still fill the GPU twice over (the same bits at any NT).
++fn pickNt(k: *const Kernels, kind: usize, max_items: usize, n: usize, q: usize) usize {
++    var j: usize = nts.len;
++    while (j > 1) {
++        j -= 1;
++        const units = max_items * (n / (8 * nts[j]));
++        if (n % (8 * nts[j]) == 0 and units >= 2 * k.blocks[kind][j][q] * warps) return j;
++    }
++    return 0;
++}
++
++fn launch(k: *const Kernels, s: cuda.Stream, kind: usize, max_items: usize, x: u64, x_stride: usize, slots: usize, w: u64, sc: u64, kk: usize, n: usize, p: ?grouped.Plan, rows: usize, out: u64, out_stride: usize, skip: c_int, force_nt: ?usize, mt: usize) !void {
++    // uint4 loads of the input rows, uint4/uint2 weight words, half2 scales, float2/bf16x2 stores
++    if (n % 8 != 0 or kk % kinds[kind].gs != 0 or x_stride % 8 != 0 or x % 16 != 0 or w % 16 != 0 or sc % 4 != 0 or out % 8 != 0) return error.Invalid;
++    const q = std.mem.indexOfScalar(usize, &mts, mt) orelse return error.Invalid;
++    const j = if (force_nt) |f| (std.mem.indexOfScalar(usize, &nts, f) orelse return error.Invalid) else pickNt(k, kind, max_items, n, q);
++    if (n % (8 * nts[j]) != 0) return error.Invalid;
++    const units = max_items * (n / (8 * nts[j]));
++    const grid = @min((units + warps - 1) / warps, k.blocks[kind][j][q]);
++    if (grid < 1) return;
++    var a: cuda.Args = .{};
++    a.add(x);
++    a.add(int(x_stride));
++    a.add(int(slots));
++    a.add(w);
++    a.add(sc);
++    a.add(int(kk));
++    a.add(int(n));
++    if (p) |pl| {
++        a.add(pl.items);
++        a.add(pl.counts);
++        a.add(pl.members);
++    } else {
++        a.add(@as(u64, 0));
++        a.add(@as(u64, 0));
++        a.add(@as(u64, 0));
++    }
++    a.add(int(rows));
++    a.add(out);
++    a.add(int(out_stride));
++    a.add(@as(f32, 0));
++    a.add(skip);
++    try cuda.launch.launch(k.fns[kind][j][q], .{ .grid = .{ .x = @intCast(grid) }, .block = .{ .x = warps * 32 } }, s, &a);
++}
++
++/// The routed experts' gate/up with SwiGLU: x [R, D] rows -> out [R * slots, width] bf16, a row a routed pair.
++pub fn gateUp(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, ex: Experts, p: grouped.Plan, plan_slots: usize, plan_experts: usize, out: u64, rows: usize, skip: c_int, tile: usize) !void {
++    const items = grouped.maxItems(rows * plan_slots, plan_experts, tile);
++    try launch(k, s, 0, items, x, x_stride, plan_slots, ex.up, ex.up_s, ex.dims, ex.width, p, 0, out, ex.width, skip, null, if (tile > 16) 2 else 1);
++}
++
++/// The routed experts' down: act [R * slots, width] pair rows -> out [R * slots, D], fp32 (`f32_out`) or bf16.
++pub fn down(k: *const Kernels, s: cuda.Stream, act: u64, act_stride: usize, ex: Experts, p: grouped.Plan, plan_slots: usize, plan_experts: usize, out: u64, f32_out: bool, rows: usize, skip: c_int, tile: usize) !void {
++    const items = grouped.maxItems(rows * plan_slots, plan_experts, tile);
++    const kind: usize = switch (ex.gs_down) {
++        128 => if (f32_out) 1 else 2,
++        else => return error.Invalid,
++    };
++    try launch(k, s, kind, items, act, act_stride, 0, ex.down, ex.down_s, ex.width, ex.dims, p, 0, out, ex.dims, skip, null, if (tile > 16) 2 else 1);
++}
++
++/// The routed experts' down of a prompt call: `down`'s outputs, byte for byte, from items of `prompt_down_tile` pairs.
++pub fn downPrompt(k: *const Kernels, s: cuda.Stream, act: u64, act_stride: usize, ex: Experts, p: grouped.Plan, plan_slots: usize, plan_experts: usize, out: u64, f32_out: bool, rows: usize, skip: c_int) !void {
++    const gs: usize = ex.gs_down;
++    const g: usize = switch (gs) {
++        128 => 0,
++        else => return error.Invalid,
++    };
++    const n: usize = ex.dims;
++    const kk: usize = ex.width;
++    if (n % 128 != 0 or kk % gs != 0 or act_stride % 8 != 0 or act % 16 != 0 or ex.down % 16 != 0 or ex.down_s % 16 != 0 or out % 8 != 0) return error.Invalid;
++    const items = grouped.maxItems(rows * plan_slots, plan_experts, prompt_down_tile);
++    const units = items * (n / 128);
++    const f = k.pdown[g][@intFromBool(!f32_out)];
++    const grid = @min(units, k.pdown_blocks[g][@intFromBool(!f32_out)]);
++    if (grid < 1) return;
++    var a: cuda.Args = .{};
++    a.add(act);
++    a.add(int(act_stride));
++    a.add(@as(c_int, 0));
++    a.add(ex.down);
++    a.add(ex.down_s);
++    a.add(int(kk));
++    a.add(int(n));
++    a.add(p.items);
++    a.add(p.counts);
++    a.add(p.members);
++    a.add(out);
++    a.add(int(n));
++    a.add(@as(f32, 0));
++    a.add(skip);
++    try cuda.launch.launch(f, .{ .grid = .{ .x = @intCast(grid) }, .block = .{ .x = prompt_threads }, .shared = promptSmem(gs, prompt_stages[g]) }, s, &a);
++}
++
++/// The form a routed int4 call takes: the prompt kernels (items of up to 64 pairs) or the decode items of 16.
++pub const Form = enum { decode, prompt };
++
++/// Whether a call of `pairs` routed pairs is a prompt call at all: the prompt forms from `prompt_pairs` pairs.
++pub fn formOf(pairs: usize) Form {
++    return if (pairs >= prompt_pairs) .prompt else .decode;
++}
++
++/// The routed gate/up's form: `gateUpPrompt` from `prompt_pairs` pairs when the device took it and the call fits it,
++/// else `gateUp` on 16-pair items (fail-closed: an unfit prompt call keeps a kernel that runs).
++pub fn gateUpForm(pairs: usize, ready: bool, fits: bool) Form {
++    return if (ready and fits and formOf(pairs) == .prompt) .prompt else .decode;
++}
++
++/// Whether `downPrompt`'s block form takes a call on `ex`: whole 128-column tiles, groups that divide the width,
++/// aligned activation rows, words and stores.
++pub fn downPromptFits(ex: Experts, act: u64, act_stride: usize, out: u64) bool {
++    return ex.dims % 128 == 0 and ex.width % ex.gs_down == 0 and act_stride % 8 == 0 and act % 16 == 0 and ex.down % 16 == 0 and ex.down_s % 16 == 0 and out % 8 == 0;
++}
++
++/// TF_FLASHNEXT_INT4_PROMPT_DOWN's switch: `0` never takes the prompt down.
++pub fn promptDownOn() bool {
++    return @import("sys").environment.read(bool, "TF_FLASHNEXT_INT4_PROMPT_DOWN", true) catch true;
++}
++
++/// The routed down's form: `downPrompt` from `prompt_pairs` pairs when the switch allows it and the call fits it.
++pub fn downForm(pairs: usize, enabled: bool, fits: bool) Form {
++    return if (enabled and fits and formOf(pairs) == .prompt) .prompt else .decode;
++}
++
++/// Whether a prompt call of `pairs` routed pairs takes `downPrompt` (TF_FLASHNEXT_INT4_PROMPT_DOWN=0: never).
++pub fn promptDown(pairs: usize) bool {
++    return downForm(pairs, promptDownOn(), true) == .prompt;
++}
++
++/// The routed gate/up of a prompt call (prompt_gu): `gateUp`'s outputs, byte for byte, from at most 64-pair items.
++pub fn gateUpPrompt(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, ex: Experts, p: grouped.Plan, plan_slots: usize, plan_experts: usize, out: u64, rows: usize, skip: c_int) !void {
++    const sh = prompt_gu;
++    const n: usize = ex.width;
++    const kk: usize = ex.dims;
++    const cols = 8 * promptGuTiles(sh);
++    if (!k.pgu_ready or !gateUpPromptFits(ex, x, x_stride, out)) return error.Invalid;
++    const items = grouped.maxItems(rows * plan_slots, plan_experts, prompt_tile);
++    const units = items * (n / cols);
++    const grid = @min(units, k.pgu_blocks);
++    if (grid < 1) return;
++    var a: cuda.Args = .{};
++    a.add(x);
++    a.add(int(x_stride));
++    a.add(int(plan_slots));
++    a.add(ex.up);
++    a.add(ex.up_s);
++    a.add(int(kk));
++    a.add(int(n));
++    a.add(p.items);
++    a.add(p.counts);
++    a.add(p.members);
++    a.add(out);
++    a.add(int(n));
++    a.add(@as(f32, 0));
++    a.add(skip);
++    try cuda.launch.launch(k.pgu_fn, .{ .grid = .{ .x = @intCast(grid) }, .block = .{ .x = @intCast(sh.wr * sh.wc * 32) }, .shared = promptGuSmem(sh) }, s, &a);
++}
++
++/// Whether a prompt call of `pairs` routed pairs takes `gateUpPrompt`; else int4_kernel on 16-pair items, same bits.
++pub fn promptGu(k: *const Kernels, pairs: usize, ex: Experts, x: u64, x_stride: usize, out: u64) bool {
++    return gateUpForm(pairs, k.pgu, gateUpPromptFits(ex, x, x_stride, out)) == .prompt;
++}
++
++/// A dense matmul (the head): x [rows, k] -> out [rows, n] bf16 (or fp32), rows `x_stride` apart.
++pub fn dense(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, m: Mat, out: u64, f32_out: bool, rows: usize) !void {
++    if (rows == 0) return;
++    const kind: usize = switch (m.gs) {
++        128 => if (f32_out) 1 else 2,
++        else => return error.Invalid,
++    };
++    const mt: usize = if (rows <= 16 or k.head_mt == 1) 1 else 2;
++    try launch(k, s, kind, (rows + 16 * mt - 1) / (16 * mt), x, if (rows == 1) m.k else x_stride, 0, m.w, m.s, m.k, m.n, null, rows, out, m.n, -1, null, mt);
++}
++
++// ---- host tests ----------------------------------------------------------------------------------------------------
++
++test "shuffle puts input 2i at nibble i and 2i + 1 at nibble i + 4" {
++    var w: u32 = 0;
++    for (0..8) |j| w |= @as(u32, @intCast(j + 1)) << @intCast(4 * j);
++    const s = shuffle(w);
++    for (0..4) |i| {
++        try std.testing.expectEqual(@as(u32, @intCast(2 * i + 1)), (s >> @intCast(4 * i)) & 0xF);
++        try std.testing.expectEqual(@as(u32, @intCast(2 * i + 2)), (s >> @intCast(4 * (i + 4))) & 0xF);
++    }
++}
++
++test "packWords: a lane's word of a block holds its column's inputs 8 t .. 8 t + 7" {
++    const gpa = std.testing.allocator;
++    const n_full = 16;
++    const k_full = 256;
++    const qw = try gpa.alloc(u8, k_full / 8 * n_full * 4);
++    defer gpa.free(qw);
++    var prng = std.Random.DefaultPrng.init(7);
++    prng.random().bytes(qw);
++    const sc = try gpa.alloc(u8, k_full / 128 * n_full * 2);
++    defer gpa.free(sc);
++    for (0..sc.len / 2) |i| std.mem.writeInt(u16, sc[2 * i ..][0..2], @intCast(i), .little);
++    const src: Source = .{ .qweight = qw, .scales = sc, .n_full = n_full, .k_full = k_full };
++    for ([_]usize{checkpoint_group}) |gs| {
++        const sl: Slice = .{ .n0 = 8, .n = 8, .k0 = 128, .k = 128, .gs = gs };
++        const out = try gpa.alloc(u32, wordsOf(sl.n, sl.k));
++        defer gpa.free(out);
++        try packWords(src, sl, out);
++        const kg = sl.k / gs;
++        for (0..kg) |g| for (0..32) |lane| for (0..gs / 32) |b| {
++            const word = out[(g * 32 + lane) * (gs / 32) + b];
++            for (0..8) |j| {
++                const nib: usize = if (j % 2 == 0) j / 2 else j / 2 + 4;
++                const got: u4 = @intCast((word >> @intCast(4 * nib)) & 0xF);
++                const kin = sl.k0 + g * gs + b * 32 + 8 * (lane % 4) + j;
++                try std.testing.expectEqual(code(src, sl.n0 + lane / 4, kin), got);
++            }
++        };
++    }
++}
++
++test "symmetric zero points and the kernel symbols" {
++    var z: [20]u8 = @splat(0x77);
++    try std.testing.expect(zerosAreSymmetric(&z));
++    z[19] = 0x87;
++    try std.testing.expect(!zerosAreSymmetric(&z));
++    try std.testing.expectEqualStrings("_ZN10tf_fn_int411int4_kernelILi128ELi4ELi1ELi2ELi2ELi4EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_iPvifi", symbols[0][2][0]);
++}
++
++test "a routed int4 call takes the prompt forms from prompt_pairs pairs" {
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs - 1, true, true));
++    try std.testing.expectEqual(Form.prompt, gateUpForm(prompt_pairs, true, true));
++    // fail-closed: no prompt gate/up on the device, or a call that does not fit it, keeps the 16-pair items
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs, false, true));
++    try std.testing.expectEqual(Form.decode, gateUpForm(prompt_pairs, true, false));
++    try std.testing.expectEqual(Form.prompt, downForm(prompt_pairs, true, true));
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs - 1, true, true));
++    // TF_FLASHNEXT_INT4_PROMPT_DOWN=0 never takes the prompt down
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs, false, true));
++    // fail-closed: a call the prompt down's block form cannot take keeps the 16-pair down (downPrompt would refuse it)
++    try std.testing.expectEqual(Form.decode, downForm(prompt_pairs, true, false));
++    // the prompt down's block form: whole 128-column tiles, a group that divides the width, aligned buffers
++    const ex: Experts = .{ .width = 1280, .dims = 5120, .gs_down = 128 };
++    try std.testing.expect(downPromptFits(ex, 0x1000, ex.width, 0x2000));
++    try std.testing.expect(!downPromptFits(.{ .width = 1300, .dims = 5120, .gs_down = 64 }, 0x1000, 1300, 0x2000));
++    try std.testing.expect(!downPromptFits(.{ .width = 1280, .dims = 5056, .gs_down = 128 }, 0x1000, 1280, 0x2000));
++    try std.testing.expect(!downPromptFits(ex, 0x1008, ex.width, 0x2000));
++}
++
++test "a prompt gate/up plans at 64 pairs and only a decode gate/up makes the prompt down re-plan" {
++    // TF_FLASHNEXT_INT4_TILE=16 (the served default): a prompt gate/up routes the plan at the prompt tile
++    try std.testing.expectEqual(prompt_tile, planTile(prompt_pairs, true, plan_tile));
++    // gate/up stays decode and the down is prompt: the plan is the 16-pair one, and the down re-plans at 64
++    try std.testing.expectEqual(plan_tile, planTile(prompt_pairs, false, plan_tile));
++    try std.testing.expect(downReplan(planTile(prompt_pairs, false, plan_tile)));
++    // both prompt: one plan at 64, no second route
++    try std.testing.expect(!downReplan(planTile(prompt_pairs, true, plan_tile)));
++    // TF_FLASHNEXT_INT4_TILE=64: the decode plan is already the prompt tile, so the prompt down does not re-plan
++    try std.testing.expectEqual(prompt_tile, planTile(prompt_pairs, false, prompt_tile));
++    try std.testing.expect(!downReplan(planTile(prompt_pairs, false, prompt_tile)));
++    // below prompt_pairs nothing is a prompt call, so the plan is the 16-pair tile at either setting
++    try std.testing.expectEqual(plan_tile, planTile(prompt_pairs - 1, false, plan_tile));
++    try std.testing.expectEqual(plan_tile, planTile(prompt_pairs - 1, false, prompt_tile));
++}
++
++test "a group of 64 is refused by name: upstream's kernel builds groups of 128 only" {
++    const src: Source = .{ .qweight = &.{}, .scales = &.{}, .n_full = 8, .k_full = 128 };
++    try std.testing.expectError(error.UnsupportedGroup, checkSlice(src, .{ .n0 = 0, .n = 8, .k0 = 0, .k = 128, .gs = 64 }));
++}
+diff --git a/zig/src/families/flashnext/cuda_int4_load.zig b/zig/src/families/flashnext/cuda_int4_load.zig
+new file mode 100644
+index 000000000..a98891f4c
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_int4_load.zig
+@@ -0,0 +1,131 @@
++const flashnext_geom = @import("cuda_shape.zig");
++
++pub fn NS(comptime S: flashnext_geom.Shape) type {
++    return struct {
++        //! The int4 tensors packed at load for fn_int4.cu: routed experts and the lm_head (layouts in cuda_int4.zig).
++        const std = @import("std");
++        const cuda = @import("cuda");
++        const wt = @import("cuda_prompt_wt.zig").NS(S);
++        const int4 = @import("cuda_int4.zig");
++        /// One layer's packed routed experts and the buffers behind them.
++        pub const Owned = struct {
++            up: cuda.DeviceBuffer,
++            up_s: cuda.DeviceBuffer,
++            down: cuda.DeviceBuffer,
++            down_s: cuda.DeviceBuffer,
++            ex: int4.Experts,
++
++            pub fn free(self: *Owned) void {
++                self.up.free();
++                self.up_s.free();
++                self.down.free();
++                self.down_s.free();
++                self.* = undefined;
++            }
++        };
++
++        /// Whether `prefix`'s routed experts are GPTQ int4: the first expert's gate has a qweight.
++        pub fn isInt4(store: *wt.Store, prefix: []const u8) bool {
++            var buf: [256]u8 = undefined;
++            return store.has(std.fmt.bufPrint(&buf, "{s}.experts.0.gate_proj.qweight", .{prefix}) catch return false);
++        }
++
++        /// `name`'s qweight int32 [k/8, n] and scales fp16 [k/128, n], its qzeros checked symmetric (borrowed until release).
++        fn source(store: *wt.Store, name: []const u8, n: usize, k: usize) !int4.Source {
++            var buf: [256]u8 = undefined;
++            const qw = try store.get(try std.fmt.bufPrint(&buf, "{s}.qweight", .{name}));
++            if (!qw.is(.i32, &.{ k / 8, n })) return error.UnexpectedTensor;
++            const sc = try store.get(try std.fmt.bufPrint(&buf, "{s}.scales", .{name}));
++            if (!sc.is(.f16, &.{ k / int4.checkpoint_group, n })) return error.UnexpectedTensor;
++            const qz = try store.get(try std.fmt.bufPrint(&buf, "{s}.qzeros", .{name}));
++            if (!qz.is(.i32, &.{ k / int4.checkpoint_group, n / 8 })) return error.UnexpectedTensor;
++            if (!int4.zerosAreSymmetric(qz.bytes)) {
++                std.log.err("{s}: zero points other than 8 (AutoGPTQ v1 qzeros 7); the engine reads symmetric GPTQ", .{name});
++                return error.UnsupportedQuantization;
++            }
++            return .{ .qweight = qw.bytes, .scales = sc.bytes, .n_full = n, .k_full = k };
++        }
++
++        /// Every routed expert of `prefix` whole, gate and up rows [E][2], down [E], groups of 128, one expert at a time.
++        pub fn experts(a: std.mem.Allocator, d: *const cuda.Driver, store: *wt.Store, prefix: []const u8) !Owned {
++            const e = wt.experts_n;
++            const dims = wt.dims;
++            const width = wt.moe_w;
++            const uw = int4.wordsOf(width, dims);
++            const us = int4.scalesOf(width, dims, int4.checkpoint_group);
++            const dw = int4.wordsOf(dims, width);
++            const ds = int4.scalesOf(dims, width, int4.checkpoint_group);
++            var up = try cuda.DeviceBuffer.alloc(d, e * 2 * uw * 4);
++            errdefer up.free();
++            var up_s = try cuda.DeviceBuffer.alloc(d, e * 2 * us * 2);
++            errdefer up_s.free();
++            var down = try cuda.DeviceBuffer.alloc(d, e * dw * 4);
++            errdefer down.free();
++            var down_s = try cuda.DeviceBuffer.alloc(d, e * ds * 2);
++            errdefer down_s.free();
++            const hw = try a.alloc(u32, 2 * uw);
++            defer a.free(hw);
++            const hs = try a.alloc(u16, 2 * us);
++            defer a.free(hs);
++            const hdw = try a.alloc(u32, dw);
++            defer a.free(hdw);
++            const hds = try a.alloc(u16, ds);
++            defer a.free(hds);
++            var buf: [256]u8 = undefined;
++            for (0..e) |x| {
++                defer store.release();
++                for ([_][]const u8{ "gate_proj", "up_proj" }, 0..) |proj, m| {
++                    const src = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.{s}", .{ prefix, x, proj }), width, dims);
++                    const sl: int4.Slice = .{ .n0 = 0, .n = width, .k0 = 0, .k = dims, .gs = int4.checkpoint_group };
++                    try int4.packWords(src, sl, hw[m * uw ..][0..uw]);
++                    try int4.packScales(src, sl, hs[m * us ..][0..us]);
++                }
++                const src = try source(store, try std.fmt.bufPrint(&buf, "{s}.experts.{d}.down_proj", .{ prefix, x }), dims, width);
++                const sl: int4.Slice = .{ .n0 = 0, .n = dims, .k0 = 0, .k = width, .gs = int4.checkpoint_group };
++                try int4.packWords(src, sl, hdw);
++                try int4.packScales(src, sl, hds);
++                try up.upload(x * 2 * uw * 4, std.mem.sliceAsBytes(hw));
++                try up_s.upload(x * 2 * us * 2, std.mem.sliceAsBytes(hs));
++                try down.upload(x * dw * 4, std.mem.sliceAsBytes(hdw));
++                try down_s.upload(x * ds * 2, std.mem.sliceAsBytes(hds));
++            }
++            const ex: int4.Experts = .{ .up = up.ptr, .up_s = up_s.ptr, .down = down.ptr, .down_s = down_s.ptr, .count = @intCast(e), .width = @intCast(width), .dims = @intCast(dims), .gs_down = int4.checkpoint_group };
++            return .{ .up = up, .up_s = up_s, .down = down, .down_s = down_s, .ex = ex };
++        }
++
++        /// Whether the checkpoint's lm_head is GPTQ int4 (a qweight beside no weight).
++        pub fn headIsInt4(store: *wt.Store) bool {
++            return store.has("language_model.lm_head.qweight");
++        }
++
++        /// The lm_head packed as one int4 matrix [vocab, dims]: words in `w`, scales in `s` of the returned projection.
++        pub fn head(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store) !wt.Q4 {
++            defer store.release();
++            const src = try source(store, "language_model.lm_head", wt.vocab, wt.dims);
++            const up = try int4.uploadMat(a, d, src);
++            var p = wt.Q4.empty(d);
++            p.w = up.w;
++            p.s = up.s;
++            p.n = wt.vocab;
++            p.k = wt.dims;
++            p.int4 = up.mat;
++            return p;
++        }
++
++        /// The lm_head's rows at `ids` dequantized to BF16 ((q - 8) * scale rounded): the draft head's source (drafts only).
++        pub fn headRows(a: std.mem.Allocator, store: *wt.Store, ids: []const u32) ![]u8 {
++            defer store.release();
++            const src = try source(store, "language_model.lm_head", wt.vocab, wt.dims);
++            const out = try a.alloc(u8, ids.len * wt.dims * 2);
++            errdefer a.free(out);
++            for (ids, 0..) |id, r| for (0..wt.dims) |k| {
++                const v: f32 = int4.weight(src, id, k);
++                const bits: u32 = @bitCast(v);
++                // round to nearest even into bf16
++                const rounded: u32 = bits +% (0x7FFF + ((bits >> 16) & 1));
++                std.mem.writeInt(u16, out[(r * wt.dims + k) * 2 ..][0..2], @intCast(rounded >> 16), .little);
++            };
++            return out;
++        }
++    };
++}
+diff --git a/zig/src/families/flashnext/cuda_launch.zig b/zig/src/families/flashnext/cuda_launch.zig
+index 67d621645..577fedb41 100644
+--- a/zig/src/families/flashnext/cuda_launch.zig
++++ b/zig/src/families/flashnext/cuda_launch.zig
+@@ -541,6 +541,7 @@ test {
+     _ = @import("cuda_heads.zig").NS(served);
+     _ = @import("cuda_batch_kernels.zig").NS(served);
+     _ = @import("cuda_mtp_draft.zig").NS(served);
++    _ = @import("cuda_int4.zig");
+     _ = fn_back;
+     _ = pocket;
+     _ = train;
+diff --git a/zig/src/families/flashnext/cuda_mixed_experts.zig b/zig/src/families/flashnext/cuda_mixed_experts.zig
+index b9e3ebe32..6eae376b9 100644
+--- a/zig/src/families/flashnext/cuda_mixed_experts.zig
++++ b/zig/src/families/flashnext/cuda_mixed_experts.zig
+@@ -18,6 +18,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 self.* = undefined;
+             }
+         };
++        const int4_load = @import("cuda_int4_load.zig").NS(S);
+ 
+         pub const Owned = struct {
+             experts: routed.Owned,
+@@ -34,6 +35,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             /// The shared expert's intermediate width: its gate_proj's rows.
+             shared_width: usize = wt.moe_w,
+ 
++            /// INT4-AutoRound's GPTQ int4 routed experts (fn_int4.cu); `experts` then holds no buffers
++            int4: ?int4_load.Owned = null,
++
+             pub fn free(self: *Owned) void {
+                 if (self.exl3) |*e| e.deinit();
+                 if (self.tfq5) |*t| t.deinit();
+@@ -41,14 +45,21 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 if (self.tfq3) |*t| t.deinit();
+                 if (self.tfq4_tables) |*b| b.free();
+                 if (self.tfq3_tables) |*b| b.free();
+-                self.experts.free();
++                if (self.int4) |*q| q.free() else self.experts.free();
+                 for (&self.shared) |*p| p.free();
+             }
+         };
+ 
+         pub fn load(a: std.mem.Allocator, d: *cuda.Driver, stream: cuda.Stream, store: *wt.Store, prefix: []const u8, world: usize, rank: usize, split: bool, bf16: bool) !Owned {
+-            var e = if (bf16) try routed.loadBf16(d, stream, store, prefix, world, rank) else try routed.load(a, d, store, prefix, world, rank);
+-            errdefer e.free();
++            var q4: ?int4_load.Owned = null;
++            var e: routed.Owned = undefined;
++            if (int4_load.isInt4(store, prefix)) {
++                if (world != 1) return error.UnsupportedQuantization;
++                q4 = try int4_load.experts(a, d, store, prefix);
++                const z: cuda.DeviceBuffer = .{ .d = d, .ptr = 0, .len = 0 };
++                e = .{ .up = z, .down = z, .up_scale = z, .down_scale = z, .width = wt.moe_w, .dims = wt.dims, .count = wt.experts_n };
++            } else e = if (bf16) try routed.loadBf16(d, stream, store, prefix, world, rank) else try routed.load(a, d, store, prefix, world, rank);
++            errdefer if (q4) |*q| q.free() else e.free();
+             var shared: [3]wt.Q4 = @splat(wt.Q4.empty(d));
+             errdefer for (&shared) |*p| p.free();
+             var buf: [256]u8 = undefined;
+@@ -68,7 +79,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     if (shared[i].native == null) return error.UnsupportedQuantization;
+                 }
+             }
+-            return .{ .experts = e, .shared = shared, .rank = rank, .world = world, .split_shared = split, .shared_width = width };
++            return .{ .experts = e, .shared = shared, .rank = rank, .world = world, .split_shared = split, .shared_width = width, .int4 = q4 };
+         }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_modelopt_experts.zig b/zig/src/families/flashnext/cuda_modelopt_experts.zig
+index eeacc8a54..d27cf311a 100644
+--- a/zig/src/families/flashnext/cuda_modelopt_experts.zig
++++ b/zig/src/families/flashnext/cuda_modelopt_experts.zig
+@@ -187,6 +187,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return switch (w.dtype) {
+                 .u8 => .nvfp4,
+                 .f8_e4m3 => .fp8g,
++                // BF16 experts (INT4-AutoRound's MTP layer) load through the block-FP8 loader, which re-codes them
++                .bf16 => .fp8g,
+                 else => error.UnsupportedQuantization,
+             };
+         }
+diff --git a/zig/src/families/flashnext/cuda_moe_native.zig b/zig/src/families/flashnext/cuda_moe_native.zig
+index 47e70c8b9..db9252d81 100644
+--- a/zig/src/families/flashnext/cuda_moe_native.zig
++++ b/zig/src/families/flashnext/cuda_moe_native.zig
+@@ -112,7 +112,23 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const y_bytes = exchange.clearedRows(native.world, n) * s.slots * dims * 4;
+             if (clearsY(native.world, native.rank)) try self.stream.d.check(self.stream.d.api.cuMemsetD8Async(s.y, 0, y_bytes, self.stream.handle), "cuMemsetD8Async");
+             const side = try shared.fork(self, native, n);
+-            switch (owned.format) {
++            if (native.int4) |q| {
++                // INT4-AutoRound: the GPTQ int4 gate/up SwiGLU and down (fn_int4.cu), the shared slot's items skipped. Both
++                // forms are decided before the plan is made: a prompt gate/up routes 64-pair items (the prompt down reuses
++                // that plan), a decode gate/up routes the 16-pair tile and a prompt down re-plans at 64 after gate/up read
++                // it, the same control flow as production's moeRowsInt4 and int4Down.
++                const int4 = @import("cuda_int4.zig");
++                const k = &self.k.int4;
++                const pgu = int4.gateUpForm(pairs, k.pgu, int4.gateUpPromptFits(q.ex, s.mixed, dims, s.moe_act)) == .prompt;
++                const pdn = int4.downForm(pairs, int4.promptDownOn(), int4.downPromptFits(q.ex, s.moe_act, q.ex.width, s.y)) == .prompt;
++                const tile = int4.planTile(pairs, pgu, int4.wantedTile());
++                try self.k.router.route(self.stream, picks, pairs, e, tile, plan);
++                if (pgu) try int4.gateUpPrompt(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip) else try int4.gateUp(k, self.stream, s.mixed, dims, q.ex, plan, s.slots, e, s.moe_act, n, skip, tile);
++                if (pdn) {
++                    if (int4.downReplan(tile)) try self.k.router.route(self.stream, picks, pairs, e, int4.prompt_down_tile, plan);
++                    try int4.downPrompt(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip);
++                } else try int4.down(k, self.stream, s.moe_act, q.ex.width, q.ex, plan, s.slots, e, s.y, true, n, skip, tile);
++            } else switch (owned.format) {
+                 .nvfp4 => {
+                     const pt = nvfp4_tile.size(self.k, n);
+                     // Keep the interleaved 11-slot scan: only E and the routed launch bound change.
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index e23311834..cd4ed1775 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -325,8 +325,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 defer gpa.free(ids);
+                 const head_load = @import("cuda_mtp_load.zig").NS(S);
+                 const role = try head_load.mode();
+-                const head_t = try store.tensor("language_model.lm_head.weight");
+-                const dense_head = head_t.dtype == .bf16 or (head_t.dtype == .u32 and head_t.rank == 2 and head_t.dim(1) == dims / 4);
++                const dense_head = @import("cuda_int4_load.zig").NS(S).headIsInt4(&store) or blk: {
++                    const head_t = try store.tensor("language_model.lm_head.weight");
++                    break :blk head_t.dtype == .bf16 or (head_t.dtype == .u32 and head_t.rank == 2 and head_t.dim(1) == dims / 4);
++                };
+                 h.artifact = try proposal.legacy.artifact(gpa, ids, .{ .vocab = vocab, .hidden = dims, .format = if (dense_head) "bf16" else "affine4", .group = if (dense_head) 0 else 32, .scale_recipe = if (dense_head) @tagName(role) else "stored affine4 group32" });
+                 errdefer h.artifact.deinit();
+                 h.ids = h.artifact.ids();
+diff --git a/zig/src/families/flashnext/cuda_mtp_load.zig b/zig/src/families/flashnext/cuda_mtp_load.zig
+index f9248316f..39706d0ad 100644
+--- a/zig/src/families/flashnext/cuda_mtp_load.zig
++++ b/zig/src/families/flashnext/cuda_mtp_load.zig
+@@ -30,6 +30,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn draft(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, artifact: *const core.proposal_vocab.Artifact, role: Mode) !wt.Q4 {
+             const ids = artifact.ids();
+             const affine = role == .affine4;
++            if (@import("cuda_int4_load.zig").NS(S).headIsInt4(store)) {
++                // INT4-AutoRound: the GPTQ head's rows dequantized (drafts only propose; the verify keeps the target's tokens)
++                const rows = try @import("cuda_int4_load.zig").NS(S).headRows(a, store, ids);
++                defer a.free(rows);
++                if (affine) return quantized(a, d, rows, ids.len);
++                return projection.dense(a, d, .{ .dtype = .bf16, .rank = 2, .shape = .{ ids.len, wt.dims, 1, 1, 1 }, .bytes = rows });
++            }
+             const tensor = try store.tensor("language_model.lm_head.weight");
+             if (tensor.dtype == .bf16) {
+                 if (!tensor.is(.bf16, &.{ wt.vocab, wt.dims })) return error.UnexpectedTensor;
+diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
+index 8dff8a23f..3afa0baae 100644
+--- a/zig/src/families/flashnext/cuda_ple.zig
++++ b/zig/src/families/flashnext/cuda_ple.zig
+@@ -259,6 +259,28 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             };
+         }
+ 
++        /// The index's weight map with the n-gram tensors of `dir`/ple-table's shard files added, mapped to their files.
++        fn withTable(a: std.mem.Allocator, io: std.Io, dir: []const u8, wm: std.json.ObjectMap) !std.json.ObjectMap {
++            const sub = try std.fs.path.join(a, &.{ dir, "ple-table" });
++            var d = std.Io.Dir.cwd().openDir(io, sub, .{ .iterate = true }) catch return wm;
++            defer d.close(io);
++            var out = try wm.clone(a);
++            var it = d.iterate();
++            while (try it.next(io)) |e| {
++                if (e.kind != .file and e.kind != .sym_link) continue;
++                if (!std.mem.endsWith(u8, e.name, ".safetensors")) continue;
++                const rel = try std.fmt.allocPrint(a, "ple-table/{s}", .{e.name});
++                const path = try std.fs.path.join(a, &.{ dir, rel });
++                var f = try Open.load(a, io, path);
++                defer f.close(a);
++                var names = f.file.names.iterator();
++                while (names.next()) |kv| if (std.mem.indexOf(u8, kv.key_ptr.*, ".ngram_embedding.") != null) {
++                    try out.put(a, try a.dupe(u8, kv.key_ptr.*), .{ .string = rel });
++                };
++            }
++            return out;
++        }
++
+         fn jsonU64(v: std.json.Value) !u64 {
+             if (v != .integer or v.integer < 0) return error.UnexpectedTensor;
+             return @intCast(v.integer);
+@@ -383,7 +405,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 defer gpa.free(text);
+                 const parsed = try std.json.parseFromSlice(std.json.Value, gpa, text, .{});
+                 defer parsed.deinit();
+-                const wm = try core.safetensors.index.weightMap(parsed.value);
++                var table_arena = std.heap.ArenaAllocator.init(gpa);
++                defer table_arena.deinit();
++                const wm0 = try core.safetensors.index.weightMap(parsed.value);
++                // INT4-AutoRound keeps its FP8 table outside the index, in ple-table/ (no table scale: 1)
++                const beside = !wm0.contains("model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight");
++                const wm = if (beside) try withTable(table_arena.allocator(), io, model_dir, wm0) else wm0;
+                 const first = "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight";
+                 const modelopt = wm.contains(first);
+                 g.format = if (modelopt) try ple_fp8.format(gpa, io, model_dir, wm, first) else .mlx;
+@@ -400,7 +427,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 g.scale = switch (g.format) {
+                     .mlx => try tableScale(gpa, io, model_dir, wm),
+                     .nvfp4 => try readScale(gpa, io, model_dir, wm, "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight_scale_2", true),
+-                    .fp8 => try readScale(gpa, io, model_dir, wm, "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight_scale", true),
++                    .fp8 => try readScale(gpa, io, model_dir, wm, "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight_scale", !beside),
+                 };
+                 const dh = g.hash.dh;
+                 var key: [180]u8 = undefined;
+diff --git a/zig/src/families/flashnext/cuda_projection.zig b/zig/src/families/flashnext/cuda_projection.zig
+index 3cce993f6..4f960fe95 100644
+--- a/zig/src/families/flashnext/cuda_projection.zig
++++ b/zig/src/families/flashnext/cuda_projection.zig
+@@ -20,6 +20,13 @@ pub const Projection = struct {
+     parts: [6]Part = undefined,
+     parts_len: u8 = 0,
+     affine8: ?cuda.qlinear.AffineN = null,
++    /// INT4-AutoRound's GPTQ int4 matrix (the lm_head): words in `w`, scales in `s`; fn_int4.cu runs it
++    int4: ?@import("cuda_int4.zig").Mat = null,
++    /// rows [at, at + n) of the output held as BF16 beside a block-FP8 `native` whose rows there are zero
++    tail: ?Tail = null,
++    tail_w: ?cuda.DeviceBuffer = null,
++
++    pub const Tail = struct { native: cuda.qmmf.Weight, at: usize, n: usize };
+ 
+     /// True when joined NVFP4 parts are held separately (sentinel native.n == 0 avoids touching undefined fields).
+     pub fn isSplitParts(self: Projection) bool {
+@@ -41,6 +48,7 @@ pub const Projection = struct {
+             }
+             self.parts_len = 0;
+         }
++        if (self.tail_w) |*t| t.free();
+     }
+ 
+     pub fn empty(d: *const cuda.Driver) Projection {
+@@ -203,6 +211,44 @@ pub fn denseFor(prefix: []const u8, gpa: std.mem.Allocator, driver: *const cuda.
+     return denseAs(recode, gpa, driver, t);
+ }
+ 
++/// Block-FP8 rows + an optional BF16 tail: FP8G over nh + nt rows (tail codes zero), then the tail's own BF16 weight.
++pub fn fp8g(gpa: std.mem.Allocator, driver: *const cuda.Driver, codes: []const u8, scale_inv: []const f32, nh: usize, k: usize, tail_bf16: ?[]const u8, nt: usize) !Projection {
++    const fp8 = cuda.fp8;
++    if (nh == 0 or k % 128 != 0 or nh % 128 != 0 or codes.len != nh * k or scale_inv.len != (nh / 128) * (k / 128)) return error.UnexpectedTensor;
++    const n = nh + nt;
++    const all = try gpa.alloc(u8, n * k);
++    defer gpa.free(all);
++    @memcpy(all[0 .. nh * k], codes);
++    @memset(all[nh * k ..], 0);
++    const kb = k / 128;
++    const sinv = try gpa.alloc(f32, ((n + 127) / 128) * kb);
++    defer gpa.free(sinv);
++    @memcpy(sinv[0..scale_inv.len], scale_inv);
++    @memset(sinv[scale_inv.len..], 1.0);
++    const packed_codes = try gpa.alloc(u8, fp8.padded(n) * k);
++    defer gpa.free(packed_codes);
++    fp8.packCodes(packed_codes, all, n, k);
++    const packed_scales = try gpa.alloc(f32, fp8.padded(n) * (k / fp8.group));
++    defer gpa.free(packed_scales);
++    fp8.packScales(packed_scales, sinv, n, k);
++    var p = Projection.empty(driver);
++    p.w = try cuda.DeviceBuffer.fromHost(driver, packed_codes);
++    errdefer p.w.free();
++    p.s = try cuda.DeviceBuffer.fromHost(driver, std.mem.sliceAsBytes(packed_scales));
++    errdefer p.s.free();
++    p.n = n;
++    p.k = k;
++    p.native = fp8.weight(p.w.ptr, p.s.ptr, n, k);
++    if (tail_bf16) |t| {
++        var tp = try dense(gpa, driver, .{ .dtype = .bf16, .rank = 2, .shape = .{ nt, k, 1, 1, 1 }, .bytes = t });
++        p.tail_w = tp.w;
++        tp.s.free();
++        tp.b.free();
++        p.tail = .{ .native = tp.native.?, .at = nh, .n = nt };
++    }
++    return p;
++}
++
+ /// Repack the checkpoint's BF16 bits without rounding or widening the resident weight.
+ pub fn dense(gpa: std.mem.Allocator, driver: *const cuda.Driver, t: core.safetensors.Tensor) !Projection {
+     return denseAs(recode, gpa, driver, t);
+diff --git a/zig/src/families/flashnext/cuda_projection_load.zig b/zig/src/families/flashnext/cuda_projection_load.zig
+index 4c149b01a..6f8c8634e 100644
+--- a/zig/src/families/flashnext/cuda_projection_load.zig
++++ b/zig/src/families/flashnext/cuda_projection_load.zig
+@@ -195,6 +195,76 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return p;
+         }
+ 
++        /// Block-FP8 (e4m3 weight, fp32 weight_scale_inv per 128x128 block) parts of one projection, rows stacked in order.
++        const Block8 = struct {
++            n: usize,
++            k: usize,
++            codes: []u8,
++            sinv: []f32,
++
++            fn deinit(self: *Block8, a: std.mem.Allocator) void {
++                a.free(self.codes);
++                a.free(self.sinv);
++            }
++        };
++
++        fn isBlock8(store: *wt.Store, prefix: []const u8) bool {
++            var buf: [512]u8 = undefined;
++            return store.has(std.fmt.bufPrint(&buf, "{s}.weight_scale_inv", .{prefix}) catch return false);
++        }
++
++        fn readBlock8(a: std.mem.Allocator, store: *wt.Store, prefix: []const u8, names: []const []const u8) !Block8 {
++            var n: usize = 0;
++            var k: usize = 0;
++            var buf: [512]u8 = undefined;
++            for (names) |name| {
++                const w = try store.tensor(try std.fmt.bufPrint(&buf, "{s}{s}.weight", .{ prefix, name }));
++                if (w.dtype != .f8_e4m3 or w.rank != 2 or w.dim(0) % 128 != 0 or w.dim(1) % 128 != 0) return error.UnexpectedTensor;
++                if (k != 0 and k != w.dim(1)) return error.UnexpectedTensor;
++                k = w.dim(1);
++                n += w.dim(0);
++            }
++            const codes = try a.alloc(u8, n * k);
++            errdefer a.free(codes);
++            const sinv = try a.alloc(f32, (n / 128) * (k / 128));
++            errdefer a.free(sinv);
++            var row: usize = 0;
++            for (names) |name| {
++                const w = try store.tensor(try std.fmt.bufPrint(&buf, "{s}{s}.weight", .{ prefix, name }));
++                const pn = w.dim(0);
++                @memcpy(codes[row * k ..][0 .. pn * k], w.bytes[0 .. pn * k]);
++                const s = try store.tensor(try std.fmt.bufPrint(&buf, "{s}{s}.weight_scale_inv", .{ prefix, name }));
++                if (!s.is(.f32, &.{ pn / 128, k / 128 })) return error.UnexpectedTensor;
++                for (0..(pn / 128) * (k / 128)) |j| sinv[(row / 128) * (k / 128) + j] = @bitCast(std.mem.readInt(u32, s.bytes[j * 4 ..][0..4], .little));
++                row += pn;
++            }
++            return .{ .n = n, .k = k, .codes = codes, .sinv = sinv };
++        }
++
++        /// A projection whose leading parts are block FP8 and whose trailing parts are BF16 (INT4-AutoRound's mixers).
++        fn loadBlock8(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, prefix: []const u8, names: []const []const u8, n: usize, k: usize) !wt.Q4 {
++            var buf: [512]u8 = undefined;
++            var heads: usize = 0;
++            while (heads < names.len and isBlock8(store, try std.fmt.bufPrint(&buf, "{s}{s}", .{ prefix, names[heads] }))) heads += 1;
++            if (heads == 0) return error.UnexpectedTensor;
++            var head = try readBlock8(a, store, prefix, names[0..heads]);
++            defer head.deinit(a);
++            if (head.k != k or head.n > n) return error.UnexpectedTensor;
++            const nt = n - head.n;
++            if (nt == 0) return projection.fp8g(a, d, head.codes, head.sinv, head.n, k, null, 0);
++            const tail = try a.alloc(u8, nt * k * 2);
++            defer a.free(tail);
++            var at: usize = 0;
++            for (names[heads..]) |name| {
++                const t = try store.tensor(try std.fmt.bufPrint(&buf, "{s}{s}.weight", .{ prefix, name }));
++                if (t.dtype != .bf16 or t.rank != 2 or t.dim(1) != k or at + t.bytes.len > tail.len) return error.UnexpectedTensor;
++                @memcpy(tail[at..][0..t.bytes.len], t.bytes);
++                at += t.bytes.len;
++            }
++            if (at != tail.len) return error.UnexpectedTensor;
++            return projection.fp8g(a, d, head.codes, head.sinv, head.n, k, tail, nt);
++        }
++
+         pub fn load(a: std.mem.Allocator, d: *cuda.Driver, store: *wt.Store, prefix: []const u8, n: usize, k: usize) !wt.Q4 {
+             var buf: [512]u8 = undefined;
+             const t = try store.tensor(try std.fmt.bufPrint(&buf, "{s}.weight", .{prefix}));
+@@ -205,6 +275,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     return projection.denseFor(prefix, a, d, t);
+                 },
+                 .f8_e4m3 => {
++                    if (isBlock8(store, prefix)) return loadBlock8(a, d, store, prefix, &.{""}, n, k);
+                     var value = try readMicro(a, store, prefix);
+                     defer value.deinit(a);
+                     if (value.n != n or value.k != k) return error.UnexpectedTensor;
+@@ -234,6 +305,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var buf: [512]u8 = undefined;
+             const first = try store.tensor(try std.fmt.bufPrint(&buf, "{s}{s}.weight", .{ prefix, names[0] }));
+             try projection.recodable(prefix, first.dtype);
++            if (first.dtype == .f8_e4m3 and isBlock8(store, try std.fmt.bufPrint(&buf, "{s}{s}", .{ prefix, names[0] }))) return loadBlock8(a, d, store, prefix, names, n, k);
+             if (first.dtype == .f8_e4m3) {
+                 var value = try readStitched(a, store, prefix, names);
+                 defer value.deinit(a);
+diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
+index 3301a2bad..6e086b92b 100644
+--- a/zig/src/families/flashnext/cuda_prompt.zig
++++ b/zig/src/families/flashnext/cuda_prompt.zig
+@@ -175,15 +175,20 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 e.eos = try ple.eosOf(gpa, io, e.model_dir);
+                 e.mixer = try loadHc(gpa, driver, &e.store, "language_model.model.hyper_connection_mixer", false);
+                 errdefer e.mixer.free();
+-                const head_tensor = try e.store.tensor("language_model.lm_head.weight");
++                const int4_head = @import("cuda_int4_load.zig").NS(S).headIsInt4(&e.store);
++                const head_stored = if (int4_head) null else try e.store.tensor("language_model.lm_head.weight");
+                 var want_screen = false;
+-                if (head_tensor.dtype == .bf16) {
++                if (int4_head) {
++                    if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
++                    e.head_q = try @import("cuda_int4_load.zig").NS(S).head(gpa, driver, &e.store);
++                } else if (head_stored.?.dtype == .bf16) {
++                    const head_tensor = head_stored.?;
+                     if (!head_tensor.is(.bf16, &.{ vocab, dims })) return error.UnexpectedTensor;
+                     want_screen = !try @import("cuda_head.zig").enabled() and try @import("cuda_head_screen.zig").NS(S).enabled();
+                     e.head_q = try @import("cuda_projection.zig").dense(gpa, driver, if (try @import("cuda_head.zig").enabled()) try @import("cuda_head.zig").shard(head_tensor, world, rank) else head_tensor);
+-                } else if (head_tensor.dtype == .f8_e4m3 or head_tensor.dtype == .u8) {
++                } else if (head_stored.?.dtype == .f8_e4m3 or head_stored.?.dtype == .u8) {
+                     e.head_q = try @import("cuda_projection_load.zig").NS(S).loadHead(gpa, driver, &e.store, vocab, dims, world, rank);
+-                } else if (head_tensor.dtype == .u32 and head_tensor.rank == 2 and head_tensor.dim(1) == dims / 4) {
++                } else if (head_stored.?.dtype == .u32 and head_stored.?.rank == 2 and head_stored.?.dim(1) == dims / 4) {
+                     if (try @import("cuda_head.zig").enabled()) return error.BadHeadSharding;
+                     e.head_q = try @import("cuda_tfq3.zig").NS(S).loadMlx8Dense(gpa, driver, &e.store, "language_model.lm_head", vocab, dims);
+                 } else {
+@@ -197,7 +202,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     e.head_q = try uploadQ4(gpa, driver, head_w.w, head_w.s, head_w.b, vocab, dims / 8);
+                 }
+                 errdefer e.head_q.free();
+-                if (want_screen) e.head_screen = try @import("cuda_head_screen.zig").NS(S).Screen.init(gpa, driver, head_tensor.bytes);
++                if (want_screen) e.head_screen = try @import("cuda_head_screen.zig").NS(S).Screen.init(gpa, driver, head_stored.?.bytes);
+                 errdefer if (e.head_screen) |sc| sc.deinit(gpa);
+                 var pack_mod = try cuda.Module.load(driver, cuda.kernels.experts_pack);
+                 defer pack_mod.unload();
+diff --git a/zig/src/families/flashnext/cuda_prompt_load.zig b/zig/src/families/flashnext/cuda_prompt_load.zig
+index e6563eb65..8965e8db9 100644
+--- a/zig/src/families/flashnext/cuda_prompt_load.zig
++++ b/zig/src/families/flashnext/cuda_prompt_load.zig
+@@ -447,7 +447,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 native_experts = try @import("cuda_tfq3.zig").NS(S).loadMixedRank(gpa, driver, store, mlp_root, tffpw_path, try @import("cuda_tfq3.zig").NS(S).expectedLayer(root), world, rank, cut != null);
+             } else if (store.has(try std.fmt.bufPrint(&buf, "{s}.experts.0.gate_proj.trellis", .{mlp_root}))) {
+                 native_experts = try @import("cuda_exl3.zig").NS(S).loadMixedRank(gpa, driver, store, mlp_root, world, rank, cut != null);
+-            } else if (fused_bf16 or store.has(try std.fmt.bufPrint(&buf, "{s}.experts.0.gate_proj.weight", .{mlp_root}))) {
++            } else if (fused_bf16 or store.has(try std.fmt.bufPrint(&buf, "{s}.experts.0.gate_proj.weight", .{mlp_root})) or @import("cuda_int4_load.zig").NS(S).isInt4(store, mlp_root)) {
+                 native_experts = try mixed.load(gpa, driver, stream.*, store, mlp_root, world, rank, cut != null, fused_bf16);
+             } else {
+                 if (world != 1 or rank != 0) return error.UnsupportedQuantization;
+diff --git a/zig/src/families/flashnext/cuda_prompt_wt.zig b/zig/src/families/flashnext/cuda_prompt_wt.zig
+index 07a728b46..984ab7aa7 100644
+--- a/zig/src/families/flashnext/cuda_prompt_wt.zig
++++ b/zig/src/families/flashnext/cuda_prompt_wt.zig
+@@ -31,6 +31,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub const half: usize = S.half;
+         pub const proj_n: usize = S.proj_n;
+         pub const out_k: usize = S.out_k;
++        /// The wider shared expert the top-5 INT4-AutoRound shape serves (cuda_widths.zig's second supported shape).
++        pub const shared_w: usize = 2 * moe_w;
++        /// The attention projection's BF16 tail: the indexer's q and k rows after q, k, v.
++        pub const attn_tail_n: usize = (index_heads + 1) * index_dim;
+         /// Chunks of 512 keys a row's attention reads at most: 2,048 selected keys plus a tail, or 2,051 dense keys.
+         pub const nch: usize = S.nch;
+         pub const dense_nch: usize = S.dense_nch;
+diff --git a/zig/src/families/flashnext/cuda_rank_memory.zig b/zig/src/families/flashnext/cuda_rank_memory.zig
+index 38725214c..ee31fc84f 100644
+--- a/zig/src/families/flashnext/cuda_rank_memory.zig
++++ b/zig/src/families/flashnext/cuda_rank_memory.zig
+@@ -44,6 +44,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             if (rank != 0 and std.mem.indexOf(u8, name, ".mlp.shared_expert.") != null) return 0;
+             if (std.mem.indexOf(u8, name, ".mlp.experts.") != null) {
+                 if (std.mem.endsWith(u8, name, ".weight_scale_2")) return bytes;
++                // INT4-AutoRound's GPTQ experts: the packed words and fp16 scales keep the checkpoint's sizes, qzeros stay
++                if (std.mem.endsWith(u8, name, ".qweight") or std.mem.endsWith(u8, name, ".scales")) return bytes;
+                 if (!std.mem.endsWith(u8, name, ".weight")) return 0;
+                 if (e.dtype != .u8 or e.rank != 2 or bytes % (8 * world) != 0) return error.UnexpectedTensor;
+                 // NVFP4 blocks hold 128 code words and 16 scale words.
+diff --git a/zig/src/families/flashnext/mtp_weights.zig b/zig/src/families/flashnext/mtp_weights.zig
+index e19e042d8..1bad57251 100644
+--- a/zig/src/families/flashnext/mtp_weights.zig
++++ b/zig/src/families/flashnext/mtp_weights.zig
+@@ -65,7 +65,7 @@ test "every loader in the drafter's window packs through denseFor, and the draft
+     const load_src = @embedFile("cuda_projection_load.zig");
+     try std.testing.expectEqual(4, std.mem.count(u8, load_src, "projection.denseFor(prefix"));
+     try std.testing.expectEqual(2, std.mem.count(u8, @embedFile("cuda_prompt_wt.zig"), "projection.denseFor(prefix"));
+-    try std.testing.expectEqual(3, std.mem.count(u8, @embedFile("cuda_mtp_load.zig"), "projection.dense("));
++    try std.testing.expectEqual(4, std.mem.count(u8, @embedFile("cuda_mtp_load.zig"), "projection.dense("));
+ }
+ 
+ test "unset and blank read checkpoint, the two words read as themselves, and other text is refused" {
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index d869cea4a..214c306fa 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -155,6 +155,11 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_FLASHNEXT_READOUT_FUSE", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+     .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size row count (0 keeps the decode rounds' piece)" },
+     .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
++    // The INT4 port's own settings: the tile its prompt calls take, and its two prompt kernels' switches.
++    .{ .name = "TF_FLASHNEXT_INT4_TILE", .scope = .flashnext, .kind = .size, .forms = "a whole nonnegative native-size pair count (64 takes the 64-pair prompt tile; default 16)" },
++    .{ .name = "TF_FLASHNEXT_INT4_PROMPT_GATE_UP", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (1 takes int4_prompt_kernel for the routed gate/up; default 0)" },
++    .{ .name = "TF_FLASHNEXT_INT4_PROMPT_DOWN", .scope = .flashnext, .kind = .flag, .forms = "0 or 1 (0 never takes the prompt down; default 1)" },
++    .{ .name = "TF_FLASHNEXT_HEAD_ROW_TILES", .scope = .flashnext, .kind = .size, .min = 1, .max = 2, .forms = "1 (16-row items) or 2 (32-row items for calls past 16 rows)" },
+     .{ .name = "TENSORFOLD_MEMORY_RESERVE_GIB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission's floor and the memory's size still bound it)" },
+     .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
+     .{ .name = "TF_QWEN_KEEP_LATE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0)" },
+diff --git a/zig/src/platform/environment_flashnext_test.zig b/zig/src/platform/environment_flashnext_test.zig
+index 39cc7e378..efa4398e8 100644
+--- a/zig/src/platform/environment_flashnext_test.zig
++++ b/zig/src/platform/environment_flashnext_test.zig
+@@ -33,13 +33,13 @@ fn check(name: []const u8, raw: []const u8, valid: bool) !void {
+     try t.expect(std.mem.endsWith(u8, why.?, e.rule(name).forms));
+ }
+ 
+-test "Flash Next strict env: the table holds all 72 settings: 49 switches, 13 integers, 3 reals, 7 structured" {
++test "Flash Next strict env: the table holds all 76 settings: 51 switches, 15 integers, 3 reals, 7 structured" {
+     var counts: [4]usize = @splat(0);
+     for (e.rules) |r| if (r.scope == .flashnext) {
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_FLASHNEXT_") or std.mem.startsWith(u8, r.name, "FZ_") or std.mem.eql(u8, r.name, "TENSORFOLD_CHECKPOINT_SHA256"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 49, 13, 3, 7 }, counts);
++    try t.expectEqual([4]usize{ 51, 15, 3, 7 }, counts);
+ }
+ 
+ test "Flash Next strict env: FACT_ROWS takes exactly 0, 64 or 128 and refuses any other row count by name" {
+@@ -106,12 +106,28 @@ test "Flash Next strict env: the dense split, head shard and fused read-out swit
+ test "Flash Next strict env: every count keeps its whole numbers and refuses junk, negatives, overflow" {
+     for (e.rules) |r| if (r.scope == .flashnext and group(r) == .integers) {
+         try check(r.name, "0", r.min == 0);
+-        for ([_][]const u8{ "7", "007" }) |raw| try check(r.name, raw, true);
+-        try t.expectEqual(@as(u64, 7), try e.value(u64, r.name, "007", 0));
++        // a value inside the rule's own bounds, then the same value written with leading zeros
++        const inside: u64 = if (r.max >= 7) 7 else r.max;
++        if (inside >= r.min and inside > 0) {
++            const plain = try std.fmt.allocPrint(t.allocator, "{d}", .{inside});
++            defer t.allocator.free(plain);
++            const zeros = try std.fmt.allocPrint(t.allocator, "00{s}", .{plain});
++            defer t.allocator.free(zeros);
++            try check(r.name, plain, true);
++            try check(r.name, zeros, true);
++            try t.expectEqual(inside, try e.value(u64, r.name, zeros, 0));
++        }
+         for ([_][]const u8{ "-1", "1.5", "abc", "18446744073709551616" }) |raw| try check(r.name, raw, false);
+     };
+ }
+ 
++test "Flash Next strict env: the head's row tiles take 1 or 2 and refuse the rest by name" {
++    const name = "TF_FLASHNEXT_HEAD_ROW_TILES";
++    for ([_][]const u8{ "1", "2" }) |raw| try check(name, raw, true);
++    try t.expectEqual(@as(u64, 2), try e.value(u64, name, "2", 0));
++    for ([_][]const u8{ "0", "3", "16", "-1", "x" }) |raw| try check(name, raw, false);
++}
++
+ test "Flash Next strict env: chunk rows take 1 to 16384 and refuse the rest by name" {
+     const chunk = "TF_FLASHNEXT_CHUNK";
+     const solo = "TF_FLASHNEXT_CHUNK_SOLO";
