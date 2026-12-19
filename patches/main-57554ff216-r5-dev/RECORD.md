@@ -27,3 +27,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0052 | qmmf-ldo | clean | the strided `matmulInto` launch sets `.pdl = false` (the PDL launch scan admits only attributed launches) | test-qmmf-stride-host, test-cuda-host |
 | 0053 | evict-counter | `f7f565635` (`Counts` gains `spliced`); `e92061bf6` and `475eb005f` touch no eviction counter | `evicted_by_policy` + `eviction_policy_names` added to upstream's Counts line | test-prompt-cache-host, test-prompt-cache-miss-host |
 | 0054 | resume-carry-min-prefix | same Counts line | `credited_victims` joins the line | test-prompt-cache-host |
+| 0055 | disk-recall-credit | clean after 0053 | applies as is on the seated base | test-prompt-cache-host, test-paged-prompt-cache-host |
