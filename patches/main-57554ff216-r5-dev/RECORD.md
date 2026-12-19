@@ -26,3 +26,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0050 | qmmf-limit-records-133 | contract records tail in `pending_133.zig` | 13 prompt/shared-down records appended after upstream's quarter and EXL3 rows; `registry_union` eval quota doubled for the longer list | test-cuda-host |
 | 0052 | qmmf-ldo | clean | the strided `matmulInto` launch sets `.pdl = false` (the PDL launch scan admits only attributed launches) | test-qmmf-stride-host, test-cuda-host |
 | 0053 | evict-counter | `f7f565635` (`Counts` gains `spliced`); `e92061bf6` and `475eb005f` touch no eviction counter | `evicted_by_policy` + `eviction_policy_names` added to upstream's Counts line | test-prompt-cache-host, test-prompt-cache-miss-host |
+| 0054 | resume-carry-min-prefix | same Counts line | `credited_victims` joins the line | test-prompt-cache-host |
