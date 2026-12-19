@@ -1,0 +1,74 @@
+diff --git a/zig/src/core/direct_io.zig b/zig/src/core/direct_io.zig
+index f173ba03243472c417873d275d79c1034b25c620..d99cd4197f524dedb43bcc8b48b65f2f30745cb4 100644
+--- a/zig/src/core/direct_io.zig
++++ b/zig/src/core/direct_io.zig
+@@ -56,6 +56,13 @@ pub const File = struct {
+         f.* = undefined;
+     }
+ 
++    /// `path` read-only through the page cache, never direct (TF_FLASHNEXT_GATHER_DIRECT=0).
++    pub fn openBuffered(path: [:0]const u8) !File {
++        const fd = platform.c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
++        if (fd < 0) return error.FileNotFound;
++        return .{ .fd = fd, .direct = false };
++    }
++
+     /// `len` bytes at `offset`, read as their aligned span into `buf`; the result is the requested bytes within it.
+     pub fn read(f: File, buf: Buffer, offset: u64, len: usize) ![]u8 {
+         var ignored: u8 = 0;
+diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
+index 635114dd2f915e37c9dd5e711dbd99e1d34e2414..acbc54181fde61478f24d437f13a7118aeaf7e1a 100644
+--- a/zig/src/families/flashnext/cuda_knobs.zig
++++ b/zig/src/families/flashnext/cuda_knobs.zig
+@@ -6,6 +6,11 @@ pub fn gatherRead() sys.environment.Error!bool {
+     return (try sys.environment.read(usize, "TF_FLASHNEXT_GATHER_READ", 0)) == 1;
+ }
+ 
++/// TF_FLASHNEXT_GATHER_DIRECT=0: the row cache reads through the page cache instead of O_DIRECT.
++pub fn gatherDirect() sys.environment.Error!bool {
++    return sys.environment.read(bool, "TF_FLASHNEXT_GATHER_DIRECT", true);
++}
++
+ /// TF_FLASHNEXT_GATHER_THREADS: parked readers of the row cache (0 to 128, default 128; 0 gathers every row itself).
+ pub fn gatherThreads() sys.environment.Error!usize {
+     return sys.environment.read(usize, "TF_FLASHNEXT_GATHER_THREADS", 128);
+diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
+index 80cbe95509565d47c722704356910436686f0396..c8c2d611946e63679c1d04b6589107e941c76aea 100644
+--- a/zig/src/families/flashnext/cuda_ple_cache.zig
++++ b/zig/src/families/flashnext/cuda_ple_cache.zig
+@@ -93,8 +93,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 errdefer gpa.free(files);
+                 var opened: usize = 0;
+                 errdefer for (files[0..opened]) |*f| f.close();
++                const direct = try knobs.gatherDirect();
+                 for (paths, files) |p, *f| {
+-                    f.* = try direct_io.File.open(p);
++                    f.* = if (direct) try direct_io.File.open(p) else try direct_io.File.openBuffered(p);
+                     opened += 1;
+                 }
+                 const own_shards = try gpa.dupe(Shard, shards);
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index 8b9b370b1c99775b81129686064734d9dc59447b..8692ba8ef8e507f95a6195f93a49ddeaa4faa709 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -145,6 +145,7 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_QMMF_EXACT_TILE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0; experimental fixed-split NVFP4 MLP 16x128 tile on sm_120/121)" },
+     .{ .name = "NCCL_GRAPH_FILE", .scope = .cuda, .kind = .path, .forms = "a path without control characters to an NCCL topology graph XML file" },
+     .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },
++    .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (0 reads the n-gram row cache through the page cache instead of O_DIRECT)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_THREADS", .scope = .cuda, .kind = .size, .max = 128, .forms = "0 to 128 readers (0 disables read-ahead; above 128 is refused)" },
+     .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },
+     .{ .name = "TF_FLASHNEXT_DRAFT_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index cf492f57ce74ac7728a2ac69928d864f1e57c6f7..3977aa7683fe4379f93688099f3cf3d9d745eb1b 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -618,6 +618,8 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_ROUND_MS", .raw = " 60, 61.5 ,63", .n = 0 },
+     .{ .name = "TF_FLASHNEXT_DRAFT_ROW_MS", .raw = "1.5", .n = 4609434218613702656 },
+     .{ .name = "TF_FLASHNEXT_DRAFT_ROW_MS", .raw = "0", .n = 0 },
++    .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .raw = "1", .n = 1 },
++    .{ .name = "TF_FLASHNEXT_GATHER_DIRECT", .raw = "0", .n = 0 },
+ } ++ @import("environment_exl3_small_m_valid.zig").cases(Case) ++ @import("environment_load_direct.zig").cases(Case) ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_nvfp4_prefill_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case) ++ @import("environment_ernie5_5_valid.zig").cases(Case) ++ @import("environment_pair_valid.zig").cases(Case) ++ @import("environment_prefill_between_valid.zig").cases(Case) ++ @import("environment_adaptive.zig").cases(Case) ++ @import("environment_hip_exl3_valid.zig").cases(Case) ++ @import("environment_draft_vocab_valid.zig").cases(Case) ++ @import("environment_qwen35_tail_valid.zig").cases(Case) ++ @import("environment_qwen35_anchor_valid.zig").cases(Case) ++ @import("environment_path_b_valid.zig").cases(Case) ++ @import("environment_tp_nap.zig").cases(Case) ++ @import("environment_head_screen_valid.zig").cases(Case) ++ @import("environment_nemochonk.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.

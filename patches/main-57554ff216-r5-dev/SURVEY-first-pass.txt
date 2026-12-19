@@ -1,0 +1,48 @@
+CONFLICT 0002-copy-resync.patch: zig/src/core/lane_stream.zig zig/src/core/lanes/windows.zig 
+CONFLICT 0003-kv8.patch: zig/src/families/flashnext/cuda_lanes_explain.zig zig/src/families/flashnext/cuda_lanes_load.zig zig/src/families/flashnext/cuda_prompt.zig zig/src/native/cuda.zig 
+CONFLICT 0004-ngram-row-cache.patch: zig/src/families/flashnext/cuda_lanes_draft.zig zig/src/families/flashnext/cuda_lanes.zig zig/src/families/flashnext/cuda_mtp_ops.zig zig/src/platform/environment_test.zig zig/src/platform/environment.zig 
+CONFLICT 0005-prompt-sync-mx128.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index 
+CONFLICT 0006-prompt-gemm2.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index 
+CLEAN  0007-draft-head-4bit.patch (3way files:0)
+CONFLICT 0008-shared-direct-head-piece.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index 
+CONFLICT 0009-readout-q12.patch: zig/src/families/flashnext/cuda_batch_hc.zig zig/src/families/flashnext/cuda_prompt.zig 
+CONFLICT 0010-round-cost.patch: zig/src/families/flashnext/cuda_lanes.zig zig/src/platform/environment_valid_cases.zig zig/src/platform/environment.zig 
+CONFLICT 0012-gather-direct.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index error: zig/src/families/flashnext/cuda_ple_cache.zig: does not exist in index 
+CLEAN  0013-check-log.patch (3way files:0)
+CONFLICT 0015-kv8-pages.patch: error: zig/kernels/cuda/flashnext_kv8.cuh: does not exist in index error: zig/src/core/contract/flashnext_kv8_pending.zig: does not exist in index 
+CONFLICT 0016-readout-q12-ahead.patch: error: zig/kernels/cuda/qmmf_q12.cuh: does not exist in index 
+CONFLICT 0018-readout-fuse.patch: error: zig/src/cuda/qmmf_q12.zig: does not exist in index error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index 
+CONFLICT 0020-serving-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CONFLICT 0021-int4-autoround.patch: error: repository lacks the necessary blob to perform 3-way merge. error: patch failed: zig/src/families/flashnext/cuda_prompt.zig:173 
+CONFLICT 0022-int4-serving-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CONFLICT 0023-kv-tier-fp8.patch: docs/recipes/flash-next-cuda.md zig/src/families/flashnext/cuda_disk.zig zig/src/native/cuda_kept.zig 
+CONFLICT 0025-kv-tier-pool.patch: docs/recipes/flash-next-cuda.md 
+CLEAN  0026-kv-tier-full-ask.patch (3way files:0)
+CONFLICT 0027-draft-head-format.patch: zig/build/cuda.zig 
+CONFLICT 0028-draft-head-format-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CLEAN  0034-cache-slots-asked.patch (3way files:0)
+CONFLICT 0036-int4-test-fixtures.patch: zig/src/families/flashnext/cuda_batch.zig 
+CLEAN  0038-int4-lane-fixture-optionals.patch (3way files:0)
+CONFLICT 0040-serving-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CONFLICT 0041-prompt-ks-tile.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index error: repository lacks the necessary blob to perform 3-way merge. 
+CONFLICT 0042-part-rows-test.patch: zig/src/families/flashnext/cuda_batch.zig 
+CONFLICT 0044-env-prompt-ks-cases.patch: zig/src/platform/environment_valid_cases.zig 
+CONFLICT 0045-serving-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CONFLICT 0046-draft-head-int4.patch: error: zig/src/families/flashnext/cuda_int4.zig: does not exist in index error: zig/src/families/flashnext/cuda_int4_load.zig: does not exist in index 
+CONFLICT 0047-draft-head-int4-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CONFLICT 0048-shared-gu-fork.patch: zig/build/cuda.zig zig/src/families/flashnext/cuda_batch_hc.zig zig/src/families/flashnext/cuda_batch_state.zig zig/src/families/flashnext/cuda_batch.zig zig/src/families/flashnext/cuda_mixed_experts.zig zig/src/families/flashnext/cuda_moe_native.zig zig/src/platform/environment_flashnext_test.zig zig/src/platform/environment_valid_cases.zig 
+CONFLICT 0050-qmmf-limit-records-133.patch: zig/src/core/contract/measurements/pending_133.zig zig/src/core/contract/qmmf_prompt_records.zig 
+CONFLICT 0051-gather-plain-note.patch: error: zig/src/families/flashnext/cuda_ple_cache.zig: does not exist in index error: zig/src/families/flashnext/cuda_ple_cache_test.zig: does not exist in index 
+CONFLICT 0052-qmmf-ldo.patch: zig/kernels/cuda/qmmf.cu zig/src/families/flashnext/cuda_batch_kernels.zig zig/src/families/flashnext/cuda_batch.zig zig/src/platform/environment.zig 
+CONFLICT 0053-evict-counter.patch: zig/src/core/prompt_cache.zig 
+CONFLICT 0054-resume-carry-min-prefix.patch: error: zig/src/core/prompt_cache_decay_test.zig: does not exist in index 
+CLEAN  0055-disk-recall-credit.patch (3way files:0)
+CLEAN  0056-image-budget-16384.patch (3way files:0)
+CONFLICT 0057-fp8-prompt-tiles.patch: error: zig/src/families/flashnext/cuda_knobs.zig: does not exist in index 
+CONFLICT 0058-draft-stop-lines.patch: docs/environment-names.md zig/src/families/flashnext/cuda_lane_costs.zig zig/src/families/flashnext/cuda_lanes_draft.zig zig/src/families/flashnext/cuda_lanes.zig zig/src/families/flashnext/cuda_mtp_nonfinite_more_test.zig zig/src/families/flashnext/cuda_mtp_ops.zig zig/src/platform/environment_flashnext_test.zig zig/tests/cuda/flashnext_mtp_parity_tests.zig 
+CONFLICT 0059-warm-turns-off-switch.patch: zig/src/native/cuda_host_store.zig zig/src/platform/environment_test.zig 
+CONFLICT 0060-contract-sm121-records.patch: error: zig/src/core/contract/qmmf_ld_records.zig: does not exist in index error: zig/src/core/contract/flashnext_kv8_pending.zig: does not exist in index 
+CONFLICT 0061-serving-pins.patch: zig/tests/fixtures/gradient-serving.tsv 
+CLEAN  0062-serve-stop-closes-idle-connections.patch (3way files:0)
+CLEAN  0063-serve-stop-sheds-polling-connections.patch (3way files:0)
+CONFLICT 0064-qmmf-fp8g-fused-split.patch: error: repository lacks the necessary blob to perform 3-way merge. error: patch failed: zig/tests/cuda/contract_tests.zig:249 
