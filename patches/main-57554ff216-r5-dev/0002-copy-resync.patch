@@ -455,7 +455,7 @@ index 62894e87f..b5d7c5503 100644
  pub fn nodeChances(e: *Engine, s: *Stream, n: usize) ![]const f64 {
      const a = e.arena.allocator();
 diff --git a/zig/src/native/cuda_startup_phase.zig b/zig/src/native/cuda_startup_phase.zig
-index 5b0440319..5d3d801ab 100644
+index 5b0440319..a5afd5ee2 100644
 --- a/zig/src/native/cuda_startup_phase.zig
 +++ b/zig/src/native/cuda_startup_phase.zig
 @@ -6,8 +6,19 @@ const lanes = @import("lanes");
@@ -467,8 +467,8 @@ index 5b0440319..5d3d801ab 100644
  
 +/// The copy policy from TENSORFOLD_COPY_*; every setting unset leaves the engine's own widening rule.
 +fn copyPolicy(h: anytype) !void {
-+    if (try environment.read(?u8, "TENSORFOLD_COPY_MISS", null)) |v| h.cfg.copy_miss = @enumFromInt(v);
-+    if (try environment.read(?u8, "TENSORFOLD_COPY_RAMP", null)) |v| h.cfg.copy_ramp = @enumFromInt(v);
++    if (try environment.read(?u8, "TENSORFOLD_COPY_MISS", null)) |v| h.cfg.copy_miss = @fromBackingInt(@intCast(v));
++    if (try environment.read(?u8, "TENSORFOLD_COPY_RAMP", null)) |v| h.cfg.copy_ramp = @fromBackingInt(@intCast(v));
 +    if (try environment.read(?bool, "TENSORFOLD_COPY_SHARED", null)) |v| h.cfg.copy_shared = v;
 +    if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC", null)) |v| h.host.resync = v;
 +    if (try environment.read(?bool, "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", null)) |v| h.host.resync_prompt_only = v;
