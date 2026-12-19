@@ -1,9 +1,9 @@
-# main-57554ff216-r5-dev - dev composition re-seated on upstream 57554ff216 (OTS-1907 + OTS-1929)
+# main-57554ff216-r5-dev - dev composition re-seated on upstream 57554ff216 (OTS-1907 + OTS-1929 + OTS-1909)
 
 - **Repository:** `ashhart/TensorFold`
 - **Base:** `57554ff216c188e5b190cfdfc74ef567b3713209` (pinned 2026-12-19 01:11Z); old base `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (6,977 upstream commits between)
-- **Edited locally:** yes. 20 patches mechanically re-seated with `scripts/qwen38/zig/target/reseat.py` and the resolvers in `scripts/qwen38/zig/target/resolvers-57554ff216/` (OTS-1907); 21 patches redesigned by hand on the new flashnext layout (OTS-1929); the seven serving-pin patches replaced by one recompute (0065).
-- **State:** COMPLETE for the 48 patches of the old series: 41 patch files + the 0065 pins file = 42 files. Nothing retired, nothing left out. Host gates on the final head are in the OTS-1929 comment; no GPU qualification has run on this composition (S3).
+- **Edited locally:** yes. 20 patches mechanically re-seated with `scripts/qwen38/zig/target/reseat.py` and the resolvers in `scripts/qwen38/zig/target/resolvers-57554ff216/` (OTS-1907); 21 patches redesigned by hand on the new flashnext layout (OTS-1929); the seven serving-pin patches replaced by one recompute (0065); the OTS-1734 credited-restore free cut onto the series as 0066 (OTS-1909).
+- **State:** the old series' 48 patches complete (42 files) plus 0066 (OTS-1909) = 43 patch files. Nothing retired, nothing left out. Host gates on the OTS-1929 head are in its comment; the OTS-1909 gates (with 0066 and the candidate dev.env) are on OTS-1909. No GPU qualification has run on this composition (S3).
 
 ## Seated by OTS-1907 (20, mechanical)
 0003, 0004, 0005, 0006, 0007, 0008, 0010, 0012, 0013, 0015, 0023, 0025, 0026, 0034, 0038, 0042, 0051, 0056, 0062, 0063.
@@ -35,8 +35,24 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0064 | qmmf-fp8g-fused-split | fused-split select (`fs`, `use_fused`) | fp8g enters `fs` and the `fuse_s_fp8g` arm; the strided/fp8 arms keep upstream's | qmmf_fused_split_host (test-flashnext-fused-split-host) |
 | 0065 | serving-pins | `gradient-serving.tsv` | ONE recompute for the old 0020, 0022, 0028, 0040, 0045, 0047, 0061 and 0064's rows (every one was a hash-only change); 39 of 219 rows moved | test-gradient-serving, test-gradient-host |
 
+## Seated by OTS-1909 (S2, r2 dev build)
+
+| patch | lever | what was done | check that still covers it |
+|---|---|---|---|
+| 0066 | credited-restore free (OTS-1734: free the credited restore predecessor before the first in-pass prepare; refuse in-pass marks when the free cannot complete; one log line per credited free) | cut from `ots-752-leg-tree` `6adb9977ff`+`3aff170cba`+`7bdc6ff604` onto the seated base: `lane_cache_queue.freeCredited`, the `Job.restored` hook (`prepareAllowed`), the `Lookup.credited` flag computed beside the budget add, and the `Snaps.cut` gate; the source-order pin joined `cuda_lanes_admission_test.zig` (the leg tree's `cuda_stream_admission_test.zig` does not exist here). `prompt_cache_reserve`/`cuda_lanes_snap` hunks checked against 0053/0054/0055 per the ledger's overlap flag | test-prompt-cache-host, test-flashnext-lanes (the credit test rides the prompt-cache test root), test-flashnext-load-admission |
+
+0066 applies after 0065 (the pins recompute) but touches no pinned kernel source, so the 0065 fixture is the final tree's recompute; `test-gradient-serving` on the OTS-1909 head proves it.
+
+### r2 lever verdicts (from the OTS-1908 ledger, Senior-accepted 2026-12-19)
+
+- **IN (already seated):** `0064` FUSED_SPLIT (`TF_FLASHNEXT_FUSED_SPLIT=1`, in the candidate `dev.env`), `0062`/`0063` serve-stop (host-gated; S3 owes one stop check on the boot), `0058` draft stop lines (turned ON in the candidate `dev.env`; the OTS-866 receipt predates the re-seat, so the S3 solo screen re-confirms it), `0057`'s contract fix, the launcher preflight.
+- **IN (cut):** the credited-restore free (0066, this section).
+- **OUT of r2 — Lever #1 `int4_prompt_kernel` (S1–S4):** OTS-1896 (re-seat) and OTS-1897 (smoke) are still `todo`, and the Senior's ledger ruling makes it OUT when they have not landed before S2 cuts. It does not wait.
+- **OUT of r2 — weights-estimate admission (OTS-1722):** the approved r3 state (`5b7787cd0d` → `34e79ae471`, merge `5dbbfe19a5`) modifies cleanroom-line files that the r2 base does not have (`cuda_int4_experts.zig`, `cuda_int4_select.zig`, `cuda_lanes_bytes_test.zig`) and its new census file imports that line's `heads_cut.zig`. It does not re-seat cleanly and stays OUT per the brief's no-force rule; seating it is an S1b-scale redesign of the census against upstream's own int4 layout (`cuda_int4.zig`), on top of the `placementWeightBytes`/`cuda_family_memory.weights` signature change rippling into `cuda_startup`.
+- **OUT (unchanged):** `decayed_resume` (DROP; `TF_CACHE_EVICT` stays `main`), `0057` tiles, `0059` warm-turns, `0041` KS tile, `0018` readout fuse, `HC_Q12`, MX128/GEMM2, `0046` `DRAFT_HEAD=int4` switch (loader stays), vision-attn-tc, production-form `FP8_FUSED_SPLIT` (never with `0064`), `TF_CUDA_CARVEOUT=1` (S3 capacity boot on the fp8 KV composition decides; S4 flips `dev.env` if it passes), looped adapter.
+
 ## Pins
-`zig/tests/fixtures/gradient-serving.tsv` is recomputed a single time, after the last code patch, in `0065-serving-pins.patch`. The old 0020, 0022, 0028, 0040, 0045, 0047 and 0061 changed only hashes (checked row by row: no row added, removed or re-worded), so they are consolidated into it rather than retired. This is not an upstream absorption; see RETIRED.md.
+`zig/tests/fixtures/gradient-serving.tsv` is recomputed a single time, after the last code patch, in `0065-serving-pins.patch`. The old 0020, 0022, 0028, 0040, 0045, 0047 and 0061 changed only hashes (checked row by row: no row added, removed or re-worded), so they are consolidated into it rather than retired. This is not an upstream absorption; see RETIRED.md. 0066 (OTS-1909) lands after it and touches no pinned kernel source, so the fixture stays the final tree's recompute (`test-gradient-serving` proves it on the OTS-1909 head).
 
 ## Not seated
 None.

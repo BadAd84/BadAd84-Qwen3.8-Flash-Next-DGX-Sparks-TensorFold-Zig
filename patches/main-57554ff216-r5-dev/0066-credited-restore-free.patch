@@ -1,0 +1,455 @@
+diff --git a/zig/src/core/lane_cache_queue.zig b/zig/src/core/lane_cache_queue.zig
+index d77e1d5bea..8af5eb4f41 100644
+--- a/zig/src/core/lane_cache_queue.zig
++++ b/zig/src/core/lane_cache_queue.zig
+@@ -89,6 +89,42 @@ pub fn keep(h: *LaneHost, job: *Job, stream: *anyopaque, at: u32) void {
+     keepAt(h, job, stream, at, false, false);
+ }
+ 
++/// Free the restored state whose bytes the lookup's marks were sized with, before the pass allocates them.
++/// Everything `reclaimable` required is checked again here, against the queue as it is now. If the pass later
++/// fails or is cancelled the state is gone for good, which costs nothing: it was redundant.
++/// False: the lookup was credited and the state could not be freed (restore refused, a borrower or guard
++/// appeared, no memory for the queue snapshot); the marks are not sized for that, so the pass must not prepare them.
++pub fn freeCredited(h: *LaneHost, job: *Job) bool {
++    if (job.credit_unmet) return false;
++    if (!job.credited) return true; // no credit was counted: nothing to free, nothing changes
++    job.credited = false; // once per lookup
++    const bytes = if (job.entry) |e| e.bytes else 0;
++    const at = if (job.entry) |e| e.at else 0;
++    if (!tryFree(h, job)) job.credit_unmet = true;
++    // the OTS-1734 receipt counts these lines: one per credited lookup, per extended turn that reaches an in-pass mark
++    if (job.credit_unmet) pc.note("credited predecessor at {d} tokens ({d} bytes) NOT freed: in-pass marks stop as before", .{ at, bytes }) else pc.note("credited predecessor at {d} tokens ({d} bytes) freed before the first in-pass snapshot", .{ at, bytes });
++    return !job.credit_unmet;
++}
++
++fn tryFree(h: *LaneHost, job: *Job) bool {
++    const store = h.cache orelse return false;
++    const e = job.entry orelse return false;
++    // the restore copy has run (and synchronized) only when the stream stands at the state
++    if (!job.started or job.stream.reuse_failed or job.stream.cached != e.at) return false;
++    const previous_salt = store.salt;
++    store.salt = job.request.cacheSalt();
++    defer store.salt = previous_salt;
++    var snapshot = Snapshot.init(h, job, null) catch return false;
++    defer snapshot.entries.deinit(h.gpa);
++    const before = store.reservation_guard;
++    store.reservation_guard = snapshot.guard();
++    defer store.reservation_guard = before;
++    if (!reserve.stillCredited(store, e, job.cacheKey(), job.request.bornLen())) return false;
++    job.reported(); // counts the hit and drops our borrow, as the first keep would have
++    reserve.evictCredited(store, e);
++    return true;
++}
++
+ /// A cancelled pass releases its unused promise; a warm pass can also hand its prefix to a queued follow-up.
+ pub fn interrupted(h: *LaneHost, job: *Job, stream: *anyopaque, at: u32) void {
+     var handoff = false;
+diff --git a/zig/src/core/lane_job.zig b/zig/src/core/lane_job.zig
+index d7c17808de..8101b649b5 100644
+--- a/zig/src/core/lane_job.zig
++++ b/zig/src/core/lane_job.zig
+@@ -35,6 +35,8 @@ pub const Job = struct {
+     load: @import("lane_host_load.zig").Pass = .{}, // this attempt's prompt pass in the load ledger
+     prefilled: ?i96 = null,
+     entry: ?*pc.Entry = null, // the kept state the backend restores, until its prompt pass reports
++    credit_unmet: bool = false, // the credited state could not be freed: no in-pass mark of this lookup may be prepared
++    credited: bool = false, // the lookup's marks were sized counting this restored state's bytes as free (see freeCredited)
+     lent: ?u64 = null, // a filling job's kept state (its serial), given back until its first call borrows it again
+     cache_promise: @import("prompt_cache_reserve.zig").Room = .{}, // net room for this pass, until kept or ended
+     scoped: ?*@import("handover_stores.zig").Slot = null, // #2349: its handover scope's store, held while it runs
+@@ -162,6 +164,12 @@ pub const Job = struct {
+         _ = store.keepBornFrame(job.cacheKey(), job.request.bornLen(), at, s, job.request.chunks, job.host.spans(job.request), job.request.images, job.frame);
+     }
+ 
++    /// The backend has copied the restored state and is about to prepare in-pass marks (OTS-1734).
++    pub fn restored(ptr: *anyopaque, _: *lanes.Stream) bool {
++        const job: *Job = @ptrCast(@alignCast(ptr));
++        return @import("lane_cache_queue.zig").freeCredited(job.host, job);
++    }
++
+     /// Report a restored prefix or its failed copy; an untouched prefix remains kept.
+     pub fn reported(job: *Job) void {
+         @import("lane_remote.zig").drop(job);
+diff --git a/zig/src/core/lane_stream.zig b/zig/src/core/lane_stream.zig
+index b7c37d5297..8631829ad9 100644
+--- a/zig/src/core/lane_stream.zig
++++ b/zig/src/core/lane_stream.zig
+@@ -200,9 +200,11 @@ fn kept(h: *LaneHost, job: *Job) lanes.stream.Reuse {
+     };
+     lookup_log.succeeded(store);
+     job.entry = l.entry;
++    job.credited = l.credited;
++    job.credit_unmet = false;
+     job.why = l.why;
+     job.marks = l.marks;
+-    return .{ .saved = if (l.entry) |e| e.saved else null, .at = if (l.entry) |e| e.at else 0, .marks = l.marks, .hook = .{ .ptr = job, .at = Job.kept, .interrupted = Job.interrupted }, .remote = if (l.entry) |e| e.remote else false, .spliced = if (l.entry) |e| e.spliced else false, .generation = job.request_gen };
++    return .{ .saved = if (l.entry) |e| e.saved else null, .at = if (l.entry) |e| e.at else 0, .marks = l.marks, .hook = .{ .ptr = job, .at = Job.kept, .interrupted = Job.interrupted, .restored = Job.restored }, .remote = if (l.entry) |e| e.remote else false, .spliced = if (l.entry) |e| e.spliced else false, .generation = job.request_gen };
+ }
+ 
+ /// #2349: a scoped job's lookup in its scope's own store, keyed as the shared lookup is; never the shared store.
+diff --git a/zig/src/core/lanes/stream.zig b/zig/src/core/lanes/stream.zig
+index cd03db6456..ae9461cd8d 100644
+--- a/zig/src/core/lanes/stream.zig
++++ b/zig/src/core/lanes/stream.zig
+@@ -82,6 +82,9 @@ pub const MarkHook = struct {
+     ptr: *anyopaque,
+     at: *const fn (ptr: *anyopaque, s: *Stream, at: u32) void,
+     interrupted: ?*const fn (ptr: *anyopaque, s: *Stream, at: u32) void = null,
++    /// Asked once the backend has restored the kept state, before it allocates anything for in-pass marks.
++    /// False: the state it was asked to free could not be freed, so the pass must not allocate for in-pass marks.
++    restored: ?*const fn (ptr: *anyopaque, s: *Stream) bool = null,
+ };
+ 
+ /// Drafts the backend holds for the stream's next round; a tree keeps its tokens and parents on the host.
+@@ -406,6 +409,14 @@ pub const Stream = struct {
+         return @min(left, @as(i64, s.answer_max) - @as(i64, @intCast(s.emitted().len - at)));
+     }
+ 
++    /// Whether the backend may allocate for in-pass marks: true with no hook, else the host's answer after it freed
++    /// the state the marks were sized to replace. False: stop the chunk at the mark, as with no room.
++    pub fn prepareAllowed(s: *Stream) bool {
++        const hook = s.reuse.hook orelse return true;
++        const f = hook.restored orelse return true;
++        return f(hook.ptr, s);
++    }
++
+     /// Whether the request was cancelled (false with no hook); a prompt pass asks before each chunk.
+     pub fn isCancelled(s: *const Stream) bool {
+         const c = s.cancel_check orelse return false;
+diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
+index 8ac668e39a..34ec8195ec 100644
+--- a/zig/src/core/prompt_cache.zig
++++ b/zig/src/core/prompt_cache.zig
+@@ -125,7 +125,7 @@ pub const RestoreLog = @import("prompt_cache_restore.zig").Log;
+ /// Where a prompt pass starts and where it stops to keep its state (marks sorted, in `a`).
+ pub const Plan = struct { from: u32 = 0, marks: []const u32 = &.{}, miss: ?@import("prompt_cache_miss.zig").Miss = null, why: why.Why = .{} };
+ /// The borrowed entry a backend restores; the caller must report resumed or release it, even on cancellation.
+-pub const Lookup = struct { entry: ?*Entry = null, marks: []const u32 = &.{}, miss: ?@import("prompt_cache_miss.zig").Miss = null, why: why.Why = .{} };
++pub const Lookup = struct { credited: bool = false, entry: ?*Entry = null, marks: []const u32 = &.{}, miss: ?@import("prompt_cache_miss.zig").Miss = null, why: why.Why = .{} };
+ pub const Store = struct {
+     image_frame: u32 = 0,
+     ring: @import("prompt_cache_miss.zig").Ring = .{}, // recently removed or refused states, a fixed 3 KiB
+@@ -416,12 +416,14 @@ pub const Store = struct {
+         s.reserve(prompt, born, e, marked, spans, primary);
+         const requested = primary > from and primary < prompt.len and (std.mem.indexOfScalar(u32, marked, primary) != null or s.family.vtable.bytes(s.family.ptr, primary) > s.budget);
+         const fitted = try @import("prompt_cache_reserve.zig").fitting(s, a, prompt, marked, spans, e, born, primary);
++        // `fitting` counted this state's bytes as free for the marks: the pass must free it before it prepares them
++        const credited = s.reservation_guard != null and @import("prompt_cache_reserve.zig").reclaimable(s, e, prompt, born).bytes > 0;
+         const affordable = @import("prompt_cache_budget.zig").add(s, a, fitted, .{ .prompt = prompt, .born = born, .from = from, .endpoint = primary, .requested = requested, .starts = starts, .spans = spans, .restored = e }) catch |err| {
+             a.free(fitted);
+             return err;
+         };
+         if (e) |entry| entry.borrowers += 1;
+-        return .{ .entry = e, .marks = affordable, .miss = miss, .why = reason };
++        return .{ .credited = credited, .entry = e, .marks = affordable, .miss = miss, .why = reason };
+     }
+ 
+     const reserve = @import("prompt_cache_reserve.zig").reserve;
+@@ -610,4 +612,5 @@ pub const budget_fallback = @import("prompt_cache_budget.zig");
+ test {
+     _ = @import("prompt_cache_tests.zig");
+     _ = @import("prompt_cache_decay_test.zig");
++    _ = @import("prompt_cache_credit_test.zig");
+ }
+diff --git a/zig/src/core/prompt_cache_credit_test.zig b/zig/src/core/prompt_cache_credit_test.zig
+new file mode 100644
+index 0000000000..e5ba78727f
+--- /dev/null
++++ b/zig/src/core/prompt_cache_credit_test.zig
+@@ -0,0 +1,217 @@
++//! The restored predecessor `fitting` credits as reclaimable is freed before the pass prepares its marks (OTS-1734).
++const std = @import("std");
++const pc = @import("prompt_cache.zig");
++const reserve = @import("prompt_cache_reserve.zig");
++const Fake = @import("prompt_cache_fake.zig").Fake;
++const a = std.testing.allocator;
++
++fn fill(n: usize) [64]u32 {
++    var w: [64]u32 = undefined;
++    for (&w, 0..) |*x, i| x.* = if (i < n) 100 + @as(u32, @intCast(i)) else 7000 + @as(u32, @intCast(i));
++    return w;
++}
++
++/// What the engine does around one pass: restore, optionally free the credited state, prepare each mark
++/// (device bytes = held + prepared must stay inside the budget at every prepare), then keep them.
++fn run(f: *Fake, s: *pc.Store, prompt: []const u32, history: u32, shared: []const u32, free_first: bool, peak: *u64) !pc.Lookup {
++    const l = try s.lookup(a, prompt, history, shared, &.{}, &.{});
++    const e = l.entry.?;
++    try f.snapshots().vtable.restore(f.snapshots().ptr, null, e.saved);
++    if (free_first and l.credited and reserve.stillCredited(s, e, prompt, @intCast(prompt.len))) {
++        s.resumedWithReason(e, prompt, null);
++        reserve.evictCredited(s, e);
++    }
++    var prepared: u64 = 0;
++    for (l.marks) |m| {
++        prepared += s.family.vtable.bytes(s.family.ptr, m);
++        peak.* = @max(peak.*, s.held + prepared);
++    }
++    // the pass reports and keeps each mark; a borrowed entry is resumed first, as Job.reported does
++    for (l.marks) |m| {
++        if (s.entries.items.len > 0) for (s.entries.items) |x| if (x == e and x.borrowers > 0) s.resumedWithReason(e, prompt, null);
++        f.at = m;
++        _ = s.keepBorn(prompt, @intCast(prompt.len), m, null, &.{}, &.{});
++    }
++    return l;
++}
++
++fn warm(f: *Fake, s: *pc.Store, p: []const u32, at: u32) !void {
++    _ = f.pass(s, p[0..at], .{});
++    try std.testing.expect(s.keepBorn(p, @intCast(p.len), at, null, &.{}, &.{}));
++}
++
++test "queued cache: credited predecessor: held + prepared stays inside the budget at every prepare (OTS-1734)" {
++    for ([_]bool{ true, false }) |free_first| {
++        var f: Fake = .{ .gpa = a };
++        var s = pc.Store.init(a, f.snapshots(), .{ .min_prompt = 0 }, 160);
++        defer s.deinit();
++        const w = fill(64);
++        try warm(&f, &s, w[0..8], 8); // one held state: 108 bytes
++        try std.testing.expectEqual(@as(u64, 108), s.held);
++        s.reservation_guard = .{ .ctx = &f, .needed = struct {
++            fn n(_: *anyopaque, _: *const pc.Entry) bool {
++                return false;
++            }
++        }.n };
++        defer s.reservation_guard = null;
++        var peak: u64 = 0;
++        const l = try run(&f, &s, w[0..20], 16, &.{}, free_first, &peak);
++        defer a.free(l.marks);
++        try std.testing.expect(l.credited);
++        try std.testing.expect(l.marks.len >= 1);
++        if (free_first) {
++            try std.testing.expect(peak <= 160);
++            try std.testing.expectEqual(@as(usize, 1), s.entries.items.len); // predecessor gone, mark kept
++        } else {
++            try std.testing.expect(peak > 160); // the old order: budget + one snapshot
++        }
++    }
++}
++
++test "queued cache: credited predecessor: the full-cache worst case with two marks never passes the budget (OTS-1734)" {
++    var f: Fake = .{ .gpa = a };
++    var s = pc.Store.init(a, f.snapshots(), .{ .min_prompt = 0, .min_gap = 4 }, 340);
++    defer s.deinit();
++    const w = fill(64);
++    try warm(&f, &s, w[0..8], 8);
++    s.reservation_guard = .{ .ctx = &f, .needed = struct {
++        fn n(_: *anyopaque, _: *const pc.Entry) bool {
++            return false;
++        }
++    }.n };
++    defer s.reservation_guard = null;
++    var peak: u64 = 0;
++    const l = try run(&f, &s, w[0..40], 24, &.{16}, true, &peak);
++    defer a.free(l.marks);
++    try std.testing.expect(l.credited);
++    try std.testing.expectEqual(@as(usize, 2), l.marks.len);
++    try std.testing.expect(peak <= 340);
++}
++
++test "queued cache: a borrowed predecessor is neither credited nor evicted" {
++    var f: Fake = .{ .gpa = a };
++    var s = pc.Store.init(a, f.snapshots(), .{ .min_prompt = 0 }, 160);
++    defer s.deinit();
++    const w = fill(64);
++    try warm(&f, &s, w[0..8], 8);
++    s.reservation_guard = .{ .ctx = &f, .needed = struct {
++        fn n(_: *anyopaque, _: *const pc.Entry) bool {
++            return false;
++        }
++    }.n };
++    defer s.reservation_guard = null;
++    s.entries.items[0].borrowers = 1; // another lookup holds it
++    const l = try s.lookup(a, w[0..20], 16, &.{}, &.{}, &.{});
++    defer a.free(l.marks);
++    try std.testing.expect(!l.credited);
++    try std.testing.expect(!reserve.stillCredited(&s, s.entries.items[0], w[0..20], 20) or s.entries.items[0].borrowers == 1);
++    try std.testing.expectEqual(@as(usize, 1), s.entries.items.len);
++    s.entries.items[0].borrowers = 0;
++}
++
++// ---- the production hook path: Stream.prepareAllowed -> Job.restored -> lane_cache_queue.freeCredited ----
++const lanes = @import("lanes");
++const api = @import("engine_api.zig");
++const LaneHost = api.LaneHost;
++const Job = LaneHost.Job;
++
++const Rig = struct {
++    cfg: lanes.Config,
++    target: lanes.fake.Fake,
++    clock: lanes.fake.FixedClock = .{},
++    core: lanes.Engine = undefined,
++    f: Fake,
++    store: pc.Store = undefined,
++    host: LaneHost = undefined,
++    words: [64]u32,
++    request: api.Request = undefined,
++    job: Job = undefined,
++    lookup: pc.Lookup = undefined,
++
++    /// A store holding one 8-token state (108 bytes) under budget 160, and a job whose lookup restored it.
++    fn up(r: *Rig, borrower: bool) !void {
++        r.words = fill(64);
++        r.cfg = try lanes.Config.init(a, .{ .exact_width = 8, .gpu_tokens = true, .hidden_rows = true }, 8, 7);
++        r.target = .{ .gpa = a };
++        r.core = lanes.Engine.init(a, &r.cfg, r.target.backend(), r.clock.clock());
++        r.f = .{ .gpa = a };
++        r.store = pc.Store.init(a, r.f.snapshots(), .{ .min_prompt = 0 }, 160);
++        r.host = LaneHost.init(a, std.testing.io, &r.core, .{ .lanes = 1 });
++        r.host.cache = &r.store;
++        try warm(&r.f, &r.store, r.words[0..8], 8);
++        r.request = .{ .prompt = r.words[0..20], .cache_key = r.words[0..20], .max_tokens = 1, .history_len = 16 };
++        r.job = .{ .host = &r.host, .id = 1, .request = &r.request, .sink = undefined };
++        r.store.reservation_guard = .{ .ctx = &r.f, .needed = struct {
++            fn n(_: *anyopaque, _: *const pc.Entry) bool {
++                return false;
++            }
++        }.n };
++        r.lookup = try r.store.lookup(a, r.words[0..20], 16, &.{}, &.{}, &.{});
++        r.store.reservation_guard = null;
++        const e = r.lookup.entry.?;
++        if (borrower) e.borrowers += 1; // another lookup borrowed it after ours planned
++        r.job.entry = e;
++        r.job.credited = r.lookup.credited;
++        r.job.started = true;
++        r.job.stream.cached = e.at; // the restore copied it
++        r.job.stream.reuse.hook = .{ .ptr = &r.job, .at = Job.kept, .restored = Job.restored };
++    }
++
++    fn down(r: *Rig) void {
++        a.free(r.lookup.marks);
++        r.store.deinit();
++        r.core.deinit();
++        r.target.deinit();
++        r.cfg.deinit(a);
++    }
++};
++
++test "queued cache: the production hook frees the credited predecessor before it allows a prepare (OTS-1734)" {
++    var r: Rig = undefined;
++    try r.up(false);
++    defer r.down();
++    try std.testing.expect(r.lookup.credited);
++    try std.testing.expectEqual(@as(usize, 1), r.store.entries.items.len);
++    try std.testing.expect(r.job.stream.prepareAllowed());
++    try std.testing.expectEqual(@as(usize, 0), r.store.entries.items.len); // gone before the first prepare
++    try std.testing.expectEqual(@as(u64, 0), r.store.held);
++    try std.testing.expect(r.job.entry == null);
++    try std.testing.expect(r.job.stream.prepareAllowed()); // later chunks: nothing left to free
++}
++
++test "queued cache: a credited state that cannot be freed stops the prepare and keeps the predecessor (OTS-1734)" {
++    var r: Rig = undefined;
++    try r.up(true); // borrowed by someone else: the credit no longer holds
++    defer r.down();
++    defer r.store.entries.items[0].borrowers -= 1;
++    try std.testing.expect(!r.job.stream.prepareAllowed());
++    try std.testing.expectEqual(@as(usize, 1), r.store.entries.items.len);
++    try std.testing.expect(!r.job.stream.prepareAllowed()); // and it stays refused for the later chunks
++    r.job.entry = null; // the lane's borrow was released by the failed pass
++    r.store.entries.items[0].borrowers = 1;
++}
++
++test "queued cache: an allocation failure in the queue recheck stops the prepare (OTS-1734)" {
++    var r: Rig = undefined;
++    try r.up(false);
++    defer r.down();
++    const real = r.host.gpa;
++    var failing = std.testing.FailingAllocator.init(real, .{ .fail_index = 0 });
++    r.host.gpa = failing.allocator();
++    var other: Job = .{ .host = &r.host, .id = 2, .request = &r.request, .sink = undefined };
++    r.host.queued.append(real, &other) catch unreachable; // a queued job resuming the same prefix: the snapshot must copy it
++    defer r.host.queued.deinit(real);
++    defer r.host.gpa = real;
++    try std.testing.expect(!r.job.stream.prepareAllowed());
++    try std.testing.expectEqual(@as(usize, 1), r.store.entries.items.len);
++}
++
++test "queued cache: a lookup with no credit never touches the cache at the hook (OTS-1734)" {
++    var r: Rig = undefined;
++    try r.up(false);
++    defer r.down();
++    r.job.credited = false;
++    try std.testing.expect(r.job.stream.prepareAllowed());
++    try std.testing.expectEqual(@as(usize, 1), r.store.entries.items.len);
++    r.job.entry.?.borrowers = 1; // keep deinit's invariant simple
++}
+diff --git a/zig/src/core/prompt_cache_reserve.zig b/zig/src/core/prompt_cache_reserve.zig
+index 27b3ac9c95..fd1959eaa8 100644
+--- a/zig/src/core/prompt_cache_reserve.zig
++++ b/zig/src/core/prompt_cache_reserve.zig
+@@ -42,14 +42,33 @@ fn exists(s: *const pc.Store, prompt: []const u32, at: u32, spans: []const modes
+ }
+ 
+ /// The current restore funds its replacement only when no other borrower or branch will still need it.
+-fn reclaimable(s: *const pc.Store, from: ?*pc.Entry, prompt: []const u32, born: u32) Room {
++pub fn reclaimable(s: *const pc.Store, from: ?*pc.Entry, prompt: []const u32, born: u32) Room {
++    return creditWith(s, from, prompt, born, 0);
++}
++
++/// `reclaimable` for a state the caller itself borrows `own` times (its restore lends it once): nobody else may.
++pub fn creditWith(s: *const pc.Store, from: ?*pc.Entry, prompt: []const u32, born: u32, own: u32) Room {
+     const e = from orelse return .{};
+-    if (e.borrowers > 0 or !policy.redundant(s, e, prompt, born)) return .{};
++    if (e.borrowers > own or !policy.redundant(s, e, prompt, born)) return .{};
+     if (policy.continuedLater(s, e) and !std.mem.eql(u32, prompt, e.last)) return .{};
+     if (s.reservation_guard) |g| if (g.protects(s, e)) return .{};
+     return .{ .bytes = e.bytes, .slots = 1 };
+ }
+ 
++/// Whether the restored state `e`, borrowed once by the pass that restored it, still carries `fitting`'s credit.
++pub fn stillCredited(s: *const pc.Store, e: *pc.Entry, prompt: []const u32, born: u32) bool {
++    return creditWith(s, e, prompt, born, 1).bytes > 0;
++}
++
++/// Free `e` (already resumed, so unborrowed) now, ahead of the keep that would have evicted it.
++pub fn evictCredited(s: *pc.Store, e: *pc.Entry) void {
++    for (s.entries.items, 0..) |x, i| if (x == e) {
++        s.remove(i);
++        s.counts.evicted += 1;
++        return;
++    };
++}
++
+ /// Bytes and slots the victim order can eventually free, excluding borrowed, protected and skipped entries.
+ pub fn evictable(s: *const pc.Store, skip: ?*pc.Entry, prompt: []const u32) Room {
+     var out: Room = .{};
+diff --git a/zig/src/families/flashnext/cuda_lanes_admission_test.zig b/zig/src/families/flashnext/cuda_lanes_admission_test.zig
+index a131a3930a..410eb55678 100644
+--- a/zig/src/families/flashnext/cuda_lanes_admission_test.zig
++++ b/zig/src/families/flashnext/cuda_lanes_admission_test.zig
+@@ -129,3 +129,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+     };
+ }
++
++test "Flash Next stream admission: Snaps.cut asks the host to free the credited predecessor before its first snap.prepare (OTS-1734)" {
++    // the engine path needs a device, so pin the order in the source: deleting or moving the call fails here
++    const std = @import("std");
++    const src = @embedFile("cuda_lanes_snap.zig");
++    const ask = std.mem.indexOf(u8, src, "s.prepareAllowed()") orelse return error.HookCallMissing;
++    const prepare = std.mem.indexOf(u8, src, "snap.prepare(") orelse return error.PrepareMissing;
++    try std.testing.expect(ask < prepare);
++}
+diff --git a/zig/src/families/flashnext/cuda_lanes_snap.zig b/zig/src/families/flashnext/cuda_lanes_snap.zig
+index 393fc3fc2f..255bc6fd7f 100644
+--- a/zig/src/families/flashnext/cuda_lanes_snap.zig
++++ b/zig/src/families/flashnext/cuda_lanes_snap.zig
+@@ -33,12 +33,16 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 /// The chunk's stop: the first cache mark it cannot keep on the way.
+                 pub fn cut(self: *Cuda, s: *lanes.Stream, l: anytype, ids: []const u32, at: usize, stop0: usize, marks: *[parts.max_marks]parts.Mark) struct { stop: usize, kept: usize } {
+                     var n: usize = 0;
++                    var freed = false;
+                     const forms = self.engine.batch_k.forms; // TF_FLASHNEXT_KEEP_INPASS and _GDN_FUSED as the load read them
+                     // --loop-adapter and --drafter: in-pass marks hold model slots only; passes cut at marks instead
+                     const shared = self.kv.share; // TF_KV_SHARE: states keep in pool pages, never a pass's buffer
+                     const inpass = forms.in_pass and self.ranks == null and l.seq.media == null and forms.gdn_fused and self.engine.loop == null and self.dflash == null and !shared;
+                     for (if (shared) l.shared.marks else s.reuse.marks) |m| if (m > at and m < stop0) {
+                         if (inpass and n < parts.max_marks) {
++                            // the marks were sized counting the restored state's bytes as free: free them before the first prepare
++                            if (!freed and !s.prepareAllowed()) return .{ .stop = m, .kept = n }; // not freed: stop at the mark as before
++                            freed = true;
+                             if (snap.prepare(self.gpa, self.engine.driver, m, historyAt(l.seq.history, ids, at, m), self.head != null and l.draft != null, l.seq.heads, l.seq.kv)) |p| {
+                                 l.prepared[n] = p;
+                                 marks[n] = .{ .at = m, .base = p.buf.ptr };
