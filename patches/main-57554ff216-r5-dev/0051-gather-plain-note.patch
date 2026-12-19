@@ -1,0 +1,49 @@
+diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
+index 8dff8a23f9b17d701967aa07f2d94b9cfd9559ce..b8dbedf5145d08d2fb92d85c82a429bee7cf0e1a 100644
+--- a/zig/src/families/flashnext/cuda_ple.zig
++++ b/zig/src/families/flashnext/cuda_ple.zig
+@@ -448,6 +448,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     if (err == error.InvalidEnvironment) return err;
+                     std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
+                 };
++                if (ple_cache.plainReaderNote(g.format == .nvfp4, knobs.gatherRead() catch false)) |note| std.debug.print("{s}", .{note});
+                 try gather_lanes.maybeLockScales(&g, io);
+                 return g;
+             }
+diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
+index c8c2d611946e63679c1d04b6589107e941c76aea..eb5cbe6619199cf312d9aaa9f1c218834fe7f7b8 100644
+--- a/zig/src/families/flashnext/cuda_ple_cache.zig
++++ b/zig/src/families/flashnext/cuda_ple_cache.zig
+@@ -342,6 +342,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return true;
+         }
+ 
++        /// The boot line for a gather setting the table cannot honour: the row cache opens only for an NVFP4 table, so with
++        /// TF_FLASHNEXT_GATHER_READ=pread on an FP8 or MLX table it, _GATHER_THREADS and _GATHER_CACHE_MIB change nothing
++        /// (those tables read through TF_FLASHNEXT_PLE_IO). null when nothing is skipped.
++        pub fn plainReaderNote(nvfp4: bool, read_on: bool) ?[]const u8 {
++            if (nvfp4 or !read_on) return null;
++            return "warning: flashnext: n-gram rows stay on the plain reader: the row cache needs an NVFP4 table, so TF_FLASHNEXT_GATHER_READ, _GATHER_THREADS and _GATHER_CACHE_MIB have no effect on this table\n";
++        }
++
+         /// The positional reader at TF_FLASHNEXT_GATHER_CACHE_MIB's slots and TF_FLASHNEXT_GATHER_THREADS' readers.
+         pub fn open(g: *ple.Ngram, io: std.Io) !*Reader {
+             return openSized(g, io, slotsFor(try knobs.gatherCacheMib()), try workers());
+diff --git a/zig/src/families/flashnext/cuda_ple_cache_test.zig b/zig/src/families/flashnext/cuda_ple_cache_test.zig
+index b7433e6df935004ac0f0d3a7a233e99695133e4b..9c09dfedb79a641bc340a98470702a1db81b197d 100644
+--- a/zig/src/families/flashnext/cuda_ple_cache_test.zig
++++ b/zig/src/families/flashnext/cuda_ple_cache_test.zig
+@@ -234,5 +234,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             try gather(&g, &hist, &fresh2, small[0 .. 90 * w], xs);
+             std.debug.print("pread, 90 rows read ahead: {d:.2} ms\n", .{ms(io, t0)});
+         }
++
++        test "the plain-reader boot line prints exactly when the gather read is asked for on a table that is not NVFP4" {
++            try std.testing.expect(ple_cache.plainReaderNote(false, true) != null);
++            try std.testing.expect(std.mem.indexOf(u8, ple_cache.plainReaderNote(false, true).?, "needs an NVFP4 table") != null);
++            try std.testing.expect(ple_cache.plainReaderNote(true, true) == null);
++            try std.testing.expect(ple_cache.plainReaderNote(false, false) == null);
++            try std.testing.expect(ple_cache.plainReaderNote(true, false) == null);
++        }
+     };
+ }

@@ -48,10 +48,10 @@ index 80cbe95509565d47c722704356910436686f0396..c8c2d611946e63679c1d04b6589107e9
                  }
                  const own_shards = try gpa.dupe(Shard, shards);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 8b9b370b1c99775b81129686064734d9dc59447b..8692ba8ef8e507f95a6195f93a49ddeaa4faa709 100644
+index 05f2adda20bf3d5ecc6df23b2f7f6a823003f0cb..3a90b43300243292a88861c6cdd12b123d43f756 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -145,6 +145,7 @@ const stock_rules = [_]Rule{
+@@ -142,6 +142,7 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_QMMF_EXACT_TILE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0; experimental fixed-split NVFP4 MLP 16x128 tile on sm_120/121)" },
      .{ .name = "NCCL_GRAPH_FILE", .scope = .cuda, .kind = .path, .forms = "a path without control characters to an NCCL topology graph XML file" },
      .{ .name = "TF_FLASHNEXT_GATHER_READ", .scope = .cuda, .kind = .word, .words = &.{ "0", "pread" }, .forms = "pread (the n-gram table's rows through a row cache and parked readers) or 0 (the plain reader)" },

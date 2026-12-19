@@ -1,0 +1,76 @@
+diff --git a/zig/src/families/flashnext/cuda_lanes_vision_test.zig b/zig/src/families/flashnext/cuda_lanes_vision_test.zig
+index 2ee38f57024077d7e29e18c3658772942961b498..1f83f7acf674fd9615509e9ee41b45020dbdc458 100644
+--- a/zig/src/families/flashnext/cuda_lanes_vision_test.zig
++++ b/zig/src/families/flashnext/cuda_lanes_vision_test.zig
+@@ -29,5 +29,18 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 }
+             };
+         }
++
++        test "a 16384-token image budget is held by every stream and fits the 262144 context plan" {
++            const load = @import("cuda_lanes_load.zig").NS(S);
++            const per: usize = 2560 * 2;
++            const low = load.visionStreamBytes(@as(@import("qwen_vision").media.Limits, .{ .image_tokens = 4096, .max_images = 4 }), 262144);
++            const high = load.visionStreamBytes(@as(@import("qwen_vision").media.Limits, .{ .image_tokens = 16384, .max_images = 50 }), 262144);
++            try std.testing.expectEqual(4096 * per + 16 * 262144, low);
++            try std.testing.expectEqual(16384 * per + 16 * 262144, high);
++            // 8 streams at 16384 hold 8 x 84 MiB, each stream's 80 MiB of rows plus 4 MiB of bookkeeping
++            try std.testing.expectEqual(@as(usize, 84 << 20), high);
++            try std.testing.expect(8 * high < 1 << 30);
++            try @import("qwen_vision").media.checkLimits(.{ .image_tokens = 16384, .max_images = 50 });
++        }
+     };
+ }
+diff --git a/zig/src/vision/qwen_cuda_media.zig b/zig/src/vision/qwen_cuda_media.zig
+index 612aa394998c1b383dda74e822cb750731c365ec..1cc032556f7239e77f85749de7cccc18aa09eb8c 100644
+--- a/zig/src/vision/qwen_cuda_media.zig
++++ b/zig/src/vision/qwen_cuda_media.zig
+@@ -3,10 +3,14 @@ const std = @import("std");
+ const cuda = @import("cuda");
+ const lanes = @import("lanes");
+ const vision = @import("qwen_cuda.zig");
++/// The most visual tokens a request's images may share (`--vision-image-tokens`): production's served budget. It sizes the
++/// per-stream feature rows and nothing in the tower: each image is encoded in its own call under `vision.max_patches`
++/// (an image keeps at most 4,096 tokens), so a larger budget holds more images, never a larger one.
++pub const max_image_tokens: u32 = 16384;
+ /// A request's images, and its videos when the family reads them (0 videos: images only).
+ pub const Limits = struct { image_tokens: u32 = 4096, max_images: u32 = 4, video_tokens: u32 = 0, max_videos: u32 = 0, max_frames: u32 = 0 };
+ pub fn checkLimits(l: Limits) !void {
+-    if (l.image_tokens == 0 or l.image_tokens > 4096 or l.max_images == 0 or l.max_images > 64)
++    if (l.image_tokens == 0 or l.image_tokens > max_image_tokens or l.max_images == 0 or l.max_images > 64)
+         return error.BadImageLimits;
+     if (l.video_tokens > 262144 or l.max_videos > 16 or l.max_frames > @import("core").qwen_vl.video.max_frames)
+         return error.BadImageLimits;
+@@ -225,7 +229,31 @@ test "an image plan bounds its grids, counts and limits, and lays out interleave
+     try std.testing.expectError(error.BadImagePlaceholders, Plan.init(a, 5, &.{.{ .at = 2, .gh = 4, .gw = 4 }}, .{}));
+     try std.testing.expectError(error.BadImageCount, Plan.init(a, 20, &.{ .{ .at = 2, .gh = 2, .gw = 2 }, .{ .at = 8, .gh = 2, .gw = 2 } }, .{ .max_images = 1 }));
+     try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .max_images = 65 }));
+-    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = 4097 }));
++    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = max_image_tokens + 1 }));
++}
++
++test "the 16384-token budget: accepted, one above refused, and a plan of four 4096-token images fits it" {
++    const a = std.testing.allocator;
++    try checkLimits(.{ .image_tokens = 4096 });
++    try checkLimits(.{ .image_tokens = 16384 });
++    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = 16385 }));
++    try std.testing.expectError(error.BadImageLimits, checkLimits(.{ .image_tokens = 0 }));
++    const big: Limits = .{ .image_tokens = 16384, .max_images = 4 };
++    // a 128x128 grid is 16384 patches (the tower's scratch) and 4096 tokens: four of them, 16384 rows, are one budget
++    var runs: [5]Run = undefined;
++    for (runs[0..4], 0..) |*r, i| r.* = .{ .at = @intCast(1 + i * 4098), .gh = 128, .gw = 128 };
++    runs[4] = .{ .at = 1 + 4 * 4098, .gh = 2, .gw = 2 };
++    const n: usize = 4 * 4098 + 8;
++    var p = try Plan.init(a, n, runs[0..4], big);
++    defer p.deinit();
++    try std.testing.expectEqual(@as(usize, 16384), p.rows);
++    try std.testing.expectEqual(@as(i32, 0), p.src[1]);
++    try std.testing.expectEqual(@as(i32, 16383), p.src[1 + 3 * 4098 + 4095]);
++    // the budget is the sum: a fifth image has no row, and the default budget refuses the second
++    try std.testing.expectError(error.BadImageGrid, Plan.init(a, n + 4098, runs[0..5], .{ .image_tokens = 16384, .max_images = 5 }));
++    try std.testing.expectError(error.BadImageGrid, Plan.init(a, n, runs[0..2], .{}));
++    // one image keeps its own ceiling whatever the budget: 130x128 patches is past the tower's 16384
++    try std.testing.expectError(error.BadImageGrid, Plan.init(a, 8200, &.{.{ .at = 1, .gh = 130, .gw = 128 }}, big));
+ }
+ 
+ test "placeholders take video pairs beside images within each kind's limits, and refuse videos when they are off" {

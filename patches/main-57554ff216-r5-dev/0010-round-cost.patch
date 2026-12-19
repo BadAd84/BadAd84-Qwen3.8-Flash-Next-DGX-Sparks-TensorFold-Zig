@@ -444,29 +444,28 @@ index 0000000000000000000000000000000000000000..af3403f2b96b2959fc4a5a1f2fd88ef5
 +    try std.testing.expectEqual(@as(f64, 0), draftRowMs()); // a split of a table that is not there
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..8b9b370b1c99775b81129686064734d9dc59447b 100644
+index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a823003f0cb 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
-@@ -6,6 +6,8 @@ const words = @import("environment_words.zig");
+@@ -5,7 +5,7 @@ const sys = @import("sys.zig");
+ const words = @import("environment_words.zig");
  pub const Error = error{InvalidEnvironment};
  pub const Scope = enum { common, cuda, hip, metal, xpu, cpu, slide, hooks, dsv41, gemma4, drama3, glm, flashnext, nemotron, minimax_m3, chat, hub, model_switch, stage };
- pub const Kind = enum { u32, u64, size, percent, positive, device, segments, mib, bit_width, word, prompt, flag, toggle, real, positive_real, signed_real, range, path, parallel, names, pairs, word_set, pair, peers, layout };
-+pub const Scope = enum { common, cuda, metal, xpu, cpu, slide, hooks, dsv41, gemma4, drama3, glm, flashnext, nemotron, minimax_m3, chat, hub, model_switch, stage };
+-pub const Kind = enum { u32, u64, size, percent, positive, device, segments, mib, bit_width, word, prompt, flag, toggle, real, positive_real, signed_real, range, path, parallel, names, pairs, word_set, pair, peers, layout };
 +pub const Kind = enum { u32, u64, size, percent, positive, device, segments, mib, bit_width, word, prompt, flag, toggle, real, positive_real, signed_real, range, path, parallel, names, pairs, word_set, pair, peers, layout, text };
  /// The release from which the server refuses the rank aliases: the one after the release that first ships the flags.
  pub const alias_retire = "1.4.0";
  pub const Rule = struct {
-@@ -129,6 +131,9 @@ const stock_rules = [_]Rule{
+@@ -129,6 +129,8 @@ const stock_rules = [_]Rule{
      .{ .name = "TF_MTP_DRAFTS", .scope = .cuda, .also = .metal, .kind = .u32, .forms = "a whole number from 0 to 4294967295 (clamped to the drafter's window)" },
      .{ .name = "TF_DSPINE_WINDOW", .scope = .cuda, .kind = .size, .min = 16, .max = 8192, .forms = "a whole row count from 16 to 8192, at most the DSpine drafter's own sliding_window" },
      .{ .name = "TF_DRAFT_NODES", .scope = .cuda, .also = .hip, .kind = .size, .forms = "a whole nonnegative native-size node count (capped by the drafter's window)" },
-+    .{ .name = "TF_DRAFT_NODES", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size node count (capped by the drafter's window)" },
 +    .{ .name = "TF_FLASHNEXT_ROUND_MS", .scope = .cuda, .kind = .text, .trim = " \t", .forms = "a shared round's forward ms by rows: \"a+b\" (a + b x rows to 64) or a comma list of ms from rows 1" },
 +    .{ .name = "TF_FLASHNEXT_DRAFT_ROW_MS", .scope = .cuda, .kind = .real, .forms = "a finite ms of at least 0 (0 prices a shared round's forward by its total rows)" },
      .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
      .{ .name = "TF_DENSE_DECODE_GRAPH", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 enables decode step CUDA graphs in cuda_dense; default 1)" },
      .{ .name = "TF_QWEN35_CUDA_NVFP4_PREFILL_V2", .scope = .cuda, .kind = .flag, .blank_default = false, .forms = "0 or 1 (default 0; experimental dense sm_121 NVFP4 prompt tile)" },
-@@ -423,6 +428,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
+@@ -423,6 +425,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
          if (ch < 0x20 or ch == 0x7f) break true;
      } else false) error.InvalidEnvironment else 0;
      if (r.kind == .peers or r.kind == .layout) return try words.listed(r.kind, text);
@@ -477,7 +476,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..8b9b370b1c99775b81129686064734d9
      // a real travels as its f64 bits and a range as lo above hi; `value` and `range` decode them
      if (isReal(r.kind)) return @bitCast(try real(r, text));
      if (r.kind == .range) {
-@@ -504,7 +513,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
+@@ -504,7 +510,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
  
  /// One setting in its reader's type: a switch as bool, a real as a float, any other kind as its whole number.
  pub fn value(comptime T: type, name: [:0]const u8, raw: ?[]const u8, default: T) Error!T {
@@ -486,7 +485,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..8b9b370b1c99775b81129686064734d9
      return decode(T, (try checked(name, raw)) orelse return default);
  }
  
-@@ -555,6 +564,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
+@@ -555,6 +561,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
      return raw;
  }
  

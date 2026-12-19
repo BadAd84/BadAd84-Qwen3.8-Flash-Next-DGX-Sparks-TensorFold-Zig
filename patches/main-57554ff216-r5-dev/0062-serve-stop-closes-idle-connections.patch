@@ -1,0 +1,141 @@
+diff --git a/zig/build/cuda_server_host.zig b/zig/build/cuda_server_host.zig
+index 2e9e4ebfe1f028461bad1d7a73a9745a3276623c..b1d8b596c028e5f3728ceb6f21268a04c2f23a55 100644
+--- a/zig/build/cuda_server_host.zig
++++ b/zig/build/cuda_server_host.zig
+@@ -114,6 +114,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
+     flush.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"prompt cache flush"} })).step);
+     b.step("test-drama-cfg-host", "Drama CFG CLI, HTTP and voice transitions without GPU execution").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"CFG"} })).step);
+     b.step("test-speech-redraw-deadline-host", "Busy speech redraw expiry without counting an unsubmitted take").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"a busy redraw stops at its latest start"} })).step);
++    b.step("test-server-idle-stop-host", "A stop with idle keep-alive connections open closes them and runs the engine close, never the early process exit").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{ "SIGTERM with idle keep-alive connections open", "stop: an idle connection gives up" } })).step);
+     b.step("test-server-keepalive-host", "Silent engine keepalives and cancellation through the threaded server").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"a silent engine's stream gets keepalives before its first token"} })).step);
+     @import("proposal_vocab_host.zig").steps(b, mods.core);
+     const eos_policy = b.step("test-eos-policy-host", "Shared EOS, real HfText and HTTP policy without a GPU");
+diff --git a/zig/src/server/drain_test.zig b/zig/src/server/drain_test.zig
+index 9541c2ce17f6e1bee0d5e445ae58e94d7548787d..a727839d34f2ba207ec9f516332504baedf15244 100644
+--- a/zig/src/server/drain_test.zig
++++ b/zig/src/server/drain_test.zig
+@@ -401,3 +401,45 @@ test "a stop that lands between a request's count and its drain check: the reque
+     try testing.expectEqual(@as(u32, 0), slow.active.load(.acquire)); // nothing reached the engine
+     try testing.expectEqual(@as(u8, 0), x.code);
+ }
++
++test "SIGTERM with idle keep-alive connections open: they close, the engine closes through the normal path (deinit hook runs), exit code 0" {
++    const log_level = std.testing.log_level;
++    std.testing.log_level = .err;
++    defer std.testing.log_level = log_level;
++    const gpa = testing.allocator;
++    const io = testing.io;
++    var tt: TestText = .{};
++    var env = std.process.Environ.Map.init(gpa);
++    defer env.deinit();
++    try env.put("TENSORFOLD_NO_LIVE", "1");
++    try env.put("TF_DRAIN_S", "1");
++    var slow: Slow = .{ .gpa = gpa, .io = io };
++    var x: Served = .{};
++    const t = try start(gpa, io, &env, &slow, &tt, &x);
++    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(listen_port.load(.acquire)) };
++    // A: connected, no byte sent yet. B: one finished keep-alive request, then idle between requests.
++    const fresh = try addr.connect(io, .{ .mode = .stream });
++    defer fresh.close(io);
++    const reused = try addr.connect(io, .{ .mode = .stream });
++    defer reused.close(io);
++    var wbuf: [512]u8 = undefined;
++    var w = std.Io.net.Stream.Writer.init(reused, io, &wbuf);
++    try w.interface.writeAll("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
++    try w.interface.flush();
++    var rbuf: [8192]u8 = undefined;
++    var r = std.Io.net.Stream.Reader.init(reused, io, &rbuf);
++    const head = try r.interface.takeDelimiterInclusive('}'); // the whole reply is out: the body ends at its closing brace
++    try testing.expect(std.mem.startsWith(u8, head, "HTTP/1.1 200"));
++    try testing.expect(std.mem.indexOf(u8, head, "Connection: close") == null);
++    // both are counted open and idle when the stop lands
++    try posix.raise(.TERM);
++    t.join(); // before the fix this never returned: serve.run called std.process.exit(0) ahead of the engine's close
++    try testing.expectEqual(@as(u8, 0), x.code);
++    try testing.expectEqual(@as(u32, 1), slow.closes); // the deinit path ran
++    // the server ended both connections: a read now sees EOF, not a timeout
++    var ebuf: [256]u8 = undefined;
++    var er = std.Io.net.Stream.Reader.init(fresh, io, &ebuf);
++    const rest = er.interface.allocRemaining(testing.allocator, .unlimited) catch &[_]u8{};
++    defer if (rest.len > 0) testing.allocator.free(rest);
++    try testing.expectEqual(@as(usize, 0), rest.len);
++}
+diff --git a/zig/src/server/http_admission.zig b/zig/src/server/http_admission.zig
+index 447b5b4374862f32ab5ed51ec8060a67600c88be..9f99380c640a6d22f67dd439bc5a12976f850c5e 100644
+--- a/zig/src/server/http_admission.zig
++++ b/zig/src/server/http_admission.zig
+@@ -52,9 +52,14 @@ pub const Peering = struct {
+ pub const Shed = struct {
+     open: *const std.atomic.Value(u32),
+     limit: u32,
++    /// Set by a stop once the drain is over: a connection with no request in progress closes at its next wake-up
++    /// (within a second) so the engine can close with the server's own thread, not the process exit.
++    closing: ?*const std.atomic.Value(bool) = null,
+ 
+     /// True once it has waited `waited_ms` with every slot taken: below the limit a pooled client keeps its connection.
++    /// True at once when the server is closing.
+     pub fn due(s: Shed, waited_ms: i32) bool {
++        if (s.closing) |c| if (c.load(.acquire)) return true;
+         return waited_ms >= shed_after_ms and s.open.load(.acquire) >= s.limit;
+     }
+ };
+diff --git a/zig/src/server/http_limits_test.zig b/zig/src/server/http_limits_test.zig
+index d5ac1f263ac70c2cc6bf1cac0eedf48cca0de876..d354223713092044ba326220b5bf1c86a5a4a424 100644
+--- a/zig/src/server/http_limits_test.zig
++++ b/zig/src/server/http_limits_test.zig
+@@ -337,6 +337,15 @@ test "security: an idle connection gives its slot up only with every slot taken"
+     try testing.expectEqual(@as(u32, 1), admission.perPeer(2));
+ }
+ 
++test "stop: an idle connection gives up at once once the server is closing, below the limit" {
++    var open: std.atomic.Value(u32) = .init(1);
++    var closing: std.atomic.Value(bool) = .init(false);
++    const shed: admission.Shed = .{ .open = &open, .limit = 128, .closing = &closing };
++    try testing.expect(!shed.due(0));
++    closing.store(true, .release);
++    try testing.expect(shed.due(0));
++}
++
+ const strict_name = @import("resource_limits").switch_name;
+ 
+ const StrictEnv = struct {
+diff --git a/zig/src/server/serve.zig b/zig/src/server/serve.zig
+index 744a51cfafbd719e2cf423bc6ba388776cc3004d..8349e515a6eeb96687b980204e537020392b69c6 100644
+--- a/zig/src/server/serve.zig
++++ b/zig/src/server/serve.zig
+@@ -404,11 +404,12 @@ pub fn run(gpa: Allocator, io: std.Io, args: cli.Args, s: Setup) u8 {
+     if (srv.idle_manager) |m| idle_unload.stopTimer(m);
+     // a model switch still running owns the engine: wait for it, then drain only what it left resident
+     if (@import("model_switch_install.zig").settle(srv, io)) srv.engine.drain() else log.line("shutting down: a model switch is still running; its engine is left to the process exit", .{});
++    srv.closing.store(true, .release); // idle keep-alive connections leave within a second; one with a request in progress is waited for
+     var waited: u32 = 0;
+     while (srv.open_connections.load(.acquire) > 0 and waited < 40) : (waited += 1) std.Io.sleep(io, .fromMilliseconds(50), .awake) catch {};
+     if (!closeIdle(srv, s.stop)) {
+         log.line("shutting down: exiting with {d} idle connection(s) still open", .{srv.open_connections.load(.acquire)});
+-        std.process.exit(0); // connections still open: end without freeing what they read
++        std.process.exit(0); // a request still in progress past the wait: end without freeing what it reads
+     }
+     if (api.retained_backing.load(.acquire)) { // a pair teardown kept GPU backing: freeing it would report leaks
+         log.line("shutting down: stopped; GPU backing kept after a pair failure is left to the process exit", .{});
+diff --git a/zig/src/server/server.zig b/zig/src/server/server.zig
+index af7c8bbf21773a082eef7d1596fa8723364e72b8..6f271b45905ba6a36ae33f8019f6ceac1ef15abd 100644
+--- a/zig/src/server/server.zig
++++ b/zig/src/server/server.zig
+@@ -118,6 +118,8 @@ pub const Server = struct {
+     /// Open connections by remote address, for the per-address share of the slots.
+     peers: admission.Peers = .{},
+     draining: std.atomic.Value(bool) = .init(false),
++    /// Set at the end of a stop's drain: idle keep-alive connections close themselves (``http_admission.Shed.closing``).
++    closing: std.atomic.Value(bool) = .init(false),
+     generating: std.atomic.Value(u32) = .init(0),
+     /// Model requests holding a reservation, when config.admission is on.
+     admission: @import("request_admission.zig").Controller = .{},
+@@ -511,7 +513,7 @@ pub const Server = struct {
+         var conn = http_conn.Conn.init(srv.gpa, accepted.fd, peer) catch return;
+         defer conn.deinit();
+         conn.timeouts = srv.config.timeouts;
+-        conn.shed = .{ .open = &srv.open_connections, .limit = srv.config.max_connections };
++        conn.shed = .{ .open = &srv.open_connections, .limit = srv.config.max_connections, .closing = &srv.closing };
+         var browser = srv.config.browser;
+         browser.loopback_bind = loopback_bind;
+         conn.auth_enabled = srv.keys != null and srv.keys.?.enabled();

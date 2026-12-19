@@ -14,7 +14,21 @@ def resolve(tree, path, fn, optional=False):
     print(f"{path}: {k[0]} block(s)")
 
 def env_rules(t):
-    resolve(t, "zig/src/platform/environment.zig", lambda i,o,th: o + "".join(l for l in th.splitlines(True) if "// Qwen 3.5 CUDA" not in l), optional=True)
+    import re as _re
+    path = "zig/src/platform/environment.zig"
+    text = open(os.path.join(t, path), encoding="utf-8").read()
+    outside = _re.sub(r"<<<<<<< ours\n.*?>>>>>>> theirs\n", "", text, flags=_re.S)
+    def f(i, o, th):
+        keep = []
+        for l in th.splitlines(True):
+            if "// Qwen 3.5 CUDA" in l or l.startswith("pub const Scope"): continue
+            if l.startswith("pub const Kind"):
+                o = "".join(x for x in o.splitlines(True) if not x.startswith("pub const Kind")); keep.append(l); continue
+            m = _re.search(r'\.name = "([A-Z0-9_]+)"', l)
+            if m and (('"%s"' % m.group(1)) in o or ('"%s"' % m.group(1)) in outside): continue
+            keep.append(l)
+        return o + "".join(keep)
+    resolve(t, path, f, optional=True)
 def env_valid(t):
     def f(i,o,th):
         ol, tl = o.splitlines(True), th.splitlines(True)
