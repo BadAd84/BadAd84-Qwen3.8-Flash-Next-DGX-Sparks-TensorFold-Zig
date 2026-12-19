@@ -1,0 +1,125 @@
+diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
+index 46a174b91..0992f3697 100644
+--- a/zig/build/cuda.zig
++++ b/zig/build/cuda.zig
+@@ -410,6 +410,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
+     b.step("test-flashnext-readout-fused-host", "The fused read-out's down tile choice and its refusals by name, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"fused read-out:"} })).step);
+     b.step("test-flashnext-part-rows-host", "The MTP head's fc_h lane fits part, and the default chunk stays under three gigabytes").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "fc_h lane fits part", "scratch at the default chunk" } })).step);
+     b.step("test-flashnext-int4-host", "The INT4 port's packer tests and its published GPTQ config admitted through core.quant.gptq, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{ "shuffle puts input 2i", "packWords: a lane's word", "symmetric zero points and the kernel symbols", "INT4-AutoRound's published GPTQ config" } })).step);
++    b.step("test-flashnext-draft-head-host", "The draft head's BF16 lane refuses a projection the drafter's recode changed, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = flashnext_host, .filters = &.{"draft head format:"} })).step);
+     b.step("test-living-host", "Family-neutral learner, saved form and commit gate on host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.living })).step);
+     const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
+     b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
+diff --git a/zig/src/families/flashnext/cuda_mtp.zig b/zig/src/families/flashnext/cuda_mtp.zig
+index cd4ed1775..6f108830c 100644
+--- a/zig/src/families/flashnext/cuda_mtp.zig
++++ b/zig/src/families/flashnext/cuda_mtp.zig
+@@ -257,6 +257,11 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         // ---- the head's weights ----
+ 
++        /// The draft head's native rows are the stock BF16 rows; another coding is refused, never run as BF16.
++        pub fn storedRows(p: *const Q4) bool {
++            return if (p.native) |w| w.mode == .bf16 else true;
++        }
++
+         pub const Head = struct {
+             gpa: std.mem.Allocator,
+             norm_e: cuda.DeviceBuffer, // [D] fp32
+@@ -335,6 +340,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 h.service = try lanes.proposal_head.Service.legacy(gpa, &h.artifact);
+                 h.draft = try head_load.draft(gpa, driver, &store, &h.artifact, role);
+                 errdefer h.draft.free();
++                if (!storedRows(&h.draft)) return error.DraftHeadFormat;
+                 h.module = try cuda.Module.load(driver, cuda.kernels.flashnext_mtp);
+                 errdefer h.module.unload();
+                 h.best_fn = try h.module.function("fn_row_best");
+@@ -377,6 +383,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             /// The BF16 legacy lane is the same qlinear owner; group-32 affine keeps its existing unqualified callback.
+             pub fn project(h: *const Head, pass: anytype, input: u64, sums: u64, out: u64, rows: usize) !void {
+                 if (h.draft.native) |weight| {
++                    if (!storedRows(&h.draft)) return error.DraftHeadFormat;
+                     const view_: cuda.qlinear.proposal.Head = .{ .weight = .{ .bf16 = weight }, .role = .decode, .vocab = vocab, .logical = @intCast(h.ids.len), .stride = @intCast(h.ids.len), .ids = h.ids, .generation = h.artifact.fingerprint };
+                     return view_.project(.{ .lane = &pass.k.native_lane }, pass.stream, .{ .x = input, .sums = sums, .part = pass.s.native_part }, out, rows);
+                 }
+@@ -592,6 +599,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             _ = @import("cuda_mtp_nonfinite_test.zig").NS(S);
+             _ = @import("cuda_mtp_load.zig").NS(S);
+             _ = @import("cuda_mtp_prefill_test.zig").NS(S);
++            _ = @import("cuda_mtp_head_format_test.zig").NS(S);
+         }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_mtp_head_format_test.zig b/zig/src/families/flashnext/cuda_mtp_head_format_test.zig
+new file mode 100644
+index 000000000..adebff8ab
+--- /dev/null
++++ b/zig/src/families/flashnext/cuda_mtp_head_format_test.zig
+@@ -0,0 +1,67 @@
++const flashnext_geom = @import("cuda_shape.zig");
++
++pub fn NS(comptime S: flashnext_geom.Shape) type {
++    return struct {
++        //! The draft head's native rows are the stock BF16 rows; a projection the drafter's recode changed is refused.
++        const std = @import("std");
++        const cuda = @import("cuda");
++        const mtp = @import("cuda_mtp.zig").NS(S);
++        /// A pass whose native lane is never looked up: the format check answers before any kernel is asked for.
++        const FakePass = struct {
++            k: struct { native_lane: cuda.qmmf.Lane },
++            stream: cuda.Stream,
++            s: struct { native_part: u64, dummy: u64 },
++
++            pub fn lane(_: FakePass, _: u64, _: u64, _: anytype, _: u64, _: u64, _: usize, _: usize) !usize {
++                return error.LaneNotReached;
++            }
++        };
++
++        /// A non-null, aligned pointer that is never dereferenced.
++        fn fakeDriver() *const cuda.Driver {
++            return @ptrFromInt(@alignOf(cuda.Driver));
++        }
++
++        fn emptyBuffer(d: *const cuda.Driver) cuda.DeviceBuffer {
++            return .{ .d = d, .ptr = 0, .len = 0 };
++        }
++
++        /// A Head with only the fields Head.project reads: the draft projection, its ids and the artifact's fingerprint.
++        fn headWith(mode: cuda.qmmf.Mode) mtp.Head {
++            const d = fakeDriver();
++            var h: mtp.Head = undefined;
++            h.draft = .{
++                .w = emptyBuffer(d),
++                .s = emptyBuffer(d),
++                .b = emptyBuffer(d),
++                .n = 4,
++                .k = 64,
++                .native = .{ .mode = mode, .codes = 0, .scales = 0, .n = 4, .k = 64, .npad = 4 },
++            };
++            h.ids = &[_]u32{};
++            h.artifact.fingerprint = @splat(0);
++            return h;
++        }
++
++        test "draft head format: a native projection the drafter's recode changed is refused by name" {
++            var h = headWith(.mxfp8);
++            const pass: FakePass = .{
++                .k = .{ .native_lane = undefined },
++                .stream = .{ .d = fakeDriver(), .handle = null },
++                .s = .{ .native_part = 0, .dummy = 0 },
++            };
++            // the series' own failure was error.FormatMismatch out of qlinear; the head refuses it itself, by name
++            try std.testing.expectError(error.DraftHeadFormat, h.project(&pass, 0, 0, 0, 1));
++        }
++
++        test "draft head format: the predicate refuses every coding but BF16 and passes an affine head" {
++            var mxfp8 = headWith(.mxfp8);
++            var bf16 = headWith(.bf16);
++            var affine = headWith(.bf16);
++            affine.draft.native = null;
++            try std.testing.expect(!mtp.storedRows(&mxfp8.draft));
++            try std.testing.expect(mtp.storedRows(&bf16.draft));
++            try std.testing.expect(mtp.storedRows(&affine.draft));
++        }
++    };
++}
