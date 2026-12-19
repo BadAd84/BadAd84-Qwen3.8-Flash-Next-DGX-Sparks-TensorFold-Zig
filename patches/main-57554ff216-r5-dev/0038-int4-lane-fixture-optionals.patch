@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_paging_batch_test.zig b/zig/src/families/flashnext/cuda_paging_batch_test.zig
-index f1f54e7b25c265dd7e9ec923207a3c56a1ee9492..923b1c3856ab4e24aff8dd484f0c7799942f5c02 100644
+index f1f54e7b2..923b1c385 100644
 --- a/zig/src/families/flashnext/cuda_paging_batch_test.zig
 +++ b/zig/src/families/flashnext/cuda_paging_batch_test.zig
 @@ -140,10 +140,13 @@ pub fn NS(comptime _: flashnext_geom.Shape) type {

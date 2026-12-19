@@ -1,5 +1,5 @@
 diff --git a/zig/build/cuda_server_host.zig b/zig/build/cuda_server_host.zig
-index b1d8b596c028e5f3728ceb6f21268a04c2f23a55..ff84c4b0096f7f5ec39fc273271e54ce4946b020 100644
+index b1d8b596c..ff84c4b00 100644
 --- a/zig/build/cuda_server_host.zig
 +++ b/zig/build/cuda_server_host.zig
 @@ -114,7 +114,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
@@ -12,7 +12,7 @@ index b1d8b596c028e5f3728ceb6f21268a04c2f23a55..ff84c4b0096f7f5ec39fc273271e54ce
      @import("proposal_vocab_host.zig").steps(b, mods.core);
      const eos_policy = b.step("test-eos-policy-host", "Shared EOS, real HfText and HTTP policy without a GPU");
 diff --git a/zig/src/server/drain_test.zig b/zig/src/server/drain_test.zig
-index a727839d34f2ba207ec9f516332504baedf15244..6e2c9f7d7de9d8bde46183d79a300cf432229039 100644
+index a727839d3..6e2c9f7d7 100644
 --- a/zig/src/server/drain_test.zig
 +++ b/zig/src/server/drain_test.zig
 @@ -437,9 +437,82 @@ test "SIGTERM with idle keep-alive connections open: they close, the engine clos
@@ -104,7 +104,7 @@ index a727839d34f2ba207ec9f516332504baedf15244..6e2c9f7d7de9d8bde46183d79a300cf4
 +    try testing.expect(poller.saw_close);
  }
 diff --git a/zig/src/server/http_conn.zig b/zig/src/server/http_conn.zig
-index 9fb2980ca3c5896dc1d42de0f4ff8096e271708c..f7ca5c4edb8c86591f4ef3db3f5da432a799031b 100644
+index 9fb2980ca..f7ca5c4ed 100644
 --- a/zig/src/server/http_conn.zig
 +++ b/zig/src/server/http_conn.zig
 @@ -129,6 +129,7 @@ pub const Conn = struct {
@@ -116,7 +116,7 @@ index 9fb2980ca3c5896dc1d42de0f4ff8096e271708c..f7ca5c4edb8c86591f4ef3db3f5da432
              const slice = if (c.awaiting and c.shed != null) @min(left, 1000) else left;
              const ready = posix.poll(&fds, slice) catch return error.Closed;
 diff --git a/zig/src/server/serve.zig b/zig/src/server/serve.zig
-index 8349e515a6eeb96687b980204e537020392b69c6..50724c906d51763d6798433975905f61d11185f9 100644
+index 8349e515a..50724c906 100644
 --- a/zig/src/server/serve.zig
 +++ b/zig/src/server/serve.zig
 @@ -408,7 +408,7 @@ pub fn run(gpa: Allocator, io: std.Io, args: cli.Args, s: Setup) u8 {
@@ -129,7 +129,7 @@ index 8349e515a6eeb96687b980204e537020392b69c6..50724c906d51763d6798433975905f61
      }
      if (api.retained_backing.load(.acquire)) { // a pair teardown kept GPU backing: freeing it would report leaks
 diff --git a/zig/src/server/server.zig b/zig/src/server/server.zig
-index 6f271b45905ba6a36ae33f8019f6ceac1ef15abd..99f4ef63525d74ba371e4b06c406e4babeb1fe0c 100644
+index 6f271b459..99f4ef635 100644
 --- a/zig/src/server/server.zig
 +++ b/zig/src/server/server.zig
 @@ -535,11 +535,13 @@ pub const Server = struct {
@@ -148,7 +148,7 @@ index 6f271b45905ba6a36ae33f8019f6ceac1ef15abd..99f4ef63525d74ba371e4b06c406e4ba
          if (!conn.response_complete) conn.close = true;
      }
 diff --git a/zig/src/server/status_routes.zig b/zig/src/server/status_routes.zig
-index 0cc4cbf939e287b759c84acd9da3525e3f058a7d..b3cd77413563b9198208525620b5020b24b9a055 100644
+index 0cc4cbf93..b3cd77413 100644
 --- a/zig/src/server/status_routes.zig
 +++ b/zig/src/server/status_routes.zig
 @@ -143,6 +143,7 @@ pub fn metrics(srv: *Server, conn: *Conn, a: Allocator) void {

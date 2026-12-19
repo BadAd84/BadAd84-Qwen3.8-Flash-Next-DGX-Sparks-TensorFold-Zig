@@ -1,5 +1,5 @@
 diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
-index 929a4240ead0208a24b5bed5f656c2253848142d..dc34f093420bf29a48f1a2f80f63197d5da9a4dd 100644
+index 929a4240e..dc34f0934 100644
 --- a/zig/kernels/cuda/qmmf.cu
 +++ b/zig/kernels/cuda/qmmf.cu
 @@ -567,8 +567,8 @@ __device__ __forceinline__ void prompt_mx_body(
@@ -28,7 +28,7 @@ index 929a4240ead0208a24b5bed5f656c2253848142d..dc34f093420bf29a48f1a2f80f63197d
  #if defined(TF_NATIVE_FP_DECODE)
  // tf-cuda-test native-fp: e2m1_pairs == fp4pair on all words, codes x e4m3 scales; out: misses, first, checks
 diff --git a/zig/src/core/contract/qmmf_prompt_records.zig b/zig/src/core/contract/qmmf_prompt_records.zig
-index 16096a3b67a747ea4bedc0fbb1e5fadcb687255f..94326a1d740cd18c872e603dfca987f1c6eb7b30 100644
+index 16096a3b6..94326a1d7 100644
 --- a/zig/src/core/contract/qmmf_prompt_records.zig
 +++ b/zig/src/core/contract/qmmf_prompt_records.zig
 @@ -1,4 +1,4 @@
@@ -88,7 +88,7 @@ index 16096a3b67a747ea4bedc0fbb1e5fadcb687255f..94326a1d740cd18c872e603dfca987f1
 +    try std.testing.expectEqual(@as(usize, 0), try registry.checkCuda(std.testing.allocator, records[6..], true));
 +}
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index 4d1f135ac1fbd13478a5fa3197e860be790af9bd..2e6e1b1e88afa269d4474e86c83ae25b5a4e2f56 100644
+index 4d1f135ac..2e6e1b1e8 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -144,13 +144,18 @@ pub const reduce_symbols = [_][:0]const u8{
@@ -158,7 +158,7 @@ index 4d1f135ac1fbd13478a5fa3197e860be790af9bd..2e6e1b1e88afa269d4474e86c83ae25b
      _ = @import("qmmf_many.zig");
      _ = @import("qmmf_quant.zig");
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index 6c69b053791f3bb9ae1808c9b4eeb2f6d9583ae1..b39182df69715843942e69aa637c037b72843555 100644
+index 6c69b0537..b39182df6 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -50,3 +50,8 @@ pub fn chunkSync() sys.environment.Error!bool {
@@ -171,7 +171,7 @@ index 6c69b053791f3bb9ae1808c9b4eeb2f6d9583ae1..b39182df69715843942e69aa637c037b
 +    return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
 +}
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 3d3eb5e99d630d5f5a96d4fd2674a34afd52d1e3..5618731c43d940f5a504b91b3658abe2607025e1 100644
+index 3d3eb5e99..5618731c4 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -129,6 +129,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -183,7 +183,7 @@ index 3d3eb5e99d630d5f5a96d4fd2674a34afd52d1e3..5618731c43d940f5a504b91b3658abe2
                  const chunk = try chunks.soloRows(busy, false);
                  const fuse_split_n = @import("fused_split.zig").columns(try @import("fused_split.zig").on());
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 8d8434afdcf79e6967891f13ab5ce9f62d97e564..36aaf9f66ce0616ea4965200f3462577ce801052 100644
+index de77bf94b..479abfe5d 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -148,6 +148,7 @@ const stock_rules = [_]Rule{
@@ -195,10 +195,10 @@ index 8d8434afdcf79e6967891f13ab5ce9f62d97e564..36aaf9f66ce0616ea4965200f3462577
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
      .{ .name = "TF_QWEN_KEEP_LATE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0)" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index c58bdf674c4f752b68d41f34e6925ae1f01ef2d7..e1500f2a014acef3d56615b2051b806ab2a31115 100644
+index b37178df6..c08900385 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -610,6 +610,7 @@ pub const valid = [_]Case{
+@@ -620,6 +620,7 @@ pub const valid = [_]Case{
      .{ .name = "TF_FLASHNEXT_PROMPT_SYNC", .raw = "1", .n = 1 },
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "0", .n = 0 },
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "1024", .n = 1024 },

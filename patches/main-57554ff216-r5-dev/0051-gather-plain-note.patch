@@ -1,8 +1,8 @@
 diff --git a/zig/src/families/flashnext/cuda_ple.zig b/zig/src/families/flashnext/cuda_ple.zig
-index 8dff8a23f9b17d701967aa07f2d94b9cfd9559ce..b8dbedf5145d08d2fb92d85c82a429bee7cf0e1a 100644
+index 3afa0baae..00ae13334 100644
 --- a/zig/src/families/flashnext/cuda_ple.zig
 +++ b/zig/src/families/flashnext/cuda_ple.zig
-@@ -448,6 +448,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+@@ -475,6 +475,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                      if (err == error.InvalidEnvironment) return err;
                      std.debug.print("warning: flashnext: n-gram rows stay on the plain reader (the row cache is unavailable: {t})\n", .{err});
                  };
@@ -11,7 +11,7 @@ index 8dff8a23f9b17d701967aa07f2d94b9cfd9559ce..b8dbedf5145d08d2fb92d85c82a429be
                  return g;
              }
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
-index c8c2d611946e63679c1d04b6589107e941c76aea..eb5cbe6619199cf312d9aaa9f1c218834fe7f7b8 100644
+index c8c2d6119..eb5cbe661 100644
 --- a/zig/src/families/flashnext/cuda_ple_cache.zig
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
 @@ -342,6 +342,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -30,7 +30,7 @@ index c8c2d611946e63679c1d04b6589107e941c76aea..eb5cbe6619199cf312d9aaa9f1c21883
          pub fn open(g: *ple.Ngram, io: std.Io) !*Reader {
              return openSized(g, io, slotsFor(try knobs.gatherCacheMib()), try workers());
 diff --git a/zig/src/families/flashnext/cuda_ple_cache_test.zig b/zig/src/families/flashnext/cuda_ple_cache_test.zig
-index b7433e6df935004ac0f0d3a7a233e99695133e4b..9c09dfedb79a641bc340a98470702a1db81b197d 100644
+index b7433e6df..9c09dfedb 100644
 --- a/zig/src/families/flashnext/cuda_ple_cache_test.zig
 +++ b/zig/src/families/flashnext/cuda_ple_cache_test.zig
 @@ -234,5 +234,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {

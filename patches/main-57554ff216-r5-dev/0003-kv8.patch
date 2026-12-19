@@ -1,5 +1,5 @@
 diff --git a/docs/recipes/flash-next-cuda.md b/docs/recipes/flash-next-cuda.md
-index 5a3818f3bff445d5a7dc4089f307a79ad7c34d4a..9577633eb3e92167123e582c174772ab32e43ca0 100644
+index 5a3818f3b..9577633eb 100644
 --- a/docs/recipes/flash-next-cuda.md
 +++ b/docs/recipes/flash-next-cuda.md
 @@ -108,6 +108,12 @@ its path.
@@ -16,7 +16,7 @@ index 5a3818f3bff445d5a7dc4089f307a79ad7c34d4a..9577633eb3e92167123e582c174772ab
  - `TF_FLASHNEXT_READOUT_ROWS` (default 64, `0` never) is the rows from which the hyper-connection read-out takes the prompt
    tiles. Same bits either way; `128` keeps 16-stream decode rounds on the row kernels, up to 7% quicker on a GB10.
 diff --git a/zig/kernels/cuda/flashnext_attn.cu b/zig/kernels/cuda/flashnext_attn.cu
-index 45ddf68fc375c9919d11640712d0cd3a6ffaa37e..78793893e3400f262f286d44f399dea9555bb0a5 100644
+index 45ddf68fc..78793893e 100644
 --- a/zig/kernels/cuda/flashnext_attn.cu
 +++ b/zig/kernels/cuda/flashnext_attn.cu
 @@ -3,6 +3,8 @@
@@ -131,7 +131,7 @@ index 45ddf68fc375c9919d11640712d0cd3a6ffaa37e..78793893e3400f262f286d44f399dea9
 +#include "flashnext_kv8.cuh"
 diff --git a/zig/kernels/cuda/flashnext_kv8.cuh b/zig/kernels/cuda/flashnext_kv8.cuh
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f6d1ae308fa03fb759bceab137421cc24f674c7
+index 000000000..8f6d1ae30
 --- /dev/null
 +++ b/zig/kernels/cuda/flashnext_kv8.cuh
 @@ -0,0 +1,120 @@
@@ -257,7 +257,7 @@ index 0000000000000000000000000000000000000000..8f6d1ae308fa03fb759bceab137421cc
 +}  // namespace fn_attn
 diff --git a/zig/src/core/contract/flashnext_kv8_pending.zig b/zig/src/core/contract/flashnext_kv8_pending.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..277616efaff02badd37adf4df82bdc26475d5c16
+index 000000000..277616efa
 --- /dev/null
 +++ b/zig/src/core/contract/flashnext_kv8_pending.zig
 @@ -0,0 +1,42 @@
@@ -304,7 +304,7 @@ index 0000000000000000000000000000000000000000..277616efaff02badd37adf4df82bdc26
 +    }
 +}
 diff --git a/zig/src/core/contract/registry_joins.zig b/zig/src/core/contract/registry_joins.zig
-index 04dc3bb239d67f28c2e059a5468f1d1b0e139cbb..5492d50fded722564a05547c1e3f574b60cf16fe 100644
+index 04dc3bb23..5492d50fd 100644
 --- a/zig/src/core/contract/registry_joins.zig
 +++ b/zig/src/core/contract/registry_joins.zig
 @@ -238,6 +238,7 @@ pub const landed_cuda = registry.cuda ++ @import("muse_cuda_records.zig").cuda +
@@ -316,7 +316,7 @@ index 04dc3bb239d67f28c2e059a5468f1d1b0e139cbb..5492d50fded722564a05547c1e3f574b
      @import("penalty_sampling_records.zig").records ++
      registry.repetition_sampling.records ++
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index f1a4d718c5388b27660077b58867f78570aa612e..f4b502c3c7534bee9d26534462f79ab969d7863d 100644
+index f1a4d718c..f4b502c3c 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -375,6 +375,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -345,7 +345,7 @@ index f1a4d718c5388b27660077b58867f78570aa612e..f4b502c3c7534bee9d26534462f79ab9
                  }
  
 diff --git a/zig/src/families/flashnext/cuda_batch_cache.zig b/zig/src/families/flashnext/cuda_batch_cache.zig
-index a01bcbaf1d30b2e75776a21bfb3aa94c43f796b4..e0ecec3b8fa4e2ddd2eac14167ae203f364f01f0 100644
+index a01bcbaf1..e0ecec3b8 100644
 --- a/zig/src/families/flashnext/cuda_batch_cache.zig
 +++ b/zig/src/families/flashnext/cuda_batch_cache.zig
 @@ -18,7 +18,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -364,7 +364,7 @@ index a01bcbaf1d30b2e75776a21bfb3aa94c43f796b4..e0ecec3b8fa4e2ddd2eac14167ae203f
          }
  
 diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
-index 79c39f7e7533fbbe3084e5149fa57e32496d5a01..e8402483a53118e4fde0815cd017161300d23304 100644
+index 79c39f7e7..e8402483a 100644
 --- a/zig/src/families/flashnext/cuda_batch_state.zig
 +++ b/zig/src/families/flashnext/cuda_batch_state.zig
 @@ -536,6 +536,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -377,7 +377,7 @@ index 79c39f7e7533fbbe3084e5149fa57e32496d5a01..e8402483a53118e4fde0815cd0171613
  
          pub const scoreStride = sizes.scoreStride;
 diff --git a/zig/src/families/flashnext/cuda_carve.zig b/zig/src/families/flashnext/cuda_carve.zig
-index 954b86ddd17a292bec1188db0b2e89aa598fa046..d8d9ba41c62751cdcece58228753da4ec2afb9a6 100644
+index 954b86ddd..d8d9ba41c 100644
 --- a/zig/src/families/flashnext/cuda_carve.zig
 +++ b/zig/src/families/flashnext/cuda_carve.zig
 @@ -8,8 +8,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -489,7 +489,7 @@ index 954b86ddd17a292bec1188db0b2e89aa598fa046..d8d9ba41c62751cdcece58228753da4e
          };
  
 diff --git a/zig/src/families/flashnext/cuda_disk.zig b/zig/src/families/flashnext/cuda_disk.zig
-index c86b92445d6b1f2b22f8b13a90b64b18e4337e57..7e07c96a7cf4697755c9829ab013cc4ac95b5f5f 100644
+index c86b92445..7e07c96a7 100644
 --- a/zig/src/families/flashnext/cuda_disk.zig
 +++ b/zig/src/families/flashnext/cuda_disk.zig
 @@ -70,6 +70,11 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -505,7 +505,7 @@ index c86b92445d6b1f2b22f8b13a90b64b18e4337e57..7e07c96a7cf4697755c9829ab013cc4a
                  pub fn setWords(st: *State, w: Words) !void {
                      if (w.at != st.at or w.head != @intFromBool(st.head)) return error.KeptWordsDiffer;
 diff --git a/zig/src/families/flashnext/cuda_glue.zig b/zig/src/families/flashnext/cuda_glue.zig
-index 1187b57c59c5a9974d43a4426249ea6481d48dba..0364a397b41febed68704c8656f65bc62ba658e0 100644
+index 1187b57c5..0364a397b 100644
 --- a/zig/src/families/flashnext/cuda_glue.zig
 +++ b/zig/src/families/flashnext/cuda_glue.zig
 @@ -70,6 +70,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -631,7 +631,7 @@ index 1187b57c59c5a9974d43a4426249ea6481d48dba..0364a397b41febed68704c8656f65bc6
  
              pub fn attnMerge(g: *const Glue, s: cuda.Stream, po: u64, pm: u64, pl: u64, pos: u64, out: u64, nk: u64, sparse: u64, rows: usize, h: Heads, qsa: bool) !void {
 diff --git a/zig/src/families/flashnext/cuda_images.zig b/zig/src/families/flashnext/cuda_images.zig
-index 10263457a7ec14e2540d355934419ee8daebcb5b..46924a67ceeacd100f2f83405294f2d359a73b5f 100644
+index 10263457a..46924a67c 100644
 --- a/zig/src/families/flashnext/cuda_images.zig
 +++ b/zig/src/families/flashnext/cuda_images.zig
 @@ -34,7 +34,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -669,7 +669,7 @@ index 10263457a7ec14e2540d355934419ee8daebcb5b..46924a67ceeacd100f2f83405294f2d3
              pub fn explain(err: anyerror) ?[]const u8 {
                  return switch (err) {
 diff --git a/zig/src/families/flashnext/cuda_images_test.zig b/zig/src/families/flashnext/cuda_images_test.zig
-index be9e24a30afff529756dba31242799b22477abc6..d16eff95626c33594bf731fa58e0b8f1294cfb6a 100644
+index be9e24a30..d16eff956 100644
 --- a/zig/src/families/flashnext/cuda_images_test.zig
 +++ b/zig/src/families/flashnext/cuda_images_test.zig
 @@ -40,6 +40,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -690,7 +690,7 @@ index be9e24a30afff529756dba31242799b22477abc6..d16eff95626c33594bf731fa58e0b8f1
              engine.stream = &stream;
 diff --git a/zig/src/families/flashnext/cuda_kv.zig b/zig/src/families/flashnext/cuda_kv.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..52deef7117cc9b65acbde7dafaf628e073cab06e
+index 000000000..52deef711
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_kv.zig
 @@ -0,0 +1,403 @@
@@ -1098,7 +1098,7 @@ index 0000000000000000000000000000000000000000..52deef7117cc9b65acbde7dafaf628e0
 +    };
 +}
 diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
-index 07955387b69f2798f3d283cf7c5badf1a41f0fca..20fe796d85eab9f43292139f9062b02933285886 100644
+index 07955387b..20fe796d8 100644
 --- a/zig/src/families/flashnext/cuda_lanes.zig
 +++ b/zig/src/families/flashnext/cuda_lanes.zig
 @@ -75,7 +75,7 @@ pub fn Namespace(comptime S: flashnext_geom.Shape, comptime Tri: type) type {
@@ -1111,7 +1111,7 @@ index 07955387b69f2798f3d283cf7c5badf1a41f0fca..20fe796d85eab9f43292139f9062b029
          pub const slide = slide_mod.Slide(Tri);
          /// The first file a lesson would rewrite through a link, or null: a teaching copy may hard-link the others.
 diff --git a/zig/src/families/flashnext/cuda_lanes_admission_test.zig b/zig/src/families/flashnext/cuda_lanes_admission_test.zig
-index 56938548e0906f6cfd2f91bd161ab59ae00a6d9a..a131a3930ab00dbc21126d091e52c2466245252a 100644
+index 56938548e..a131a3930 100644
 --- a/zig/src/families/flashnext/cuda_lanes_admission_test.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_admission_test.zig
 @@ -24,6 +24,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1123,7 +1123,7 @@ index 56938548e0906f6cfd2f91bd161ab59ae00a6d9a..a131a3930ab00dbc21126d091e52c246
                      r.engine.driver = &r.driver;
                      r.engine.stream = &r.stream;
 diff --git a/zig/src/families/flashnext/cuda_lanes_explain.zig b/zig/src/families/flashnext/cuda_lanes_explain.zig
-index 32e3795fbeaa49a2c947513f6c323b6df0468fe3..283954b8575fac62fe3f081614e3a0186b520b94 100644
+index 32e3795fb..283954b85 100644
 --- a/zig/src/families/flashnext/cuda_lanes_explain.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_explain.zig
 @@ -19,6 +19,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1135,7 +1135,7 @@ index 32e3795fbeaa49a2c947513f6c323b6df0468fe3..283954b8575fac62fe3f081614e3a018
                  error.VisionWithoutTower => @import("engine_api").visionWords("this Flash Next checkpoint", err),
                  else => null,
 diff --git a/zig/src/families/flashnext/cuda_lanes_load.zig b/zig/src/families/flashnext/cuda_lanes_load.zig
-index 1f5e2cb4ac96042c80acbf3cf659b63b27cae5a4..689a1629b6c01b6a61d2cdebfdc1fcc33602296b 100644
+index 1f5e2cb4a..689a1629b 100644
 --- a/zig/src/families/flashnext/cuda_lanes_load.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_load.zig
 @@ -60,6 +60,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1217,7 +1217,7 @@ index 1f5e2cb4ac96042c80acbf3cf659b63b27cae5a4..689a1629b6c01b6a61d2cdebfdc1fcc3
              return struct {
                  test "a bad TF_FLASHNEXT_CHUNK, _CHUNK_SOLO or TF_FLASHNEXT_LOAD_THREADS is refused at load before the loader takes a stream, a module or a buffer" {
 diff --git a/zig/src/families/flashnext/cuda_lanes_restore_test.zig b/zig/src/families/flashnext/cuda_lanes_restore_test.zig
-index 5588ba77e0799575c5a3ebb5c9735be4e51a7ade..8c7d98a58b3a6e028677a9a7a97feb3282a16308 100644
+index 5588ba77e..8c7d98a58 100644
 --- a/zig/src/families/flashnext/cuda_lanes_restore_test.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_restore_test.zig
 @@ -60,6 +60,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1237,7 +1237,7 @@ index 5588ba77e0799575c5a3ebb5c9735be4e51a7ade..8c7d98a58b3a6e028677a9a7a97feb32
              engine.driver = &driver;
              engine.stream = &stream;
 diff --git a/zig/src/families/flashnext/cuda_lanes_snap.zig b/zig/src/families/flashnext/cuda_lanes_snap.zig
-index 0d7d2b9254a815b1131be2f13b74381d0ec81733..393fc3fc2fdc8d7dd2e5b8cfd9d996511a623ea6 100644
+index 0d7d2b925..393fc3fc2 100644
 --- a/zig/src/families/flashnext/cuda_lanes_snap.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_snap.zig
 @@ -39,7 +39,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1259,7 +1259,7 @@ index 0d7d2b9254a815b1131be2f13b74381d0ec81733..393fc3fc2fdc8d7dd2e5b8cfd9d99651
                  }
  
 diff --git a/zig/src/families/flashnext/cuda_launch.zig b/zig/src/families/flashnext/cuda_launch.zig
-index 3992ae4a9f65d916a99b0119cf09d50fc4909aa5..ae7aa91ad77e372a8bbbf6c3b6d9ab467fa228ce 100644
+index 3992ae4a9..ae7aa91ad 100644
 --- a/zig/src/families/flashnext/cuda_launch.zig
 +++ b/zig/src/families/flashnext/cuda_launch.zig
 @@ -46,6 +46,10 @@ pub const ple = @import("cuda_ple.zig").NS(served);
@@ -1299,7 +1299,7 @@ index 3992ae4a9f65d916a99b0119cf09d50fc4909aa5..ae7aa91ad77e372a8bbbf6c3b6d9ab46
      pub fn pagesOwned(t: Tri) bool {
          return t.glue("_attn_prep") != null and t.glue("_pool") != null and t.glue("_scores") != null and t.glue("_chunks") != null;
 diff --git a/zig/src/families/flashnext/cuda_loop_snap_test.zig b/zig/src/families/flashnext/cuda_loop_snap_test.zig
-index c829a716e58a08896412d7cdbe7ab1c10e680c0f..8e7d20c8737021c2e14b6bce765efff541c5d736 100644
+index c829a716e..8e7d20c87 100644
 --- a/zig/src/families/flashnext/cuda_loop_snap_test.zig
 +++ b/zig/src/families/flashnext/cuda_loop_snap_test.zig
 @@ -199,7 +199,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1312,7 +1312,7 @@ index c829a716e58a08896412d7cdbe7ab1c10e680c0f..8e7d20c8737021c2e14b6bce765efff5
              Host.copies = 0;
              try std.testing.expectError(error.SnapShape, snap.finish(stream, &seq, null, p));
 diff --git a/zig/src/families/flashnext/cuda_media.zig b/zig/src/families/flashnext/cuda_media.zig
-index 5f2e99c73bcf6f71bfe894371135b57e668dd652..cccdf6e9527b06c8a27696670454dc76a131a810 100644
+index 5f2e99c73..cccdf6e95 100644
 --- a/zig/src/families/flashnext/cuda_media.zig
 +++ b/zig/src/families/flashnext/cuda_media.zig
 @@ -15,8 +15,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1355,7 +1355,7 @@ index 5f2e99c73bcf6f71bfe894371135b57e668dd652..cccdf6e9527b06c8a27696670454dc76
              pub fn pooled(v: View, stream: cuda.Stream, ikc: u64, out: u64, pos: u64, w: u64, inv: u64, eps: f32, rows: usize, pg: Pg) !void {
                  var a: cuda.Args = .{};
 diff --git a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
-index a51d11bfc79dbdc083bd2bc708146bbde593eebe..16c01b450bf9d1a7e8c5261d28ec836339554735 100644
+index a51d11bfc..16c01b450 100644
 --- a/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_prefill_test.zig
 @@ -32,6 +32,18 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1378,7 +1378,7 @@ index a51d11bfc79dbdc083bd2bc708146bbde593eebe..16c01b450bf9d1a7e8c5261d28ec8363
                  fill(q, n * 4, 0x11);
                  fill(iq, n * 4, 0x22);
 diff --git a/zig/src/families/flashnext/cuda_paging_batch_test.zig b/zig/src/families/flashnext/cuda_paging_batch_test.zig
-index 843e77e0ab14c378122612e8b37313acc24c1456..94ed1c479c50354bd1321c06652feebda36e05b9 100644
+index 843e77e0a..94ed1c479 100644
 --- a/zig/src/families/flashnext/cuda_paging_batch_test.zig
 +++ b/zig/src/families/flashnext/cuda_paging_batch_test.zig
 @@ -56,6 +56,16 @@ pub fn NS(comptime _: flashnext_geom.Shape) type {
@@ -1399,7 +1399,7 @@ index 843e77e0ab14c378122612e8b37313acc24c1456..94ed1c479c50354bd1321c06652feebd
                  try std.testing.expectEqual(C.expected_pg, pg);
              }
 diff --git a/zig/src/families/flashnext/cuda_paging_snap_test.zig b/zig/src/families/flashnext/cuda_paging_snap_test.zig
-index df3b43b024806776b0f06e49d1bbc5cd30683bdb..4db7ae0b6ba7124273df2109b00cb24bcbcf58f0 100644
+index df3b43b02..4db7ae0b6 100644
 --- a/zig/src/families/flashnext/cuda_paging_snap_test.zig
 +++ b/zig/src/families/flashnext/cuda_paging_snap_test.zig
 @@ -220,7 +220,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1412,7 +1412,7 @@ index df3b43b024806776b0f06e49d1bbc5cd30683bdb..4db7ae0b6ba7124273df2109b00cb24b
                  try snap.finish(stream, &s, null, filled);
                  // both buffers sit at the fake's one address: each copy .rows makes is save's, in save's order
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index db903466f7c7afd1734a4b2cf5b2afce1b5e4074..a3a7f395e88c2fd08e13bfc10f86b0813e896c5a 100644
+index db903466f..a3a7f395e 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -12,6 +12,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1490,7 +1490,7 @@ index db903466f7c7afd1734a4b2cf5b2afce1b5e4074..a3a7f395e88c2fd08e13bfc10f86b081
      };
  }
 diff --git a/zig/src/families/flashnext/cuda_rank_media_test.zig b/zig/src/families/flashnext/cuda_rank_media_test.zig
-index 39de4279e90982c16b96219980b215a63a594156..e5d6da2f8218eaafb1f9940b7e37f558e2c0b917 100644
+index 39de4279e..e5d6da2f8 100644
 --- a/zig/src/families/flashnext/cuda_rank_media_test.zig
 +++ b/zig/src/families/flashnext/cuda_rank_media_test.zig
 @@ -119,6 +119,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1509,8 +1509,20 @@ index 39de4279e90982c16b96219980b215a63a594156..e5d6da2f8218eaafb1f9940b7e37f558
              engine.driver = &d;
              engine.stream = &stream;
              engine.carve = null;
+diff --git a/zig/src/families/flashnext/cuda_rank_resume_test.zig b/zig/src/families/flashnext/cuda_rank_resume_test.zig
+index dc4b5eecf..12925d5da 100644
+--- a/zig/src/families/flashnext/cuda_rank_resume_test.zig
++++ b/zig/src/families/flashnext/cuda_rank_resume_test.zig
+@@ -113,6 +113,7 @@ pub fn NS(comptime S: geom.Shape) type {
+             e.eos = 7;
+             e.round_graph = .{};
+             e.heads = .full;
++            e.kv = .bf16;
+             e.loop = null;
+             e.carve = null;
+             e.image_factory = v;
 diff --git a/zig/src/families/flashnext/cuda_seq_bytes.zig b/zig/src/families/flashnext/cuda_seq_bytes.zig
-index d9f75be46df642b634a3b4986b6f17fbe61f1540..3939bcc9316b63411dea871409591a46f9d48cba 100644
+index d9f75be46..3939bcc93 100644
 --- a/zig/src/families/flashnext/cuda_seq_bytes.zig
 +++ b/zig/src/families/flashnext/cuda_seq_bytes.zig
 @@ -12,6 +12,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1552,7 +1564,7 @@ index d9f75be46df642b634a3b4986b6f17fbe61f1540..3939bcc9316b63411dea871409591a46
      };
  }
 diff --git a/zig/src/families/flashnext/cuda_seq_parts.zig b/zig/src/families/flashnext/cuda_seq_parts.zig
-index 82e0fea9b7dbca6d1d1b294b44817ed984bd58e7..64e9658300387403c7acfeb0dfef94b0f88daf86 100644
+index 82e0fea9b..64e965830 100644
 --- a/zig/src/families/flashnext/cuda_seq_parts.zig
 +++ b/zig/src/families/flashnext/cuda_seq_parts.zig
 @@ -134,8 +134,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1567,35 +1579,62 @@ index 82e0fea9b7dbca6d1d1b294b44817ed984bd58e7..64e9658300387403c7acfeb0dfef94b0
              seq.pooled = try prompt.zeros(e.gpa, e.driver, e.stream.*, attn_n, sizes.pooledBytes(cap), seq.carved.of(.pooled));
              return seq;
 diff --git a/zig/src/families/flashnext/cuda_seq_parts_test.zig b/zig/src/families/flashnext/cuda_seq_parts_test.zig
-index 8554d1e41e3d054c9b9ca21934f5a331d5e5f4c6..8c1b3ef9e84030edabcdf848a3eb42108ed32c5f 100644
+index 8554d1e41..490a9fc9a 100644
 --- a/zig/src/families/flashnext/cuda_seq_parts_test.zig
 +++ b/zig/src/families/flashnext/cuda_seq_parts_test.zig
-@@ -82,6 +82,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+@@ -82,6 +82,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
              engine.round_graph = .{};
              engine.graphs = .{};
              engine.heads = .full;
++            engine.kv = .bf16;
 +            engine.kv = .bf16;
              engine.carve = null;
  
              // A whole free carveout of 256 MiB, the load plan fitted to this engine's window (cuda_lanes_load's shape).
-@@ -136,6 +137,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+@@ -136,6 +138,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.round_graph = .{};
+             engine.graphs = .{};
+             engine.heads = .full;
++            engine.kv = .bf16;
++            engine.kv = .bf16;
+             engine.carve = null;
+ 
+             var block = try cuda.DeviceBuffer.alloc(&d, seq_parts.seqPartsBytes(engine.heads));
+@@ -185,6 +189,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.round_graph = .{};
+             engine.graphs = .{};
+             engine.heads = .full;
++            engine.kv = .bf16;
++            engine.kv = .bf16;
+             const room = carve_mod.planeBytes(.key, 2048, .full) + carve_mod.planeBytes(.value, 2048, .full);
+             const host = try a.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), room);
+             defer a.free(host);
+@@ -397,6 +403,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
              engine.round_graph = .{};
              engine.graphs = .{};
              engine.heads = .full;
 +            engine.kv = .bf16;
              engine.carve = null;
  
-             var block = try cuda.DeviceBuffer.alloc(&d, seq_parts.seqPartsBytes(engine.heads));
-@@ -185,6 +187,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var parts: Parts = .{ .on = true };
+@@ -469,6 +476,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
              engine.round_graph = .{};
              engine.graphs = .{};
              engine.heads = .full;
 +            engine.kv = .bf16;
-             const room = carve_mod.planeBytes(.key, 2048, .full) + carve_mod.planeBytes(.value, 2048, .full);
-             const host = try a.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), room);
-             defer a.free(host);
+             engine.carve = null;
+ 
+             var parts: Parts = .{ .on = true };
+@@ -560,6 +568,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.round_graph = .{};
+             engine.graphs = .{};
+             engine.heads = .full;
++            engine.kv = .bf16;
+             engine.carve = null;
+ 
+             const block: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0x1000_0000, .len = seq_parts.seqPartsBytes(.full), .borrowed = true };
 diff --git a/zig/src/families/flashnext/cuda_sequence_completion_test.zig b/zig/src/families/flashnext/cuda_sequence_completion_test.zig
-index 80e11cb89fbcff7ba3e561ae94281a956f5dd729..780aeffd2f0f8c7b1b71240b3f9b3081750771c8 100644
+index 80e11cb89..780aeffd2 100644
 --- a/zig/src/families/flashnext/cuda_sequence_completion_test.zig
 +++ b/zig/src/families/flashnext/cuda_sequence_completion_test.zig
 @@ -103,6 +103,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1631,7 +1670,7 @@ index 80e11cb89fbcff7ba3e561ae94281a956f5dd729..780aeffd2f0f8c7b1b71240b3f9b3081
                  var seq = try e.newSeq(8);
                  defer seq.deinit(t.allocator);
 diff --git a/zig/src/families/flashnext/cuda_share_test.zig b/zig/src/families/flashnext/cuda_share_test.zig
-index f612f905f342e52828acbe4560cc454aba9c599d..6c63d1188157e55bbbd55d5557ec0f74afe099e1 100644
+index f612f905f..6c63d1188 100644
 --- a/zig/src/families/flashnext/cuda_share_test.zig
 +++ b/zig/src/families/flashnext/cuda_share_test.zig
 @@ -27,6 +27,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1643,7 +1682,7 @@ index f612f905f342e52828acbe4560cc454aba9c599d..6c63d1188157e55bbbd55d5557ec0f74
          }
  
 diff --git a/zig/src/families/flashnext/cuda_snap.zig b/zig/src/families/flashnext/cuda_snap.zig
-index 86b89fd8e6a7f08358b272d6ddfc710f06467c7a..46494cd0cf1bdc1b799a33b2eb0298ef056e1206 100644
+index 86b89fd8e..46494cd0c 100644
 --- a/zig/src/families/flashnext/cuda_snap.zig
 +++ b/zig/src/families/flashnext/cuda_snap.zig
 @@ -12,6 +12,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -1850,7 +1889,7 @@ index 86b89fd8e6a7f08358b272d6ddfc710f06467c7a..46494cd0cf1bdc1b799a33b2eb0298ef
              _ = @import("cuda_paging_snap_test.zig").NS(S);
              _ = @import("cuda_penalties.zig").NS(S);
 diff --git a/zig/src/native/cuda.zig b/zig/src/native/cuda.zig
-index 11837f79bbca4d30899ff20afe35c6ce8b854b5a..92dd97a9df2d5f5463bfaf098d22e2f5baaae196 100644
+index 11837f79b..92dd97a9d 100644
 --- a/zig/src/native/cuda.zig
 +++ b/zig/src/native/cuda.zig
 @@ -538,6 +538,7 @@ test "Flash Next takes --vision at family admission" {
@@ -1863,7 +1902,7 @@ index 11837f79bbca4d30899ff20afe35c6ce8b854b5a..92dd97a9df2d5f5463bfaf098d22e2f5
      _ = @import("cuda_ceiling_test.zig");
 diff --git a/zig/src/native/cuda_flashnext_kv8_test.zig b/zig/src/native/cuda_flashnext_kv8_test.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..65c02a86092b2bd737de0bfdceda7bc6e6086815
+index 000000000..65c02a860
 --- /dev/null
 +++ b/zig/src/native/cuda_flashnext_kv8_test.zig
 @@ -0,0 +1,81 @@
@@ -1949,7 +1988,7 @@ index 0000000000000000000000000000000000000000..65c02a86092b2bd737de0bfdceda7bc6
 +    try std.testing.expect(kept_f8 * 10 >= kept_bf * 15);
 +}
 diff --git a/zig/src/native/cuda_kept.zig b/zig/src/native/cuda_kept.zig
-index c6e18262fa1be651c1530f769ab9ab8605089bcc..a2bb3a939406ae2fb7e69dd1e69cc2a677250083 100644
+index c6e18262f..a2bb3a939 100644
 --- a/zig/src/native/cuda_kept.zig
 +++ b/zig/src/native/cuda_kept.zig
 @@ -70,6 +70,8 @@ pub fn Kept(comptime V: type) type {
@@ -1963,7 +2002,7 @@ index c6e18262fa1be651c1530f769ab9ab8605089bcc..a2bb3a939406ae2fb7e69dd1e69cc2a6
              // a later range's failure leaves earlier copies queued on `host`, which its caller then frees or reuses
 diff --git a/zig/tests/cuda/flashnext_kv8_tests.zig b/zig/tests/cuda/flashnext_kv8_tests.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5fcdc65a920e669c8414b1b373188675ea485f5
+index 000000000..f5fcdc65a
 --- /dev/null
 +++ b/zig/tests/cuda/flashnext_kv8_tests.zig
 @@ -0,0 +1,191 @@
@@ -2159,7 +2198,7 @@ index 0000000000000000000000000000000000000000..f5fcdc65a920e669c8414b1b37318867
 +    check.pass("flashnext-kv8: the quantizing write equals the format's model byte for byte; the widening reads equal the bf16 kernels on the dequantized rows, dense and sparse, chunked and fused", .{});
 +}
 diff --git a/zig/tests/cuda/main.zig b/zig/tests/cuda/main.zig
-index 6eec18a576574991c27756a4adcdde95aba024cd..853dd8c7f3f6d63956cbb829e607ff791407221b 100644
+index 6eec18a57..853dd8c7f 100644
 --- a/zig/tests/cuda/main.zig
 +++ b/zig/tests/cuda/main.zig
 @@ -100,6 +100,7 @@ const lane_half_tests = @import("lane_half_tests.zig");
@@ -2179,7 +2218,7 @@ index 6eec18a576574991c27756a4adcdde95aba024cd..853dd8c7f3f6d63956cbb829e607ff79
          if (rest.len > 1) return error.GdnHeadsArguments;
          const heads = @import("flashnext_gdn_heads_tests.zig");
 diff --git a/zig/tests/cuda/main_usage.zig b/zig/tests/cuda/main_usage.zig
-index d3c85e732e9daed31da4ac7ebd2582e030615379..7b2b71a588f70b370752a405eda1c44b65d1d7b0 100644
+index d3c85e732..7b2b71a58 100644
 --- a/zig/tests/cuda/main_usage.zig
 +++ b/zig/tests/cuda/main_usage.zig
 @@ -42,6 +42,7 @@ pub const usage =

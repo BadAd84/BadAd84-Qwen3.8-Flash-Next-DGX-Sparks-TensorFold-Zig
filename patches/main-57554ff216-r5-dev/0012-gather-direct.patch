@@ -1,5 +1,5 @@
 diff --git a/zig/src/core/direct_io.zig b/zig/src/core/direct_io.zig
-index f173ba03243472c417873d275d79c1034b25c620..d99cd4197f524dedb43bcc8b48b65f2f30745cb4 100644
+index f173ba032..397427e28 100644
 --- a/zig/src/core/direct_io.zig
 +++ b/zig/src/core/direct_io.zig
 @@ -56,6 +56,13 @@ pub const File = struct {
@@ -10,14 +10,14 @@ index f173ba03243472c417873d275d79c1034b25c620..d99cd4197f524dedb43bcc8b48b65f2f
 +    pub fn openBuffered(path: [:0]const u8) !File {
 +        const fd = platform.c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
 +        if (fd < 0) return error.FileNotFound;
-+        return .{ .fd = fd, .direct = false };
++        return .{ .fd = fd, .direct = false, .nocache = false };
 +    }
 +
      /// `len` bytes at `offset`, read as their aligned span into `buf`; the result is the requested bytes within it.
      pub fn read(f: File, buf: Buffer, offset: u64, len: usize) ![]u8 {
          var ignored: u8 = 0;
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index 635114dd2f915e37c9dd5e711dbd99e1d34e2414..acbc54181fde61478f24d437f13a7118aeaf7e1a 100644
+index 635114dd2..acbc54181 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -6,6 +6,11 @@ pub fn gatherRead() sys.environment.Error!bool {
@@ -33,7 +33,7 @@ index 635114dd2f915e37c9dd5e711dbd99e1d34e2414..acbc54181fde61478f24d437f13a7118
  pub fn gatherThreads() sys.environment.Error!usize {
      return sys.environment.read(usize, "TF_FLASHNEXT_GATHER_THREADS", 128);
 diff --git a/zig/src/families/flashnext/cuda_ple_cache.zig b/zig/src/families/flashnext/cuda_ple_cache.zig
-index 80cbe95509565d47c722704356910436686f0396..c8c2d611946e63679c1d04b6589107e941c76aea 100644
+index 80cbe9550..c8c2d6119 100644
 --- a/zig/src/families/flashnext/cuda_ple_cache.zig
 +++ b/zig/src/families/flashnext/cuda_ple_cache.zig
 @@ -93,8 +93,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -48,7 +48,7 @@ index 80cbe95509565d47c722704356910436686f0396..c8c2d611946e63679c1d04b6589107e9
                  }
                  const own_shards = try gpa.dupe(Shard, shards);
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 05f2adda20bf3d5ecc6df23b2f7f6a823003f0cb..3a90b43300243292a88861c6cdd12b123d43f756 100644
+index 701ed40dc..c7cb29131 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -142,6 +142,7 @@ const stock_rules = [_]Rule{
@@ -60,10 +60,10 @@ index 05f2adda20bf3d5ecc6df23b2f7f6a823003f0cb..3a90b43300243292a88861c6cdd12b12
      .{ .name = "TF_FLASHNEXT_GATHER_CACHE_MIB", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size MiB count of row-cache address space (0 rounds up to two slots)" },
      .{ .name = "TF_FLASHNEXT_DRAFT_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index cf492f57ce74ac7728a2ac69928d864f1e57c6f7..3977aa7683fe4379f93688099f3cf3d9d745eb1b 100644
+index 80392b73b..ae0708dc0 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -618,6 +618,8 @@ pub const valid = [_]Case{
+@@ -628,6 +628,8 @@ pub const valid = [_]Case{
      .{ .name = "TF_FLASHNEXT_ROUND_MS", .raw = " 60, 61.5 ,63", .n = 0 },
      .{ .name = "TF_FLASHNEXT_DRAFT_ROW_MS", .raw = "1.5", .n = 4609434218613702656 },
      .{ .name = "TF_FLASHNEXT_DRAFT_ROW_MS", .raw = "0", .n = 0 },

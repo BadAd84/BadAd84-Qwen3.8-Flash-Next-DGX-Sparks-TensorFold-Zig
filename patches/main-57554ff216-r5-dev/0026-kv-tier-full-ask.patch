@@ -1,5 +1,5 @@
 diff --git a/zig/src/core/kv_pool.zig b/zig/src/core/kv_pool.zig
-index e9ffaa7479ac3efce5a9268775109d8166953c1c..8a1c61d1a6cea2ae2bd4102d7cf917c4cb7e7914 100644
+index e9ffaa747..8a1c61d1a 100644
 --- a/zig/src/core/kv_pool.zig
 +++ b/zig/src/core/kv_pool.zig
 @@ -95,7 +95,7 @@ pub const Budget = struct {
@@ -27,7 +27,7 @@ index e9ffaa7479ac3efce5a9268775109d8166953c1c..8a1c61d1a6cea2ae2bd4102d7cf917c4
  
  /// The pool as room - engine - (lanes - 1) x fixed - snaps x snap_bytes - copied, a page a stream beside it at least.
 diff --git a/zig/src/core/kv_pool_test.zig b/zig/src/core/kv_pool_test.zig
-index 56b1401fb899618b5d461785e8a1ea981bea11b1..2fe0fe18120bfedb99ce01dd06d8c00088aaeaf3 100644
+index 56b1401fb..2fe0fe181 100644
 --- a/zig/src/core/kv_pool_test.zig
 +++ b/zig/src/core/kv_pool_test.zig
 @@ -70,6 +70,26 @@ test "a family without snapshot slots (snap_bytes 0) keeps its whole cache as co
@@ -58,7 +58,7 @@ index 56b1401fb899618b5d461785e8a1ea981bea11b1..2fe0fe18120bfedb99ce01dd06d8c000
      const g: u64 = 1 << 30;
      // GLM-5.3-Flash on CUDA at TP=3, a 1M window and a verify window; the engine's own fixed part is in the model
 diff --git a/zig/src/native/cuda_cache_capacity_test.zig b/zig/src/native/cuda_cache_capacity_test.zig
-index 37358f1f5ff16e6d7bbacf03f9550818ccc5a960..8cdbc9152ecef3f3b2829acbdd743604e4f5ac9c 100644
+index 37358f1f5..8cdbc9152 100644
 --- a/zig/src/native/cuda_cache_capacity_test.zig
 +++ b/zig/src/native/cuda_cache_capacity_test.zig
 @@ -86,3 +86,29 @@ test "CUDA cache default leaves no copies when unpaged windows use all room" {
@@ -92,7 +92,7 @@ index 37358f1f5ff16e6d7bbacf03f9550818ccc5a960..8cdbc9152ecef3f3b2829acbdd743604
 +    try t.expectEqual(@as(u64, (6 << 30) - 8 * 115_642_368), named8.copied);
 +}
 diff --git a/zig/src/native/cuda_kv_pool.zig b/zig/src/native/cuda_kv_pool.zig
-index 592295a4ad98986069166be3fa0848c15ea69c8d..ec27178da1f1bd2dd07d1e078553ee355d2c57d1 100644
+index 592295a4a..ec27178da 100644
 --- a/zig/src/native/cuda_kv_pool.zig
 +++ b/zig/src/native/cuda_kv_pool.zig
 @@ -165,7 +165,7 @@ fn fits(comptime F: type, loaded: anytype, o: api.Open, room: u64, window: u64,

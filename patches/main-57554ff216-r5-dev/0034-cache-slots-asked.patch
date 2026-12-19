@@ -1,5 +1,5 @@
 diff --git a/zig/src/native/cuda_cache_capacity_test.zig b/zig/src/native/cuda_cache_capacity_test.zig
-index 8cdbc9152ecef3f3b2829acbdd743604e4f5ac9c..1e2f51af76752d5a6613cba29c5e51f276bc0d94 100644
+index 8cdbc9152..1e2f51af7 100644
 --- a/zig/src/native/cuda_cache_capacity_test.zig
 +++ b/zig/src/native/cuda_cache_capacity_test.zig
 @@ -107,8 +107,9 @@ test "CUDA cache default: a family without snapshot slots budgets its whole ask,

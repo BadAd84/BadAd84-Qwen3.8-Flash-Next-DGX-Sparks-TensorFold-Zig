@@ -1,5 +1,5 @@
 diff --git a/zig/src/core/lanes/allocate.zig b/zig/src/core/lanes/allocate.zig
-index 48e27e26c0fa9a0dc01df03cfd4a180071d94f43..f397c827c8a09209588ea870c9e8b5fbc0199098 100644
+index 48e27e26c..f397c827c 100644
 --- a/zig/src/core/lanes/allocate.zig
 +++ b/zig/src/core/lanes/allocate.zig
 @@ -28,6 +28,9 @@ pub const HeadCost = struct {
@@ -86,7 +86,7 @@ index 48e27e26c0fa9a0dc01df03cfd4a180071d94f43..f397c827c8a09209588ea870c9e8b5fb
      const gpa = std.testing.allocator;
      var t = try extendCosts(gpa, &.{ .{ .width = 4, .ms = 8.0 }, .{ .width = 2, .ms = 4.0 } }, 6);
 diff --git a/zig/src/core/lanes/config.zig b/zig/src/core/lanes/config.zig
-index 574c813d7d433e83c834a306394c78a965fbbd3f..0d2947908b0a6a40927791b58bc7586a56e40693 100644
+index b91982160..96bd74b55 100644
 --- a/zig/src/core/lanes/config.zig
 +++ b/zig/src/core/lanes/config.zig
 @@ -58,6 +58,7 @@ pub const Model = struct {
@@ -97,7 +97,7 @@ index 574c813d7d433e83c834a306394c78a965fbbd3f..0d2947908b0a6a40927791b58bc7586a
      streams_exact: bool = true, // shared forwards keep each stream's bits
      plain_share: bool = false, // width-one streams may share a forward without a wider per-stream window
      hidden_rows: bool = false, // the backend runs several streams' windows in one forward
-@@ -254,6 +255,7 @@ pub const Config = struct {
+@@ -263,6 +264,7 @@ pub const Config = struct {
                  .adaptive_depth = adaptive_depth,
                  .depth_rate = if (m.depth_rate > 0) m.depth_rate else (Constants{}).depth_rate,
                  .learn_rows = m.learn_row_costs,
@@ -106,7 +106,7 @@ index 574c813d7d433e83c834a306394c78a965fbbd3f..0d2947908b0a6a40927791b58bc7586a
                  .grant_slack = if (m.draft_slack > 0) m.draft_slack else (Constants{}).grant_slack,
                  .short_slack = if (m.draft_slack > 0) m.draft_slack else (Constants{}).short_slack,
 diff --git a/zig/src/core/lanes/depth.zig b/zig/src/core/lanes/depth.zig
-index 3897019728246a8ec7eae22e6915d68ec8a9c20a..4d2cd793f50175924356e4c822eeffa3d639249a 100644
+index 389701972..4d2cd793f 100644
 --- a/zig/src/core/lanes/depth.zig
 +++ b/zig/src/core/lanes/depth.zig
 @@ -562,13 +562,22 @@ pub const Rule = struct {
@@ -134,7 +134,7 @@ index 3897019728246a8ec7eae22e6915d68ec8a9c20a..4d2cd793f50175924356e4c822eeffa3
          // rows the table underprices are no fixed cost: called fixed, they would make the next draft look cheaper
          const row_ms = r.row_cost.extraMsAt(streams, bucket, sampled);
 diff --git a/zig/src/core/lanes/depth_constants.zig b/zig/src/core/lanes/depth_constants.zig
-index 2a2937388b63a7d60672477e9fa6322a7a81f58a..e5cef0b7bde63c85b20b118a1456d2b42b922cb8 100644
+index 2a2937388..e5cef0b7b 100644
 --- a/zig/src/core/lanes/depth_constants.zig
 +++ b/zig/src/core/lanes/depth_constants.zig
 @@ -6,6 +6,7 @@ pub const Constants = struct {
@@ -147,7 +147,7 @@ index 2a2937388b63a7d60672477e9fa6322a7a81f58a..e5cef0b7bde63c85b20b118a1456d2b4
      plain_margin: f64 = 1.05, // a drafted depth must beat plain rounds' tokens a ms by this much
 diff --git a/zig/src/core/lanes/depth_rounds_test.zig b/zig/src/core/lanes/depth_rounds_test.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b018dda4b104976e5b15cd25edd2a7985c6584e
+index 000000000..1b018dda4
 --- /dev/null
 +++ b/zig/src/core/lanes/depth_rounds_test.zig
 @@ -0,0 +1,84 @@
@@ -237,7 +237,7 @@ index 0000000000000000000000000000000000000000..1b018dda4b104976e5b15cd25edd2a79
 +}
 diff --git a/zig/src/core/lanes/draft_row_test.zig b/zig/src/core/lanes/draft_row_test.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..4159fc00449561519a81213150badc167653badd
+index 000000000..4159fc004
 --- /dev/null
 +++ b/zig/src/core/lanes/draft_row_test.zig
 @@ -0,0 +1,58 @@
@@ -300,7 +300,7 @@ index 0000000000000000000000000000000000000000..4159fc00449561519a81213150badc16
 +    try t.expect(dear_total <= rows_total);
 +}
 diff --git a/zig/src/core/lanes/lanes.zig b/zig/src/core/lanes/lanes.zig
-index 28868dda0d2c0581f7d4889e4ccc56e731d3f473..bdf5930dbe0cff4c532f450e1b2a8ce23ebb5eb3 100644
+index 28868dda0..bdf5930db 100644
 --- a/zig/src/core/lanes/lanes.zig
 +++ b/zig/src/core/lanes/lanes.zig
 @@ -139,6 +139,8 @@ test {
@@ -313,10 +313,10 @@ index 28868dda0d2c0581f7d4889e4ccc56e731d3f473..bdf5930dbe0cff4c532f450e1b2a8ce2
      _ = @import("lone_costs_test.zig");
      _ = @import("depth_floor_test.zig");
 diff --git a/zig/src/core/lanes/windows.zig b/zig/src/core/lanes/windows.zig
-index 62894e87ff91447dc1b0ddf3a93c6eb8d6465165..1b32d0199e71f5111ebc6725c18a3bc6253fb647 100644
+index b5d7c5503..3f42d46a1 100644
 --- a/zig/src/core/lanes/windows.zig
 +++ b/zig/src/core/lanes/windows.zig
-@@ -269,9 +269,9 @@ fn sharedCounts(e: *Engine, a: std.mem.Allocator, plans: []Plan, fixed: []const
+@@ -270,9 +270,9 @@ fn sharedCounts(e: *Engine, a: std.mem.Allocator, plans: []Plan, fixed: []const
      const paired = if (explicit) null else e.rule.verifyPriceAt(plans.len, bucket, sampled);
      const token_rate = if (e.cfg.priced_windows and plans.len == 1 and plans[0].kind == .head and plans[0].parents == null) @import("window_price.zig").tokenRate(e, plans[0].stream, costs) else null;
      const counts = if (paired) |p|
@@ -329,7 +329,7 @@ index 62894e87ff91447dc1b0ddf3a93c6eb8d6465165..1b32d0199e71f5111ebc6725c18a3bc6
      return counts;
  }
 diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
-index 1cc8ca4e973e8b3c530206e2077a25ce25cb8b04..71ce5895596e75984d4cb87706eeb1b9b285de32 100644
+index 1cc8ca4e9..71ce58955 100644
 --- a/zig/src/families/flashnext/cuda_lanes.zig
 +++ b/zig/src/families/flashnext/cuda_lanes.zig
 @@ -20,6 +20,7 @@ pub fn Namespace(comptime S: flashnext_geom.Shape, comptime Tri: type) type {
@@ -355,7 +355,7 @@ index 1cc8ca4e973e8b3c530206e2077a25ce25cb8b04..71ce5895596e75984d4cb87706eeb1b9
              fn take(self: *Cuda, token: u32) u64 {
 diff --git a/zig/src/families/flashnext/cuda_round_costs.zig b/zig/src/families/flashnext/cuda_round_costs.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..af3403f2b96b2959fc4a5a1f2fd88ef54f8a6551
+index 000000000..af3403f2b
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_round_costs.zig
 @@ -0,0 +1,84 @@
@@ -444,7 +444,7 @@ index 0000000000000000000000000000000000000000..af3403f2b96b2959fc4a5a1f2fd88ef5
 +    try std.testing.expectEqual(@as(f64, 0), draftRowMs()); // a split of a table that is not there
 +}
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a823003f0cb 100644
+index a136d506f..701ed40dc 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -5,7 +5,7 @@ const sys = @import("sys.zig");
@@ -465,7 +465,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a82
      .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
      .{ .name = "TF_DENSE_DECODE_GRAPH", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 enables decode step CUDA graphs in cuda_dense; default 1)" },
      .{ .name = "TF_QWEN35_CUDA_NVFP4_PREFILL_V2", .scope = .cuda, .kind = .flag, .blank_default = false, .forms = "0 or 1 (default 0; experimental dense sm_121 NVFP4 prompt tile)" },
-@@ -423,6 +425,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
+@@ -428,6 +430,10 @@ pub fn parse(name: []const u8, raw: ?[]const u8) Error!?u64 {
          if (ch < 0x20 or ch == 0x7f) break true;
      } else false) error.InvalidEnvironment else 0;
      if (r.kind == .peers or r.kind == .layout) return try words.listed(r.kind, text);
@@ -476,7 +476,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a82
      // a real travels as its f64 bits and a range as lo above hi; `value` and `range` decode them
      if (isReal(r.kind)) return @bitCast(try real(r, text));
      if (r.kind == .range) {
-@@ -504,7 +510,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
+@@ -509,7 +515,7 @@ pub fn check(name: [:0]const u8, raw: ?[]const u8) Error!void {
  
  /// One setting in its reader's type: a switch as bool, a real as a float, any other kind as its whole number.
  pub fn value(comptime T: type, name: [:0]const u8, raw: ?[]const u8, default: T) Error!T {
@@ -485,7 +485,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a82
      return decode(T, (try checked(name, raw)) orelse return default);
  }
  
-@@ -555,6 +561,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
+@@ -560,6 +566,13 @@ pub fn list(name: [:0]const u8) Error!?[:0]const u8 {
      return raw;
  }
  
@@ -500,7 +500,7 @@ index 33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe..05f2adda20bf3d5ecc6df23b2f7f6a82
  pub fn checkScope(scope: Scope, environment: anytype) Error!void {
      for (rules) |r| if (r.matches(scope) and !masked(r, environment)) {
 diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
-index 63e614827cad4e13d8b34c616562b356b198e313..cbeb44330774a7d297a37994e68b9eda7ac18bdc 100644
+index 63e614827..cbeb44330 100644
 --- a/zig/src/platform/environment_test.zig
 +++ b/zig/src/platform/environment_test.zig
 @@ -19,7 +19,7 @@ test "environment: every strict reader refuses bad text before opening a model,
@@ -513,10 +513,10 @@ index 63e614827cad4e13d8b34c616562b356b198e313..cbeb44330774a7d297a37994e68b9eda
              try t.expectError(error.InvalidEnvironment, e.parse(r.name, raw));
              const why = (try e.refusal(a, Env{ .name = r.name, .raw = raw }, all)).?;
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index 2741e228380a5109e151313d7f38b57625083f0b..cf492f57ce74ac7728a2ac69928d864f1e57c6f7 100644
+index dc1adafff..80392b73b 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -614,6 +614,10 @@ pub const valid = [_]Case{
+@@ -624,6 +624,10 @@ pub const valid = [_]Case{
      .{ .name = "TF_FLASHNEXT_PROMPT_SHARED_DIRECT", .raw = "1", .n = 1 },
      .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "1024", .n = 1024 },
      .{ .name = "TF_FLASHNEXT_HEAD_PIECE", .raw = "0", .n = 0 },

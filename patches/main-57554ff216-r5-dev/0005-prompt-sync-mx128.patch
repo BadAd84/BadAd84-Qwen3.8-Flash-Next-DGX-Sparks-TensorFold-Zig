@@ -1,5 +1,5 @@
 diff --git a/zig/kernels/cuda/qmmf.cu b/zig/kernels/cuda/qmmf.cu
-index 4bd9f67d24b461bac49056d3468da453b72f05e9..929a4240ead0208a24b5bed5f656c2253848142d 100644
+index 4bd9f67d2..929a4240e 100644
 --- a/zig/kernels/cuda/qmmf.cu
 +++ b/zig/kernels/cuda/qmmf.cu
 @@ -441,8 +441,145 @@ TF_QMMF_GROUP_ENTRY(tf_qmmf_group_bf16_quarter_c, BF16, 16, true, 2)
@@ -149,7 +149,7 @@ index 4bd9f67d24b461bac49056d3468da453b72f05e9..929a4240ead0208a24b5bed5f656c225
  // tf-cuda-test native-fp: e2m1_pairs == fp4pair on all words, codes x e4m3 scales; out: misses, first, checks
  extern "C" __global__ void tf_qmmf_native_fp4_check(unsigned long long* __restrict__ out) {
 diff --git a/zig/src/cuda/qmmf.zig b/zig/src/cuda/qmmf.zig
-index ab691a7fea65dba5c1c8d8bee14893a93f377299..4d1f135ac1fbd13478a5fa3197e860be790af9bd 100644
+index ab691a7fe..4d1f135ac 100644
 --- a/zig/src/cuda/qmmf.zig
 +++ b/zig/src/cuda/qmmf.zig
 @@ -144,9 +144,13 @@ pub const reduce_symbols = [_][:0]const u8{
@@ -217,7 +217,7 @@ index ab691a7fea65dba5c1c8d8bee14893a93f377299..4d1f135ac1fbd13478a5fa3197e860be
  
      /// The actual prompt selection: loaded tiles, the pinned slice plan, and blocks over half the SMs.
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 439526f902c39faf01284ebf3a7bb69f626bb4e1..a372654841f8dc11228fcd6bd523f6855feb9697 100644
+index 439526f90..a37265484 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -134,7 +134,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -230,7 +230,7 @@ index 439526f902c39faf01284ebf3a7bb69f626bb4e1..a372654841f8dc11228fcd6bd523f685
                  pub fn sumSlices(self: *Self, part: u64, out: u64, bf16: bool, n: usize, sk: usize) !void {
                      return ops.sumSlices(self.k, self.stream, part, out, bf16, n, sk);
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index eb50914aeabfac5e4aca4d222806259d7c6f29ca..6c69b053791f3bb9ae1808c9b4eeb2f6d9583ae1 100644
+index eb50914ae..6c69b0537 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -1,5 +1,4 @@
@@ -255,7 +255,7 @@ index eb50914aeabfac5e4aca4d222806259d7c6f29ca..6c69b053791f3bb9ae1808c9b4eeb2f6
 +    return sys.environment.read(usize, "TF_FLASHNEXT_PROMPT_MX128", 0);
 +}
 diff --git a/zig/src/families/flashnext/cuda_prompt.zig b/zig/src/families/flashnext/cuda_prompt.zig
-index 369b850de8cf65b8b8d84e06d418f045622d3276..3d3eb5e99d630d5f5a96d4fd2674a34afd52d1e3 100644
+index 369b850de..3d3eb5e99 100644
 --- a/zig/src/families/flashnext/cuda_prompt.zig
 +++ b/zig/src/families/flashnext/cuda_prompt.zig
 @@ -15,6 +15,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -286,7 +286,7 @@ index 369b850de8cf65b8b8d84e06d418f045622d3276..3d3eb5e99d630d5f5a96d4fd2674a34a
              }
              /// A stream's window in a shared pass and the pass over several (cuda_prompt_windows.zig).
 diff --git a/zig/src/families/flashnext/cuda_tiles.zig b/zig/src/families/flashnext/cuda_tiles.zig
-index dd2cc74e385a0ce0c5fa2f98a5ec05dd57974e84..b8426d26fa3fa6f255c764f82e6e406a05011b77 100644
+index dd2cc74e3..b8426d26f 100644
 --- a/zig/src/families/flashnext/cuda_tiles.zig
 +++ b/zig/src/families/flashnext/cuda_tiles.zig
 @@ -45,15 +45,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -310,7 +310,7 @@ index dd2cc74e385a0ce0c5fa2f98a5ec05dd57974e84..b8426d26fa3fa6f255c764f82e6e406a
                  // a captured writeback has no +0 variant: the old zero slice's clear, and its two slices summed
                  const bytes = m * w.n * 4;
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 2521a897537d8748fda5a0cd4b392d8c2d9f8710..8d8434afdcf79e6967891f13ab5ce9f62d97e564 100644
+index 843d54651..de77bf94b 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -146,6 +146,8 @@ const stock_rules = [_]Rule{
@@ -323,13 +323,13 @@ index 2521a897537d8748fda5a0cd4b392d8c2d9f8710..8d8434afdcf79e6967891f13ab5ce9f6
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
      .{ .name = "TF_QWEN_KEEP_LATE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0)" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index 89e0a40d7b69b38a42dfa3dceb2be374d6471a12..c58bdf674c4f752b68d41f34e6925ae1f01ef2d7 100644
+index 81c4aa211..b37178df6 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -605,6 +605,11 @@ pub const valid = [_]Case{
-     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "0", .n = 0 },
-     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "4", .n = 4 },
-     .{ .name = "TF_IMPRINT_MIN_TURNS", .raw = "4294967295", .n = std.math.maxInt(u32) },
+@@ -615,6 +615,11 @@ pub const valid = [_]Case{
+     .{ .name = "TENSORFOLD_COPY_RESYNC", .raw = "1", .n = 1 },
+     .{ .name = "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", .raw = "0", .n = 0 },
+     .{ .name = "TENSORFOLD_COPY_RESYNC_PROMPT_ONLY", .raw = "1", .n = 1 },
 +    .{ .name = "TF_FLASHNEXT_GATHER_EARLY", .raw = "0", .n = 0 },
 +    .{ .name = "TF_FLASHNEXT_GATHER_EARLY", .raw = "1", .n = 1 },
 +    .{ .name = "TF_FLASHNEXT_PROMPT_SYNC", .raw = "1", .n = 1 },

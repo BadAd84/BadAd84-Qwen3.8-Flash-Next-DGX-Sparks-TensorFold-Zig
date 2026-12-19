@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_lanes_vision_test.zig b/zig/src/families/flashnext/cuda_lanes_vision_test.zig
-index 2ee38f57024077d7e29e18c3658772942961b498..1f83f7acf674fd9615509e9ee41b45020dbdc458 100644
+index 2ee38f570..1f83f7acf 100644
 --- a/zig/src/families/flashnext/cuda_lanes_vision_test.zig
 +++ b/zig/src/families/flashnext/cuda_lanes_vision_test.zig
 @@ -29,5 +29,18 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -22,7 +22,7 @@ index 2ee38f57024077d7e29e18c3658772942961b498..1f83f7acf674fd9615509e9ee41b4502
      };
  }
 diff --git a/zig/src/vision/qwen_cuda_media.zig b/zig/src/vision/qwen_cuda_media.zig
-index 612aa394998c1b383dda74e822cb750731c365ec..1cc032556f7239e77f85749de7cccc18aa09eb8c 100644
+index 612aa3949..1cc032556 100644
 --- a/zig/src/vision/qwen_cuda_media.zig
 +++ b/zig/src/vision/qwen_cuda_media.zig
 @@ -3,10 +3,14 @@ const std = @import("std");

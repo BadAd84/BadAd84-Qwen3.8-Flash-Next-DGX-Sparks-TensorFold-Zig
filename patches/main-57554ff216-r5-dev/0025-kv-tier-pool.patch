@@ -1,5 +1,5 @@
 diff --git a/docs/recipes/flash-next-cuda.md b/docs/recipes/flash-next-cuda.md
-index 36be68b86519e7882ea918740e7f3047225aee6b..931f1a66a24d6cf1b482ebc9c46ceebaf17e9070 100644
+index 36be68b86..931f1a66a 100644
 --- a/docs/recipes/flash-next-cuda.md
 +++ b/docs/recipes/flash-next-cuda.md
 @@ -120,6 +120,11 @@ its path.
@@ -15,7 +15,7 @@ index 36be68b86519e7882ea918740e7f3047225aee6b..931f1a66a24d6cf1b482ebc9c46ceeba
    e4m3 codes with a power-of-two scale a position and KV head: 1,056 bytes
    a position and layer instead of 2,048, so a token's caches take about 18.4 KiB instead of 30 KiB (the 12 layers';
 diff --git a/zig/src/native/cuda.zig b/zig/src/native/cuda.zig
-index 92dd97a9df2d5f5463bfaf098d22e2f5baaae196..eb248ee4e75c5925c057fdab8b9212c8ae126505 100644
+index 92dd97a9d..eb248ee4e 100644
 --- a/zig/src/native/cuda.zig
 +++ b/zig/src/native/cuda.zig
 @@ -385,6 +385,11 @@ fn openWith(comptime F: type, a: Allocator, gpa: Allocator, io: std.Io, asked: a
@@ -31,7 +31,7 @@ index 92dd97a9df2d5f5463bfaf098d22e2f5baaae196..eb248ee4e75c5925c057fdab8b9212c8
      try kv_pages.report(a, layout, paged);
      var shown = try kv_pages.text(F, a, served.stream_bytes, layout, paged, kv_pages.enginePaged(loaded), kv_pages.allOnPages(loaded), @intCast(window), kept, o.kv8);
 diff --git a/zig/src/native/cuda_streams.zig b/zig/src/native/cuda_streams.zig
-index a69dc29eaa571beaabb81a5eeec0c0608367432c..4dcf8ed862457230301f0c91e232b15b2bb796fd 100644
+index a69dc29ea..4dcf8ed86 100644
 --- a/zig/src/native/cuda_streams.zig
 +++ b/zig/src/native/cuda_streams.zig
 @@ -230,3 +230,48 @@ test "CUDA lifecycle: every admission mode receives the adapter's true slot cap"

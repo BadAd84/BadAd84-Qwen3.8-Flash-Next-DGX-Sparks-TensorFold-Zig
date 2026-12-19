@@ -1,5 +1,5 @@
 diff --git a/zig/build/cuda_server_host.zig b/zig/build/cuda_server_host.zig
-index 2e9e4ebfe1f028461bad1d7a73a9745a3276623c..b1d8b596c028e5f3728ceb6f21268a04c2f23a55 100644
+index 2e9e4ebfe..b1d8b596c 100644
 --- a/zig/build/cuda_server_host.zig
 +++ b/zig/build/cuda_server_host.zig
 @@ -114,6 +114,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
@@ -11,7 +11,7 @@ index 2e9e4ebfe1f028461bad1d7a73a9745a3276623c..b1d8b596c028e5f3728ceb6f21268a04
      @import("proposal_vocab_host.zig").steps(b, mods.core);
      const eos_policy = b.step("test-eos-policy-host", "Shared EOS, real HfText and HTTP policy without a GPU");
 diff --git a/zig/src/server/drain_test.zig b/zig/src/server/drain_test.zig
-index 9541c2ce17f6e1bee0d5e445ae58e94d7548787d..a727839d34f2ba207ec9f516332504baedf15244 100644
+index 9541c2ce1..a727839d3 100644
 --- a/zig/src/server/drain_test.zig
 +++ b/zig/src/server/drain_test.zig
 @@ -401,3 +401,45 @@ test "a stop that lands between a request's count and its drain check: the reque
@@ -61,7 +61,7 @@ index 9541c2ce17f6e1bee0d5e445ae58e94d7548787d..a727839d34f2ba207ec9f516332504ba
 +    try testing.expectEqual(@as(usize, 0), rest.len);
 +}
 diff --git a/zig/src/server/http_admission.zig b/zig/src/server/http_admission.zig
-index 447b5b4374862f32ab5ed51ec8060a67600c88be..9f99380c640a6d22f67dd439bc5a12976f850c5e 100644
+index 447b5b437..9f99380c6 100644
 --- a/zig/src/server/http_admission.zig
 +++ b/zig/src/server/http_admission.zig
 @@ -52,9 +52,14 @@ pub const Peering = struct {
@@ -80,7 +80,7 @@ index 447b5b4374862f32ab5ed51ec8060a67600c88be..9f99380c640a6d22f67dd439bc5a1297
      }
  };
 diff --git a/zig/src/server/http_limits_test.zig b/zig/src/server/http_limits_test.zig
-index d5ac1f263ac70c2cc6bf1cac0eedf48cca0de876..d354223713092044ba326220b5bf1c86a5a4a424 100644
+index d5ac1f263..d35422371 100644
 --- a/zig/src/server/http_limits_test.zig
 +++ b/zig/src/server/http_limits_test.zig
 @@ -337,6 +337,15 @@ test "security: an idle connection gives its slot up only with every slot taken"
@@ -100,7 +100,7 @@ index d5ac1f263ac70c2cc6bf1cac0eedf48cca0de876..d354223713092044ba326220b5bf1c86
  
  const StrictEnv = struct {
 diff --git a/zig/src/server/serve.zig b/zig/src/server/serve.zig
-index 744a51cfafbd719e2cf423bc6ba388776cc3004d..8349e515a6eeb96687b980204e537020392b69c6 100644
+index 744a51cfa..8349e515a 100644
 --- a/zig/src/server/serve.zig
 +++ b/zig/src/server/serve.zig
 @@ -404,11 +404,12 @@ pub fn run(gpa: Allocator, io: std.Io, args: cli.Args, s: Setup) u8 {
@@ -118,7 +118,7 @@ index 744a51cfafbd719e2cf423bc6ba388776cc3004d..8349e515a6eeb96687b980204e537020
      if (api.retained_backing.load(.acquire)) { // a pair teardown kept GPU backing: freeing it would report leaks
          log.line("shutting down: stopped; GPU backing kept after a pair failure is left to the process exit", .{});
 diff --git a/zig/src/server/server.zig b/zig/src/server/server.zig
-index af7c8bbf21773a082eef7d1596fa8723364e72b8..6f271b45905ba6a36ae33f8019f6ceac1ef15abd 100644
+index af7c8bbf2..6f271b459 100644
 --- a/zig/src/server/server.zig
 +++ b/zig/src/server/server.zig
 @@ -118,6 +118,8 @@ pub const Server = struct {

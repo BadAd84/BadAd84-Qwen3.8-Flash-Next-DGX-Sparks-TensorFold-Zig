@@ -1,8 +1,8 @@
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index 52eff32f8ceafb63779439420e8655f8fdfff474..b33a918272b832bb8409c80c05da5ed2b98b79fd 100644
+index 6f32bf515..f937ee702 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
-@@ -585,4 +585,5 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+@@ -603,4 +603,5 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
  
  test {
      // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
@@ -10,7 +10,7 @@ index 52eff32f8ceafb63779439420e8655f8fdfff474..b33a918272b832bb8409c80c05da5ed2
  }
 diff --git a/zig/src/families/flashnext/cuda_part_rows_test.zig b/zig/src/families/flashnext/cuda_part_rows_test.zig
 new file mode 100644
-index 0000000000000000000000000000000000000000..42f118e2e9f572f929114f58a07d45ae9f56cb51
+index 000000000..42f118e2e
 --- /dev/null
 +++ b/zig/src/families/flashnext/cuda_part_rows_test.zig
 @@ -0,0 +1,55 @@

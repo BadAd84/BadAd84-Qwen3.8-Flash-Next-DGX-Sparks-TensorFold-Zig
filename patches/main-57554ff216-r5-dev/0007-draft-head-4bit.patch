@@ -1,5 +1,5 @@
 diff --git a/zig/src/families/flashnext/cuda_mtp_draft.zig b/zig/src/families/flashnext/cuda_mtp_draft.zig
-index 261ba4392724f2881032eba260694910e2335c24..55aa66e18ceed52e5272bc44f28cf3fb44712d79 100644
+index 261ba4392..55aa66e18 100644
 --- a/zig/src/families/flashnext/cuda_mtp_draft.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_draft.zig
 @@ -495,5 +495,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {

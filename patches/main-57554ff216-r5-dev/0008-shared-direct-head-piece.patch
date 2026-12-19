@@ -1,5 +1,20 @@
+diff --git a/tools/test_flashnext_pdl.py b/tools/test_flashnext_pdl.py
+index 46d2fff19..5fe7a666a 100644
+--- a/tools/test_flashnext_pdl.py
++++ b/tools/test_flashnext_pdl.py
+@@ -7,8 +7,8 @@ import unittest
+ from pdl_sass_diff import compare, TOUCHED
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-COUNTS = {'flashnext_hc.cu': 17, 'flashnext_batch.cu': 18, 'flashnext_attn.cu': 19, 'route_rows.cu': 4, 'flashnext_hc_dense.cuh': 4, 'flashnext_head_screen.cuh': 8, 'flashnext_gdn_lanes.cuh': 4, 'flashnext_gdn_tpr.cuh': 2, 'flashnext_gdn_fused.cuh': 2, 'flashnext_qsa_tile.cuh': 1, 'flashnext_attn_lanes.cuh': 5}
+-MATH = {'flashnext_hc.cu': 'af5cc8f3c9e9148a3faeeca6eb35bc1f46802106d486233f458da3b0b7c7096c', 'flashnext_batch.cu': '888258abe62a3c971f45e5dc349fb6187d8c9245216e776be3f5a260d3d87ba8', 'flashnext_attn.cu': '2417f277d5d41cf3d8b5b78c6b5d24e00ab84f53feafe91a0af544b6ad6f6410', 'route_rows.cu': 'ce4f5a668a16f8831c4e4d594762320777ea21de516a04334d41da8ae9fe5a0d', 'flashnext_hc_dense.cuh': '1dccf47826d45b9dd7705692e336541823de14f2ec233f5e131793df04b4c949', 'flashnext_head_screen.cuh': '31da990be2c74fc7d44a9550556cea3f76a2e3aba6edf4ec6eff65cdfe689e07', 'flashnext_gdn_lanes.cuh': '65cd83cb64cf1b8455fdf6e65c0584741c99a0a647d565f8c642820f44fe46bc', 'flashnext_gdn_tpr.cuh': '9672a43214cd6c716574dc6dccc3939d4ba22760d5804fef473e1c3bece187ef', 'flashnext_gdn_fused.cuh': '49e08c303431ed440d9daa37fb2626f26bd380da4d933dc277e9dc9b3db240de', 'flashnext_qsa_tile.cuh': '021e3cb424a34bef75a756133ef3b4edfb6bbf770ff4b75842a667b763ec91ad', 'flashnext_attn_lanes.cuh': '594346762703dd665d8ec994e479ec71e8150b481c266e32a9e89f33d36b050c'}
++COUNTS = {'flashnext_hc.cu': 16, 'flashnext_hc_norm.cuh': 4, 'flashnext_batch.cu': 18, 'flashnext_attn.cu': 19, 'route_rows.cu': 4, 'flashnext_hc_dense.cuh': 4, 'flashnext_head_screen.cuh': 8, 'flashnext_gdn_lanes.cuh': 4, 'flashnext_gdn_tpr.cuh': 2, 'flashnext_gdn_fused.cuh': 2, 'flashnext_qsa_tile.cuh': 1, 'flashnext_attn_lanes.cuh': 5}
++MATH = {'flashnext_hc.cu': '844065539113f6794c4be05d74aaea7231a74ef23a8c1a51e643c3f46357ade6', 'flashnext_hc_norm.cuh': '2b0bddadea36017a6df5c0a0c94c704de5d5e99c729ed6921ccd5c50872e77e2', 'flashnext_batch.cu': '888258abe62a3c971f45e5dc349fb6187d8c9245216e776be3f5a260d3d87ba8', 'flashnext_attn.cu': '38a9dfddce6df3d7d6a0e5035317839c0d6f0a4d9628824727ae6c0520f9a459', 'route_rows.cu': 'ce4f5a668a16f8831c4e4d594762320777ea21de516a04334d41da8ae9fe5a0d', 'flashnext_hc_dense.cuh': '1dccf47826d45b9dd7705692e336541823de14f2ec233f5e131793df04b4c949', 'flashnext_head_screen.cuh': '31da990be2c74fc7d44a9550556cea3f76a2e3aba6edf4ec6eff65cdfe689e07', 'flashnext_gdn_lanes.cuh': '65cd83cb64cf1b8455fdf6e65c0584741c99a0a647d565f8c642820f44fe46bc', 'flashnext_gdn_tpr.cuh': '9672a43214cd6c716574dc6dccc3939d4ba22760d5804fef473e1c3bece187ef', 'flashnext_gdn_fused.cuh': '49e08c303431ed440d9daa37fb2626f26bd380da4d933dc277e9dc9b3db240de', 'flashnext_qsa_tile.cuh': '021e3cb424a34bef75a756133ef3b4edfb6bbf770ff4b75842a667b763ec91ad', 'flashnext_attn_lanes.cuh': '594346762703dd665d8ec994e479ec71e8150b481c266e32a9e89f33d36b050c'}
+ 
+ from pdl_early_loads import PLAIN
+ 
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 7aeed1555db9512a3efa17dbbc108e2b16806cad..ff342b61e19a13bdb34a2eeff2d3c7492ac4426a 100644
+index 7aeed1555..ff342b61e 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -408,6 +408,7 @@ pub fn hostTests(b: *std.Build, draft_ids: *std.Build.Module, build_options: *st
@@ -11,7 +26,7 @@ index 7aeed1555db9512a3efa17dbbc108e2b16806cad..ff342b61e19a13bdb34a2eeff2d3c749
      const folded = b.createModule(.{ .root_source_file = b.path("zig/src/living/memory/memory.zig"), .target = host, .optimize = .debug, .link_libc = true });
      b.step("test-living-memory-host", "The folded-memory bank's teach, load, journal and deletes on the host").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = folded })).step);
 diff --git a/zig/kernels/cuda/flashnext_hc.cu b/zig/kernels/cuda/flashnext_hc.cu
-index 055075dc82302a08e0e7c672145adcd93707c1cd..68a55d1acace63287543abda5f42aabd735a7a53 100644
+index 055075dc8..e005c0044 100644
 --- a/zig/kernels/cuda/flashnext_hc.cu
 +++ b/zig/kernels/cuda/flashnext_hc.cu
 @@ -81,6 +81,10 @@ __device__ __forceinline__ void hc_writeback(const __nv_bfloat16* H, __nv_bfloat
@@ -30,7 +45,7 @@ index 055075dc82302a08e0e7c672145adcd93707c1cd..68a55d1acace63287543abda5f42aabd
  }
  
 +extern "C" __global__ void __launch_bounds__(256) fn_hc_writeback_moe_sh(const __nv_bfloat16* H, __nv_bfloat16* HOUT, float* PSS,
-+    const __nv_bfloat16* INJ, const float* Y, const float* WTS, const float* SHARED, int D, int S, int TOPK, int SLOTS) {
++    const __nv_bfloat16* INJ, const float* Y, const float* WTS, const float* SHARED, int D, int S, int TOPK, int SLOTS) { flashnext_pdl::enter();
 +    hc_writeback<3>(H, HOUT, PSS, SHARED, INJ, Y, WTS, 0, D, S, TOPK, SLOTS, 1);
 +}
 +
@@ -124,7 +139,7 @@ index 055075dc82302a08e0e7c672145adcd93707c1cd..68a55d1acace63287543abda5f42aabd
  extern "C" __global__ void __launch_bounds__(128) fn_hc_down(const __nv_bfloat16* H, const float* PSS,
 diff --git a/zig/kernels/cuda/flashnext_hc_norm.cuh b/zig/kernels/cuda/flashnext_hc_norm.cuh
 new file mode 100644
-index 0000000000000000000000000000000000000000..4355bc25f1d4268a1bf8d7b2466eea0d5aabfbf6
+index 000000000..4355bc25f
 --- /dev/null
 +++ b/zig/kernels/cuda/flashnext_hc_norm.cuh
 @@ -0,0 +1,93 @@
@@ -222,7 +237,7 @@ index 0000000000000000000000000000000000000000..4355bc25f1d4268a1bf8d7b2466eea0d
 +    hc_writeback_norm<4, FLASHNEXT_HC_NC, FLASHNEXT_STREAMS>(H, HOUT, PSS, BR, INJ, nullptr, nullptr, SCALE, NORM, RS, eps, 0, 1, WORLD);
 +}
 diff --git a/zig/src/core/contract/flashnext_tile_records.zig b/zig/src/core/contract/flashnext_tile_records.zig
-index df33dd96e3ef4f46ae67b702300fbacdd7579bdb..1df55d11f59a6e412e875bd869d4f8097da84d9c 100644
+index df33dd96e..1df55d11f 100644
 --- a/zig/src/core/contract/flashnext_tile_records.zig
 +++ b/zig/src/core/contract/flashnext_tile_records.zig
 @@ -31,6 +31,7 @@ pub const cuda = [_]CudaRecord{
@@ -234,7 +249,7 @@ index df33dd96e3ef4f46ae67b702300fbacdd7579bdb..1df55d11f59a6e412e875bd869d4f809
      .{ .launch = .{ .name = "prompt16 tf_prompt_bf16", .symbol = "tf_prompt_bf16", .image = "prompt16", .threads = 256, .dynamic = 98304, .opt_in = true }, .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
      .{ .launch = .{ .name = "prompt16 tf_prompt_bf16_f32", .symbol = "tf_prompt_bf16_f32", .image = "prompt16", .threads = 256, .dynamic = 98304, .opt_in = true }, .usage = .{ .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 }, .{ .regs = 255, .static = 0, .bound = 256 } } },
 diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
-index a372654841f8dc11228fcd6bd523f6855feb9697..f3fdb6213ff1f4e983d3d242d826ceaa6a92abfa 100644
+index a37265484..f3fdb6213 100644
 --- a/zig/src/families/flashnext/cuda_batch.zig
 +++ b/zig/src/families/flashnext/cuda_batch.zig
 @@ -121,6 +121,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -280,7 +295,7 @@ index a372654841f8dc11228fcd6bd523f6855feb9697..f3fdb6213ff1f4e983d3d242d826ceaa
 +    // cuda_batch.zig is reached from the module root's test block (`_ = prompt.batch`), so the part-rows test runs
 +}
 diff --git a/zig/src/families/flashnext/cuda_batch_hc.zig b/zig/src/families/flashnext/cuda_batch_hc.zig
-index 9108a9dd967099d48c1242f3fd5c48ed9f356835..e983fa17e34d801fb6470df619d1e108d4e72aa3 100644
+index 9108a9dd9..e983fa17e 100644
 --- a/zig/src/families/flashnext/cuda_batch_hc.zig
 +++ b/zig/src/families/flashnext/cuda_batch_hc.zig
 @@ -8,6 +8,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -328,7 +343,7 @@ index 9108a9dd967099d48c1242f3fd5c48ed9f356835..e983fa17e34d801fb6470df619d1e108
          }
  
 diff --git a/zig/src/families/flashnext/cuda_batch_side.zig b/zig/src/families/flashnext/cuda_batch_side.zig
-index 3076bbe60970b3f8159b2a16431539546cf6efa8..ed2637f1bef4e2d00047c49fbfeb05299c3b9bb9 100644
+index 3076bbe60..ed2637f1b 100644
 --- a/zig/src/families/flashnext/cuda_batch_side.zig
 +++ b/zig/src/families/flashnext/cuda_batch_side.zig
 @@ -63,12 +63,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -348,7 +363,7 @@ index 3076bbe60970b3f8159b2a16431539546cf6efa8..ed2637f1bef4e2d00047c49fbfeb0529
          }
  
 diff --git a/zig/src/families/flashnext/cuda_glue.zig b/zig/src/families/flashnext/cuda_glue.zig
-index 0364a397b41febed68704c8656f65bc62ba658e0..4478638d21b35011eb592cfd57e1f1baa9c1f3db 100644
+index 0364a397b..4478638d2 100644
 --- a/zig/src/families/flashnext/cuda_glue.zig
 +++ b/zig/src/families/flashnext/cuda_glue.zig
 @@ -38,10 +38,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -404,7 +419,7 @@ index 0364a397b41febed68704c8656f65bc62ba658e0..4478638d21b35011eb592cfd57e1f1ba
                          ptrs(&a, &.{ h, hout, pss, branch, inj });
                          a.add(@as(i64, @intCast(rs)));
 diff --git a/zig/src/families/flashnext/cuda_knobs.zig b/zig/src/families/flashnext/cuda_knobs.zig
-index b39182df69715843942e69aa637c037b72843555..635114dd2f915e37c9dd5e711dbd99e1d34e2414 100644
+index b39182df6..635114dd2 100644
 --- a/zig/src/families/flashnext/cuda_knobs.zig
 +++ b/zig/src/families/flashnext/cuda_knobs.zig
 @@ -51,7 +51,17 @@ pub fn mx128MinN() sys.environment.Error!usize {
@@ -426,8 +441,19 @@ index b39182df69715843942e69aa637c037b72843555..635114dd2f915e37c9dd5e711dbd99e1
  pub fn promptGemm2() sys.environment.Error!bool {
      return sys.environment.read(bool, "TF_FLASHNEXT_PROMPT_GEMM2", false);
  }
+diff --git a/zig/src/families/flashnext/cuda_mtp_lean_test.zig b/zig/src/families/flashnext/cuda_mtp_lean_test.zig
+index d0aa11bae..b04410eb0 100644
+--- a/zig/src/families/flashnext/cuda_mtp_lean_test.zig
++++ b/zig/src/families/flashnext/cuda_mtp_lean_test.zig
+@@ -42,5 +42,5 @@ test "Flash Next MTP lean prefill: the head's prompt pass reads the setting only
+     const head = @embedFile("cuda_mtp.zig");
+     try t.expectEqual(@as(usize, 1), std.mem.count(u8, head, "return @import(\"cuda_mtp_lean.zig\").from(S, @import(\"sys\").environment.Process{});"));
+     try t.expectEqual(@as(usize, 0), std.mem.count(u8, head, lean.name));
+-    try t.expectEqual(@as(usize, 1), std.mem.count(u8, @embedFile("cuda_mtp_ops.zig"), "prefillLean()"));
++    try t.expectEqual(@as(usize, 2), std.mem.count(u8, @embedFile("cuda_mtp_ops.zig"), "prefillLean()"));
+ }
 diff --git a/zig/src/families/flashnext/cuda_mtp_ops.zig b/zig/src/families/flashnext/cuda_mtp_ops.zig
-index 5752e3c5062fe100e845b2906efb18ded203fe21..a8e74d22db1b1259d8781542648884656d89154d 100644
+index 5752e3c50..a8e74d22d 100644
 --- a/zig/src/families/flashnext/cuda_mtp_ops.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_ops.zig
 @@ -47,7 +47,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -491,7 +517,7 @@ index 5752e3c5062fe100e845b2906efb18ded203fe21..a8e74d22db1b1259d878154264888465
                      const score_rows = if (lean) 0 else try e.reserveScores(d.cap, piece);
                      var p: batch.Pass(Tri) = .{
 diff --git a/zig/src/families/flashnext/cuda_mtp_pieces.zig b/zig/src/families/flashnext/cuda_mtp_pieces.zig
-index 5581d0f10f56d6d45ba1d06c9fb7dc0d64aa640b..1078c740bbcdba53bb7c0d6368b7ef55ca11d9b4 100644
+index 5581d0f10..1078c740b 100644
 --- a/zig/src/families/flashnext/cuda_mtp_pieces.zig
 +++ b/zig/src/families/flashnext/cuda_mtp_pieces.zig
 @@ -6,6 +6,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -503,7 +529,7 @@ index 5581d0f10f56d6d45ba1d06c9fb7dc0d64aa640b..1078c740bbcdba53bb7c0d6368b7ef55
  
          const dims = wt.dims;
 diff --git a/zig/src/families/flashnext/cuda_scratch_sizes.zig b/zig/src/families/flashnext/cuda_scratch_sizes.zig
-index 7c3877c2bbe1b78b7d306e59869c309c56e6b5cf..3c0af1f90c4efa545458e7871364d598fcd858df 100644
+index 7c3877c2b..3c0af1f90 100644
 --- a/zig/src/families/flashnext/cuda_scratch_sizes.zig
 +++ b/zig/src/families/flashnext/cuda_scratch_sizes.zig
 @@ -75,9 +75,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -524,7 +550,7 @@ index 7c3877c2bbe1b78b7d306e59869c309c56e6b5cf..3c0af1f90c4efa545458e7871364d598
          pub fn scoreStride(cap: usize) usize {
              return ((cap + wt.index_ratio - 1) / wt.index_ratio + 15) / 16 * 16;
 diff --git a/zig/src/families/flashnext/cuda_split_lane_test.zig b/zig/src/families/flashnext/cuda_split_lane_test.zig
-index 49ff3e22cb0ac71226bbff7224148b7aa8c37645..29e1c542fd65d9bfd2124a5916189960849971ae 100644
+index 49ff3e22c..29e1c542f 100644
 --- a/zig/src/families/flashnext/cuda_split_lane_test.zig
 +++ b/zig/src/families/flashnext/cuda_split_lane_test.zig
 @@ -283,6 +283,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
@@ -536,7 +562,7 @@ index 49ff3e22cb0ac71226bbff7224148b7aa8c37645..29e1c542fd65d9bfd2124a5916189960
                  m: parts.Model,
                  stream: cuda.Stream,
 diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
-index 36aaf9f66ce0616ea4965200f3462577ce801052..33bfaee2884b6fb3ebe39b43c43f8d171f0e29fe 100644
+index 479abfe5d..a136d506f 100644
 --- a/zig/src/platform/environment.zig
 +++ b/zig/src/platform/environment.zig
 @@ -149,6 +149,8 @@ const stock_rules = [_]Rule{
@@ -549,10 +575,10 @@ index 36aaf9f66ce0616ea4965200f3462577ce801052..33bfaee2884b6fb3ebe39b43c43f8d17
      .{ .name = "TENSORFOLD_HIP_MEMORY_LIMIT_GB", .scope = .cuda, .kind = .real, .forms = "a finite GiB amount (the HIP admission still fits its byte count in a 64-bit size)" },
      .{ .name = "TF_QWEN_KEEP_LATE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0)" },
 diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
-index e1500f2a014acef3d56615b2051b806ab2a31115..2741e228380a5109e151313d7f38b57625083f0b 100644
+index c08900385..dc1adafff 100644
 --- a/zig/src/platform/environment_valid_cases.zig
 +++ b/zig/src/platform/environment_valid_cases.zig
-@@ -611,6 +611,9 @@ pub const valid = [_]Case{
+@@ -621,6 +621,9 @@ pub const valid = [_]Case{
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "0", .n = 0 },
      .{ .name = "TF_FLASHNEXT_PROMPT_MX128", .raw = "1024", .n = 1024 },
      .{ .name = "TF_FLASHNEXT_PROMPT_GEMM2", .raw = "1", .n = 1 },
@@ -563,7 +589,7 @@ index e1500f2a014acef3d56615b2051b806ab2a31115..2741e228380a5109e151313d7f38b576
  
  /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.
 diff --git a/zig/tests/cuda/contract_flashnext_more.zig b/zig/tests/cuda/contract_flashnext_more.zig
-index 2296ca131e6aefc8bf6fef9a8add83fd0a7c4844..b76dcc3f40ed074df07f23bff7ab6be438233317 100644
+index 2296ca131..b76dcc3f4 100644
 --- a/zig/tests/cuda/contract_flashnext_more.zig
 +++ b/zig/tests/cuda/contract_flashnext_more.zig
 @@ -25,7 +25,7 @@ pub const Set = struct {
@@ -576,7 +602,7 @@ index 2296ca131e6aefc8bf6fef9a8add83fd0a7c4844..b76dcc3f40ed074df07f23bff7ab6be4
      hcn: *hcn_k.Set,
      topk: topk_k.TopK,
 diff --git a/zig/tests/cuda/contract_flashnext_wbnorm.zig b/zig/tests/cuda/contract_flashnext_wbnorm.zig
-index 5b0b248544bdc2b8fd7e4dff2f86cd83dc4c1c8f..8c501748fe6dbf9314d1abb7362bf126b0fa5f7f 100644
+index 5b0b24854..8c501748f 100644
 --- a/zig/tests/cuda/contract_flashnext_wbnorm.zig
 +++ b/zig/tests/cuda/contract_flashnext_wbnorm.zig
 @@ -8,7 +8,7 @@ const rig_ = @import("contract_rig.zig");
