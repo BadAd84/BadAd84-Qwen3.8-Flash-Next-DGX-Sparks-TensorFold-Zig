@@ -9,7 +9,7 @@
 0003, 0004, 0005, 0006, 0007, 0008, 0010, 0012, 0013, 0015, 0023, 0025, 0026, 0034, 0038, 0042, 0051, 0056, 0062, 0063.
 Three of them changed in OTS-1929 because the host gates (never run on them in OTS-1907) failed: 0003 (fixtures give the engine its `kv`; attention math digest in `tools/test_flashnext_pdl.py`), 0008 (the moved norm kernels join the PDL guard: `enter()` on the two new entries, header counted and hashed in `test_flashnext_pdl.py`; lean-prefill count test), 0012 (`openBuffered` sets `nocache`). The other 17 were regenerated against the numeric-order tree, so their context and index lines differ from the OTS-1907 files; their changed lines are the same.
 
-## Seated by OTS-1929 (in progress)
+## Seated by OTS-1929 (21 redesign seats + pins)
 | patch | lever | upstream change adapted to | what was done | check that still covers it |
 |---|---|---|---|---|
 | 0002 | copy-resync | `532eb0e70`, `a5bf1f900`, `b8fdfc345` (indexed_suffix / vote_below / prior_reply in `SuffixLookup.init`) | `lane_stream.zig` keeps upstream's init fields and adds `resync`, the resync-aware `min_match` and `resync_source_end`; `windows.zig` keeps the ramp test and upstream's doc line. The five `TENSORFOLD_COPY_*` reads move from raw getenv to registry rows (the env-names and lean checks refuse a raw read) | test-lanes-host, test-indexed-suffix-flashnext-host, test-environment-host |
@@ -33,3 +33,13 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0059 | warm-turns-off-switch | `raw_tail_switch` store rules in `cuda_host_store.zig` | `warmRules` wraps `storeRules`, the raw-tail block kept; forced-path table classifies the switch as a non-selector | test-flashnext-warm-host, test-forced-path-generator-host |
 | 0060 | contract-sm121-records | clean | applies as is on the seated base | test-cuda-host |
 | 0064 | qmmf-fp8g-fused-split | fused-split select (`fs`, `use_fused`) | fp8g enters `fs` and the `fuse_s_fp8g` arm; the strided/fp8 arms keep upstream's | qmmf_fused_split_host (test-flashnext-fused-split-host) |
+| 0065 | serving-pins | `gradient-serving.tsv` | ONE recompute for the old 0020, 0022, 0028, 0040, 0045, 0047, 0061 and 0064's rows (every one was a hash-only change); 39 of 219 rows moved | test-gradient-serving, test-gradient-host |
+
+## Pins
+`zig/tests/fixtures/gradient-serving.tsv` is recomputed a single time, after the last code patch, in `0065-serving-pins.patch`. The old 0020, 0022, 0028, 0040, 0045, 0047 and 0061 changed only hashes (checked row by row: no row added, removed or re-worded), so they are consolidated into it rather than retired. This is not an upstream absorption; see RETIRED.md.
+
+## Not seated
+None.
+
+## Absorption
+Nothing retired. No patch has had its behaviour shown on the new base without it.
