@@ -28,3 +28,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0053 | evict-counter | `f7f565635` (`Counts` gains `spliced`); `e92061bf6` and `475eb005f` touch no eviction counter | `evicted_by_policy` + `eviction_policy_names` added to upstream's Counts line | test-prompt-cache-host, test-prompt-cache-miss-host |
 | 0054 | resume-carry-min-prefix | same Counts line | `credited_victims` joins the line | test-prompt-cache-host |
 | 0055 | disk-recall-credit | clean after 0053 | applies as is on the seated base | test-prompt-cache-host, test-paged-prompt-cache-host |
+| 0057 | fp8-prompt-tiles | qmmf quarter tile `static_assert` and dispatch | `BN==16` BF16 stays; FP8G joins the 128-wide packed tiles; `fp8_prompt` arms lead the pick, columns, grid, block, shared, pdl | test-qmmf-fp8-tiles-contract-host |
