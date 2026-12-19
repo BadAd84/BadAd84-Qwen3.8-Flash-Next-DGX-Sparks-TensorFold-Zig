@@ -38,3 +38,4 @@ f759e397413115c645b6750f1f22425645ada6f91914398feb257ea8cca31a73  0058-draft-sto
 767f35d7fbf9d261ce4f726400c22e242958ad1af70249d8c052ed04d05697dd  0060-contract-sm121-records.patch
 f5bae88f21c8b6c0cc60d072f6822cce82ea2089ebbbca7d2b34d3c96c416030  0062-serve-stop-closes-idle-connections.patch
 4d812302d65b947495ff31c45cf20f5cbadf3dfeb43a05eeac0b249a1249469f  0063-serve-stop-sheds-polling-connections.patch
+eadf14a3f6118dec20f6761e470013351d8d730738d2e655dc835117f7e12e36  0064-qmmf-fp8g-fused-split.patch
