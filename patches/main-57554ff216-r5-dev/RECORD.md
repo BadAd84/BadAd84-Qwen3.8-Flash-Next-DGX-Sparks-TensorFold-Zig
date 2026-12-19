@@ -19,3 +19,4 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | 0021 | int4-autoround | upstream `want_screen` head path, `extraMoeRows`, `cuda_batch_state` layout | head sourcing branches on `headIsInt4`; `s.tail` ahead of the exchange pad row; four rows join the strict env table (counts 76) | test-flashnext-int4-host, test-int4-host, test-flashnext-int4-prompt-host |
 | 0027 | draft-head-format | clean after 0021 | applies as is on the seated base | test-flashnext-draft-head-host |
 | 0036 | int4-test-fixtures | clean after 0021 | applies as is on the seated base | test-flashnext-int4-host |
+| 0041 | prompt-ks-tile | upstream `quarter` / `use_fused` / `use_cluster` select in qmmf `matmulOut` | `ks` arm joins the pick, columns, band and shared size; quarter and cluster logic untouched | test-qmmf-prompt-contract-host, test-qmmf-prompt-scratch-host |
