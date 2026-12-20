@@ -66,9 +66,12 @@ API_HOST="$HOST"; [[ "$HOST" == 0.0.0.0 || "$HOST" == "::" ]] && API_HOST=127.0.
 [[ "$API_HOST" == *:* ]] && API_HOST="[$API_HOST]"
 URL="http://$API_HOST:$PORT"
 
+# OTS-1912: with TENSORFOLD_API_KEY set the serve answers /v1/* with 401 unless the request carries the key. Send it from a header
+# file (process substitution), never on the command line. A plain curl when the key is unset (production today).
+curl_auth() { if [[ -n "${TENSORFOLD_API_KEY:-}" ]]; then curl -H @<(printf 'Authorization: Bearer %s\n' "$TENSORFOLD_API_KEY") "$@"; else curl "$@"; fi; }
 running() { [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)" == true ]]; }
 served_name() {
-  curl -s --max-time 5 "$URL/v1/models" 2>/dev/null |
+  curl_auth -s --max-time 5 "$URL/v1/models" 2>/dev/null |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null
 }
 
@@ -251,7 +254,7 @@ log "Server answered after ${LOADED_S}s"
 step 5 "Smoke test: one chat completion"
 SERVED=$(served_name || echo "$SERVED_NAME")
 body="{\"model\": \"$SERVED\", \"max_tokens\": 32, \"temperature\": 0, \"chat_template_kwargs\": {\"enable_thinking\": false}, \"messages\": [{\"role\": \"user\", \"content\": \"Reply with OK.\"}]}"
-if smoke=$(curl -s --max-time 180 "$URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$body" |
+if smoke=$(curl_auth -s --max-time 180 "$URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$body" |
            python3 -c 'import json,sys; r = json.load(sys.stdin); c = r["choices"][0]["message"].get("content") or ""; assert c.strip(); print(repr(c.strip()[:40]) + ",", r["usage"]["completion_tokens"], "tokens")' 2>/dev/null); then
   log "OK: $smoke"
 else

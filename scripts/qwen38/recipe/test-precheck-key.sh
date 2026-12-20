@@ -20,4 +20,21 @@ t "ORIGINAL: production's own argument set unchanged"          "$O" "$PR" ""    
 # the DRY_RUN plan for production's argument set must be byte-identical between the two launchers (timings stripped)
 h() { (cd "$1" && env IMAGE="$PR" PREPARE=0 PARALLEL=6 CHECKPOINT=int4 VISION=1 KV_DTYPE=fp8 DRY_RUN=1 ./start.sh restart --spill-gib 0 --prompt-cache-gib 4 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -v '^\[' | sed -E 's/[0-9]+\.[0-9]+s//g' | md5sum | cut -c1-12); }
 if [ "$(h "$P")" = "$(h "$O")" ]; then echo "PASS production DRY_RUN plan identical patched vs original"; else echo "FAIL production DRY_RUN plan differs"; rc=1; fi
+# smoke test / served_name: curl_auth must send the key when set (toy key-protected server on loopback; no GPU, no docker)
+python3 - "$P/start.sh" <<'PY' || rc=1
+import http.server, subprocess, sys, threading
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        ok = s.headers.get('Authorization') == 'Bearer k123'
+        s.send_response(200 if ok else 401); s.end_headers(); s.wfile.write(b'ok')
+    def log_message(*a): pass
+srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+fn = [l for l in open(sys.argv[1]) if l.startswith('curl_auth()')][0]
+def code(env):
+    return subprocess.run(['bash', '-c', fn + 'curl_auth -s -o /dev/null -w %%{http_code} http://127.0.0.1:%d/' % srv.server_port], env=env, capture_output=True, text=True).stdout
+base = {'PATH': '/usr/bin:/bin'}
+r = (code({**base, 'TENSORFOLD_API_KEY': 'k123'}), code({**base, 'TENSORFOLD_API_KEY': 'bad'}), code(base))
+ok = r == ('200', '401', '401')
+print(('PASS' if ok else 'FAIL') + ' curl_auth: right key 200, wrong key 401, key unset sends no header (401 from a protected server): ' + str(r)); sys.exit(0 if ok else 1)
+PY
 exit $rc

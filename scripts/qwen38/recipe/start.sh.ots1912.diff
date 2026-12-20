@@ -1,6 +1,20 @@
 --- scripts/qwen38/recipe/start.sh.spark6-before	2026-12-20 21:09:12.396755093 +0000
-+++ scripts/qwen38/recipe/start.sh	2026-12-20 21:09:12.396001240 +0000
-@@ -123,10 +123,13 @@
++++ scripts/qwen38/recipe/start.sh	2026-12-20 21:26:51.627084081 +0000
+@@ -66,9 +66,12 @@
+ [[ "$API_HOST" == *:* ]] && API_HOST="[$API_HOST]"
+ URL="http://$API_HOST:$PORT"
+ 
++# OTS-1912: with TENSORFOLD_API_KEY set the serve answers /v1/* with 401 unless the request carries the key. Send it from a header
++# file (process substitution), never on the command line. A plain curl when the key is unset (production today).
++curl_auth() { if [[ -n "${TENSORFOLD_API_KEY:-}" ]]; then curl -H @<(printf 'Authorization: Bearer %s\n' "$TENSORFOLD_API_KEY") "$@"; else curl "$@"; fi; }
+ running() { [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)" == true ]]; }
+ served_name() {
+-  curl -s --max-time 5 "$URL/v1/models" 2>/dev/null |
++  curl_auth -s --max-time 5 "$URL/v1/models" 2>/dev/null |
+     python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null
+ }
+ 
+@@ -123,10 +126,13 @@
  if [[ ! -f "$HF_CACHE/$sub/config.json" ]]; then missing "$MODEL_ID @ ${rev:0:8} not in $HF_CACHE: $why download it"; fi
  MODEL_ARG="/root/.cache/huggingface/$sub"
  
@@ -15,7 +29,7 @@
      serve /nonexistent/argument-check --name "$SERVED_NAME" --host "$HOST" --port "$PORT" "${SERVE_ARGS[@]}" "${USER_ARGS[@]}" \
      >/dev/null 2>"$STATE_DIR/args.err" || code=$?
    if (( code == 2 )) || ! grep -q 'neither a directory' "$STATE_DIR/args.err"; then
-@@ -170,7 +173,7 @@
+@@ -170,7 +176,7 @@
    [[ "$name" == TENSORFOLD_API_KEY ]] && continue
    ENV_ARGS+=(-e "$name=${!name}")
  done < <(env | grep -E '^(TENSORFOLD|TF_)[A-Z0-9_]+=' || true)
@@ -24,3 +38,12 @@
  # OTS-624 leg B: the looped adapter (TF_FLASHNEXT_LOOP_ADAPTER) lives outside the two standard mounts, so its
  # directory is mounted read-only at the same path when set - without it the engine cannot open the file from
  # inside the container and the boot dies on FileNotFound. No change for any boot that does not set it.
+@@ -248,7 +254,7 @@
+ step 5 "Smoke test: one chat completion"
+ SERVED=$(served_name || echo "$SERVED_NAME")
+ body="{\"model\": \"$SERVED\", \"max_tokens\": 32, \"temperature\": 0, \"chat_template_kwargs\": {\"enable_thinking\": false}, \"messages\": [{\"role\": \"user\", \"content\": \"Reply with OK.\"}]}"
+-if smoke=$(curl -s --max-time 180 "$URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$body" |
++if smoke=$(curl_auth -s --max-time 180 "$URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$body" |
+            python3 -c 'import json,sys; r = json.load(sys.stdin); c = r["choices"][0]["message"].get("content") or ""; assert c.strip(); print(repr(c.strip()[:40]) + ",", r["usage"]["completion_tokens"], "tokens")' 2>/dev/null); then
+   log "OK: $smoke"
+ else
