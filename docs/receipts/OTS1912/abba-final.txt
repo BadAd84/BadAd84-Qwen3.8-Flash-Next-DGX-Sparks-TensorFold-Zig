@@ -1,0 +1,68 @@
+boot | ran | golden | gate | shape | gpu start/end
+A1-prod | ok | 6/6 | gate-passed | "--kv-cache","fp8" "--vision-image-tokens","16384" "--parallel","6" "--prompt-cache-gib","4" "--spill-gib","0" | [N/A], 46 / [N/A], 74
+A2-prod | ok | 6/6 | gate-passed | "--kv-cache","fp8" "--vision-image-tokens","16384" "--parallel","6" "--prompt-cache-gib","4" "--spill-gib","0" | [N/A], 57 / [N/A], 72
+B1-r2 | ok | 6/6 | gate-passed | "--kv-cache","fp8" "--vision-image-tokens","16384" "--parallel","6" "--prompt-cache-gib","4" "--spill-gib","0" | [N/A], 55 / [N/A], 75
+B2-r2 | ok | 6/6 | gate-passed | "--kv-cache","fp8" "--vision-image-tokens","16384" "--parallel","6" "--prompt-cache-gib","4" "--spill-gib","0" | [N/A], 55 / [N/A], 72
+golden B vs A: EQUAL
+
+decode tok/s, median pooled over both boots | A | B | B/A | noise tol | verdict | recorded prod receipt | A/recorded | B/recorded
+C=1 prose | 135.38 | 142.51 | 1.053 | 0.050 | faster | 138.3 | 0.979 | 1.030
+C=1 code | 100.44 | 110.16 | 1.097 | 0.051 | faster | 102.57 | 0.979 | 1.074
+C=2 prose | 115.20 | 116.78 | 1.014 | 0.010 | faster | 110.78 | 1.040 | 1.054
+C=2 code | 95.02 | 98.97 | 1.042 | 0.010 | faster | 94.85 | 1.002 | 1.043
+C=4 prose | 89.19 | 90.84 | 1.018 | 0.010 | faster | 81.18 | 1.099 | 1.119
+C=4 code | 81.45 | 83.81 | 1.029 | 0.010 | faster | 80.65 | 1.010 | 1.039
+C=6 prose | 68.17 | 68.60 | 1.006 | 0.010 | within noise | 60.66 | 1.124 | 1.131
+C=6 code | 70.33 | 73.06 | 1.039 | 0.010 | faster | 69.77 | 1.008 | 1.047
+C=8 prose | 67.10 | 68.25 | 1.017 | 0.010 | faster | 57.73 | 1.162 | 1.182
+C=8 code | 70.42 | 73.06 | 1.037 | 0.012 | faster | 70.3 | 1.002 | 1.039
+
+cold first token s (lower better) | A | B | B/A | tol | verdict | recorded | A/recorded | B/recorded
+8k C=1 | 3.343 | 3.344 | 1.000 | 0.010 | within noise | 3.308 | 1.011 | 1.011
+8k C=6 | 12.318 | 12.309 | 0.999 | 0.016 | within noise | 12.144 | 1.014 | 1.014
+32k C=1 | 14.046 | 14.049 | 1.000 | 0.010 | within noise | 13.942 | 1.007 | 1.008
+32k C=6 | 64.360 | 64.254 | 0.998 | 0.010 | within noise | 63.987 | 1.006 | 1.004
+
+warm-turn T2 first token s (8k prefix; lower better) | A | B | B/A | tol | verdict
+warm C=1 | 0.120 | 0.112 | 0.934 | 0.071 | within noise
+warm C=6 | 0.544 | 0.531 | 0.976 | 0.036 | within noise
+short 1k C=1 | 0.481 | 0.482 | 1.003 | 0.010 | within noise
+
+resume cell (T2 ~8k tokens). fresh ran on A1/B1, resumed (T1 then T2 on the held history) on B2/A2; compared ACROSS the two boots of each arm
+  A1-prod: fresh sha 30efa5344244 ttft 3.402s prompt_tokens 9658 prefill_s 3.382678407
+  A2-prod: resumed sha 30efa5344244 ttft 0.111s prompt_tokens 9658 prefill_s 0.106460684
+  B1-r2: fresh sha 30efa5344244 ttft 3.403s prompt_tokens 9658 prefill_s 3.383390327
+  B2-r2: resumed sha 30efa5344244 ttft 0.109s prompt_tokens 9658 prefill_s 0.103660014
+  A: resumed == fresh across boots: sha EQUAL; resumed ttft 0.111s vs fresh 3.402s
+  B: resumed == fresh across boots: sha EQUAL; resumed ttft 0.109s vs fresh 3.403s
+  T2 sha identical across all boots: yes
+
+API-key serving proof (K boot):
+launcher rc=3
+image = none (expect sha256:178b93c97d9a0926d6ef300d1c329700d99c4e32be4b9f89b86b3cf251514be0)
+key name in container env = no
+own-IP /health without key = 000 (recorded; 200 or 401 are both informative)
+own-IP /health with key = 000
+own-IP /v1/models without key = 000 (expect 401/403)
+completion without key = 000 (expect 401/403)
+completion with key: Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  File "/usr/lib/python3.12/json/__init__.py", line 293, in load
+    return loads(fp.read(),
+           ^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+router: guard line NOT seen after edit restart
+router rollback: sha matches, guard line after restart = 0
+
+API-KEY PROOF: NOT PROVEN: K image is not the r2 image; K own-IP /health with key != 200; K keyless completion not refused; K keyed completion failed; CT105 router completion not reported
+
+RUN SOUND: yes
+VERDICT: SPEED OK, PROMOTE BLOCKED on API-key proof: K image is not the r2 image; K own-IP /health with key != 200; K keyless completion not refused; K keyed completion failed; CT105 router completion not reported

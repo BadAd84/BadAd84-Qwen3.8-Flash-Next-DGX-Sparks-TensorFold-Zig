@@ -1,0 +1,13 @@
+launcher rc=1
+image = sha256:178b93c97d9a0926d6ef300d1c329700d99c4e32be4b9f89b86b3cf251514be0 (expect sha256:178b93c97d9a0926d6ef300d1c329700d99c4e32be4b9f89b86b3cf251514be0)
+key name in container env = yes
+own-IP /health without key = 200 (recorded; 200 or 401 are both informative)
+own-IP /health with key = 200
+own-IP /v1/models without key = 401 (expect 401/403)
+completion without key = 401 (expect 401/403)
+completion with key: '' length
+router completion via CT105 qwen3.8-local: http 401, reply bytes 154, model|reply Traceback (most recent call last):, qwen-not-fallback = no
+router rollback: sha matches, guard line after restart = 1
+router completion via CT105 qwen3.8-local: http 200, reply bytes 1022, model|reply qwen3.8-local | '', qwen-not-fallback = yes
+router rollback: sha matches, guard line after restart = 1
+CT105 router step = reported

@@ -1,0 +1,48 @@
+boot | ran | golden | gate | shape | gpu start/end
+golden B vs A: DIFFERS (reported, not gated)
+
+decode tok/s, median pooled over both boots | A | B | B/A | noise tol | verdict | recorded prod receipt | A/recorded | B/recorded
+C=1 prose | - | - | - | 0.010 | MISSING | 138.3 | - | -
+C=1 code | - | - | - | 0.010 | MISSING | 102.57 | - | -
+C=2 prose | - | - | - | 0.010 | MISSING | 110.78 | - | -
+C=2 code | - | - | - | 0.010 | MISSING | 94.85 | - | -
+C=4 prose | - | - | - | 0.010 | MISSING | 81.18 | - | -
+C=4 code | - | - | - | 0.010 | MISSING | 80.65 | - | -
+C=6 prose | - | - | - | 0.010 | MISSING | 60.66 | - | -
+C=6 code | - | - | - | 0.010 | MISSING | 69.77 | - | -
+C=8 prose | - | - | - | 0.010 | MISSING | 57.73 | - | -
+C=8 code | - | - | - | 0.010 | MISSING | 70.3 | - | -
+
+cold first token s (lower better) | A | B | B/A | tol | verdict | recorded | A/recorded | B/recorded
+8k C=1 | - | - | - | 0.010 | MISSING | 3.308 | - | -
+8k C=6 | - | - | - | 0.010 | MISSING | 12.144 | - | -
+32k C=1 | - | - | - | 0.010 | MISSING | 13.942 | - | -
+32k C=6 | - | - | - | 0.010 | MISSING | 63.987 | - | -
+
+warm-turn T2 first token s (8k prefix; lower better) | A | B | B/A | tol | verdict
+warm C=1 | - | - | - | 0.010 | MISSING
+warm C=6 | - | - | - | 0.010 | MISSING
+short 1k C=1 | - | - | - | 0.010 | MISSING
+
+resume cell (T2 ~8k tokens). fresh ran on A1/B1, resumed (T1 then T2 on the held history) on B2/A2; compared ACROSS the two boots of each arm
+  T2 sha identical across all boots: NO (0 distinct)
+
+API-key serving proof (K boot):
+launcher rc=1
+image = sha256:178b93c97d9a0926d6ef300d1c329700d99c4e32be4b9f89b86b3cf251514be0 (expect sha256:178b93c97d9a0926d6ef300d1c329700d99c4e32be4b9f89b86b3cf251514be0)
+key name in container env = yes
+own-IP /health without key = 200 (recorded; 200 or 401 are both informative)
+own-IP /health with key = 200
+own-IP /v1/models without key = 401 (expect 401/403)
+completion without key = 401 (expect 401/403)
+completion with key: '' length
+router completion via CT105 qwen3.8-local: http 401, reply bytes 154, model|reply Traceback (most recent call last):, qwen-not-fallback = no
+router rollback: sha matches, guard line after restart = 1
+router completion via CT105 qwen3.8-local: http 200, reply bytes 1022, model|reply qwen3.8-local | '', qwen-not-fallback = yes
+router rollback: sha matches, guard line after restart = 1
+CT105 router step = reported
+
+API-KEY PROOF: PASS
+
+RUN SOUND: NO: 0 production boots, 2 expected; 0 r2 boots, 2 expected; A: need one fresh and one resumed T2 row; B: need one fresh and one resumed T2 row
+VERDICT: RUN UNSOUND: 0 production boots, 2 expected; 0 r2 boots, 2 expected; A: need one fresh and one resumed T2 row; B: need one fresh and one resumed T2 row

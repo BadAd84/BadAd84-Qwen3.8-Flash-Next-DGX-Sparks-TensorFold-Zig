@@ -114,7 +114,7 @@ k_boot() {
   "$CKSERVE/start.sh" stop >> "$OUT/run.log" 2>&1 9>&- || true
   for _ in $(seq 1 60); do docker inspect "$C" >/dev/null 2>&1 || break; sleep 2; done
   log "K boot: B image, TENSORFOLD_API_KEY set, default bind, own IP $IP"
-  TENSORFOLD_API_KEY="$KEY" ${K_RECIPE:+RECIPE="$K_RECIPE"} LOCK_HOLDER=0 IMAGE="$R2_IMG" ENV_DIR="$S3KIT/envdirs/stack" PARALLEL=6 "$CKSERVE/start.sh" > "$d/boot.log" 2>&1 9>&-; rc=$?
+  TENSORFOLD_API_KEY="$KEY" RECIPE="${K_RECIPE:-$HOME/qwen-zig}" LOCK_HOLDER=0 IMAGE="$R2_IMG" ENV_DIR="$S3KIT/envdirs/stack" PARALLEL=6 "$CKSERVE/start.sh" > "$d/boot.log" 2>&1 9>&-; rc=$?
   for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$IP:$PORT/health")" = 200 ] && break; sleep 5; done
   docker inspect "$C" --format '{{.Image}}' > "$d/image.txt" 2>/dev/null || echo none > "$d/image.txt"
   docker inspect "$C" --format '{{json .Config.Env}}' 2>/dev/null | python3 -c 'import json,sys;print(" ".join(sorted(e.split("=",1)[0] for e in json.load(sys.stdin))))' > "$d/env-names.txt" 2>/dev/null || true
