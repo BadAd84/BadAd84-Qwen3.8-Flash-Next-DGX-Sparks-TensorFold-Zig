@@ -26,7 +26,7 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   branch: a branch of `BadAd84/TensorFold` cut from upstream `main` when the leverage is to be upstreamed, or a local
   test branch when it is only ours. It is developed and measured there. The moment the measurement says it is
   beneficial, it JOINS `main`: its content is added to the single dev composition
-  (`patches/main-5db64b793e-r5-dev/`) as a numbered patch, its env row and launcher default are promoted in the same
+  (`patches/main-57554ff216-r5-dev/`) as a numbered patch, its env row and launcher default are promoted in the same
   commit (`PROMOTION-RULES.md`), and the branch is deleted with its sha recorded in the package RECORD. No measured
   win may live only on a branch: five patches that never run together are worth nothing. When upstream merges an
   upstream branch, the patch retires and the name check runs before deletion.
@@ -69,7 +69,7 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   `main-1ece6e6db-r5-kvtier/` (the NVMe KV tier) on top. `build_patches.sh TAG git://192.168.99.16/up-pr/tf <base-sha>
   <package>`. `patches/1.2.6/` and `patches/1.2.7/` carry the same levers cut against v1.2.6 (`6e9af9302`) and v1.2.7
   (`93a2e93ec`).
-- `patches/main-5db64b793e-r5-dev/` is the dev engine (the OTS-488 unified resync on upstream `5db64b793e`, 48 patches as of 0064; it combined `patches/main-b25ea98de-r5-dev/` and `patches/main-7753c9be08-r5-dev/`, which stay as the source series it was re-seated from): the r5 series with every measured candidate appended in one
+- `patches/main-57554ff216-r5-dev/` is the dev engine (the round-2 checkpoint resync on upstream `57554ff216`, 44 patch files, merged to `main` by OTS-1911 after the OTS-1910 GPU receipt; it was re-seated from `patches/main-5db64b793e-r5-dev/`, the OTS-488 unified resync on `5db64b793e`, which stays as its source series, as do `patches/main-b25ea98de-r5-dev/` and `patches/main-7753c9be08-r5-dev/` before it): the r5 series with every measured candidate appended in one
   numbered composition (INT4 and pins, the KV tier, the bf16 draft head, the int4 contract suite and its tolerance
   commits). A new beneficial patch lands by joining it - its numbered patch, its RECORD row and its pins - never as a
   side package.

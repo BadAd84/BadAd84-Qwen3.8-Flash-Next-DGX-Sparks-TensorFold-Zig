@@ -138,6 +138,24 @@ Measured level or negative, deliberately absent with the reason recorded in the 
 names (no reader here) and `MTP_WEIGHTS=mxfp8` (absent from `dev.env` as unmeasured on r5; the dev launcher sets it
 by default, so it is a debt the launcher carries until its own A/B).
 
+### The round-2 dev build (`main` since OTS-1911)
+
+`main`'s dev build is now the composition `patches/main-57554ff216-r5-dev` (44 patch files on upstream `57554ff216`)
+run with `zig/target/env/dev.env` overlaid by `zig/target/env/checkpoint.env`. It is the standing build that every new
+lever is measured against. It was GPU-qualified on spark6 by OTS-1910 and merged by OTS-1911; the receipt figures and
+image id are in that package's `RECORD.md`. The rows that differ from the round-1 checkpoint:
+
+| setting | value | measured or carried | record |
+|---|---|---|---|
+| `TF_FLASHNEXT_FUSED_SPLIT` | `1` | part of the stack: candidate vs the same env with the three stack rows off, +2.7 / +4.8 / +2.0 / +1.2 / +4.5 percent per-stream decode at c1/c2/c4/c6/c8 (c6 within noise), tokens equal; alone it is within noise, and its launches are armed but unproven | OTS-1910 leg 14 and leg 1, `patches/main-57554ff216-r5-dev/RECORD.md` |
+| `TF_FLASHNEXT_DRAFT_CONTINUE`, `TF_FLASHNEXT_DRAFT_PROPOSE` | `0.20`, `0.05` | the 0058 draft stop pair, the other half of the same stack; alone within noise | OTS-1910 leg 14 and leg 2, `patches/main-57554ff216-r5-dev/RECORD.md` |
+| `TF_FLASHNEXT_HC_Q12` | `1` (`checkpoint.env`; `dev.env` writes `0`) | production parity; on vs off +4.3 percent at c1, level at c4 and c8, pool unchanged | OTS-1910 leg 3 |
+
+Measured on the round-2 build and left OFF: `PREFILL_TAIL`, `COPY_RESYNC`, `ADAPTIVE_DEPTH`, `HEAD_SCREEN`,
+`INDEXED_SUFFIX`; smoke-screened with no verdict (they need prefill, edit or resumed-prompt cells) and left OFF:
+`PREFILL_BETWEEN`, `EDIT_CACHE`, `GDN_VSPLIT`, `MESSAGE_STARTS_HEAD`, `SUFFIX_VOTE`, `PREFILL_POLICY`. `TF_CUDA_CARVEOUT`
+stays `0` (host-blocked on spark6). The production comparison is S5's (OTS-1912).
+
 ## The persistent NVMe KV tier (dev only)
 
 Shape: 8 streams at a 262,144-token window with the page pool (`TF_FLASHNEXT_KV_PAGES=4096`), `--prompt-cache-gib 6`

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """reseat.py TREE OUT [RESOLVERS_DIR] - re-seat a numbered patch package on the TensorFold commit checked out in TREE.
 
-The package defaults to the dev composition, `patches/main-5db64b793e-r5-dev`, and its old base to the upstream commit
-that composition was cut against, `5db64b793e`; TREE is the new base (upstream main after `5db64b793e`). Another
+The package defaults to the dev composition, `patches/main-57554ff216-r5-dev`, and its old base to the upstream commit
+that composition was cut against, `57554ff216`; TREE is the new base (upstream main after `57554ff216`). Another
 package and its base are named with `--series` and `--old-base` (a repo-relative or absolute directory, and a sha the
 repository also holds).
 
@@ -27,8 +27,8 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-DEFAULT_SERIES = os.path.join("patches", "main-5db64b793e-r5-dev")
-DEFAULT_OLD_BASE = "5db64b793e9f31a7f2e9b28a057bda76ea2aee82"
+DEFAULT_SERIES = os.path.join("patches", "main-57554ff216-r5-dev")
+DEFAULT_OLD_BASE = "57554ff216c188e5b190cfdfc74ef567b3713209"
 
 
 def git(tree: str, *args: str, env: dict | None = None, check: bool = True, data: bytes | None = None) -> str:

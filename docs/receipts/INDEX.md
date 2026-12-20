@@ -1052,6 +1052,8 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-988-decayed-resume-real-traffic/out/03-B/result.json` | `spark6:work/OTS-988/out/03-B/result.json` | `a5a2412180aa91e6` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
 | `docs/receipts/OTS-988-decayed-resume-real-traffic/out/04-A/result.json` | `spark6:work/OTS-988/out/04-A/result.json` | `77667e1e1c0ab84f` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
 | `docs/receipts/OTS-988-decayed-resume-real-traffic/out/99-COLD/cold.json` | `spark6:work/OTS-988/out/99-COLD/cold.json` | `e02b11246ccd1afa` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
+| `docs/receipts/OTS-1534/in/qf_harness.py` | committed directly by OTS-1534 (`401da00cab`), no `work/` source | `4606732e34f6d2cb` | OTS-1534 (resume-window harness; indexed by OTS-1911) |
+| `docs/receipts/OTS-1534/in/resume.r3.py` | committed directly by OTS-1534 (`401da00cab`), no `work/` source | `33134aed6534e96b` | OTS-1534 (resume-window harness; indexed by OTS-1911) |
 
 ## Already tracked elsewhere
 
