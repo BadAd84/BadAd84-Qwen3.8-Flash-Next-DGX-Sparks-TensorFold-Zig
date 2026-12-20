@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # apply.sh [--check] TREE - the r5-dev composition, in filename order onto a pristine TensorFold checkout at the base.
-# Base: upstream ashhart/TensorFold main at 57554ff216c188e5b190cfdfc74ef567b3713209 (2026-12-19). CHECKPOINT: OTS-1907 + OTS-1929 re-seat + OTS-1909's 0066, 42 patches + the 0065 pins file = 43 files, see RECORD.md.
+# Base: upstream ashhart/TensorFold main at 57554ff216c188e5b190cfdfc74ef567b3713209 (2026-12-19). CHECKPOINT: OTS-1907 + OTS-1929 re-seat + OTS-1909's 0066, OTS-1986's 0067, 43 patches + the 0065 pins file = 44 files, see RECORD.md.
 # Unified series combining main (b25ea98de-r5-dev: 0004 Windows fix, 0046 packers_max=16, 0051-0055, 0060 contract
 # limits SMS/ABSENT + qmmf_ld 13.3 receipts) and checkpoint-resync-qwen (0050, 0056, 0057/0051, 0058/0060, 0059),
 # with upstream-merged patches 0001 (#4075), 0014 (#3218), 0024 (#5738), 0042 (#5704, keeping cuda_part_rows_test.zig

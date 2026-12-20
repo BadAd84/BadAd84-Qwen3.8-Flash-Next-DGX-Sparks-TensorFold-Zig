@@ -1,0 +1,201 @@
+diff --git a/zig/src/families/flashnext/cuda_kv_parts_test.zig b/zig/src/families/flashnext/cuda_kv_parts_test.zig
+index 1a27bf08..499c4c38 100644
+--- a/zig/src/families/flashnext/cuda_kv_parts_test.zig
++++ b/zig/src/families/flashnext/cuda_kv_parts_test.zig
+@@ -54,6 +54,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 r.engine.round_graph = .{};
+                 r.engine.graphs = .{};
+                 r.engine.heads = .full;
++                r.engine.kv = .bf16;
+                 r.engine.carve = null;
+                 r.parts = .{ .on = true };
+                 r.start = cuda.usage(false).device;
+@@ -97,7 +98,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+ 
+         fn kvOf(tokens: usize) usize {
+-            return seq_parts.kvPartsBytes(capOf(tokens), .full);
++            return seq_parts.kvPartsBytes(capOf(tokens), .full, .bf16);
+         }
+ 
+         test "Flash Next KV parts: a growing conversation (9.5K, 9.9K, 38.5K, 42K) keeps one idle KV block when uncapped" {
+@@ -200,9 +201,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             const edit_cap: usize = 2_306 + 512 + 32;
+             const gsm_cap: usize = 4_200;
+             const big_gsm_cap: usize = 65_700;
+-            const long_kv = seq_parts.kvPartsBytes(long_cap, .full);
+-            const short_kv = seq_parts.kvPartsBytes(short_cap, .full);
+-            const edit_kv = seq_parts.kvPartsBytes(edit_cap, .full);
++            const long_kv = seq_parts.kvPartsBytes(long_cap, .full, .bf16);
++            const short_kv = seq_parts.kvPartsBytes(short_cap, .full, .bf16);
++            const edit_kv = seq_parts.kvPartsBytes(edit_cap, .full, .bf16);
+             try t.expect(long_kv > Parts.default_max_kv_bytes);
+             try t.expect(short_kv + edit_kv <= Parts.default_max_kv_bytes);
+ 
+@@ -312,7 +313,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             r.stream = .{ .d = &r.d, .handle = @ptrFromInt(0x8067) };
+             const cap: usize = @min(340_032, prompt.max_tokens);
+             const block: cuda.DeviceBuffer = .{ .d = &r.d, .ptr = 0x1000_0000, .len = seq_parts.seqPartsBytes(.full), .borrowed = true };
+-            const kv_block: cuda.DeviceBuffer = .{ .d = &r.d, .ptr = 0x2000_0000, .len = seq_parts.kvPartsBytes(cap, .full), .borrowed = true };
++            const kv_block: cuda.DeviceBuffer = .{ .d = &r.d, .ptr = 0x2000_0000, .len = seq_parts.kvPartsBytes(cap, .full, .bf16), .borrowed = true };
+             const sk: wg.SharedKey = .{ .lanes = 7, .rows = 21, .attn = false, .shape = 1, .moving = 1 };
+             const hk: wg.HeadManyKey = .{ .lanes = 7, .rows = 7, .scores = true, .shape = 2, .moving = 2 };
+             const rk: wg.RollbackKey = .{ .keep = 2, .shape = 3, .moving = 3 };
+diff --git a/zig/src/families/flashnext/cuda_seq_parts.zig b/zig/src/families/flashnext/cuda_seq_parts.zig
+index 5e2a6346..86215b14 100644
+--- a/zig/src/families/flashnext/cuda_seq_parts.zig
++++ b/zig/src/families/flashnext/cuda_seq_parts.zig
+@@ -17,6 +17,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const sizes = @import("cuda_seq_bytes.zig").NS(S);
+         const Heads = @import("cuda_heads.zig").NS(S).Heads;
+         const Parts = @import("cuda_lane_parts.zig").Parts;
++        const Kv = @import("cuda_kv.zig").NS(S).Kv;
+ 
+         /// A sequence's fixed-size buffers in one block (newSeqIn) at heads `h`.
+         pub fn seqPartsBytes(h: Heads) usize {
+@@ -25,9 +26,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+ 
+         /// Total bytes for a sequence's contiguous KV/index/pooled caches packed into one 256-byte-aligned block.
+-        pub fn kvPartsBytes(cap: usize, h: Heads) usize {
++        pub fn kvPartsBytes(cap: usize, h: Heads, kv: Kv) usize {
+             const a = std.mem.alignForward;
+-            return attn_n * (2 * a(usize, sizes.kvBytes(cap, h), 256) + a(usize, sizes.indexBytes(cap), 256) + a(usize, sizes.pooledBytes(cap), 256));
++            return attn_n * (a(usize, cap * kv.keyRow(h), 256) + a(usize, cap * kv.valueRow(h), 256) + a(usize, sizes.indexBytes(cap), 256) + a(usize, sizes.pooledBytes(cap), 256));
+         }
+ 
+         /// `n` borrowed views of `len` bytes from `p` on, 256-byte aligned (the block stays its owner's).
+@@ -58,7 +59,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         /// A contiguous sequence whose fixed buffers are views of `block` and KV caches are views of `kv_block`.
+         pub fn newSeqInWithKv(e: *Engine, cap: usize, block: cuda.DeviceBuffer, kv_block: cuda.DeviceBuffer) !Seq {
+-            if (block.len < seqPartsBytes(e.heads) or kv_block.len < kvPartsBytes(cap, e.heads)) return error.UnexpectedTensor;
++            if (block.len < seqPartsBytes(e.heads) or kv_block.len < kvPartsBytes(cap, e.heads, e.kv)) return error.UnexpectedTensor;
+             try clearGraphs(e);
+             if (cap == 0 or cap > prompt.max_tokens) return error.UnexpectedTensor;
+             _ = try prompt.seqBytesPaged(cap, 0, e.heads);
+@@ -66,6 +67,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 .gen = @import("cuda_window_graph.zig").NS(S).nextGen(),
+                 .stream = e.stream.*,
+                 .heads = e.heads,
++                .kv = e.kv,
+                 .conv = &.{},
+                 .state = &.{},
+                 .kc = &.{},
+@@ -86,8 +88,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             seq.state = try viewsAt(e.gpa, e.driver, &at, linear_n, sizes.stateBytes(e.heads));
+             seq.tail = viewAt(e.driver, &at, ple_tail_n * wide * 2);
+             var kat = kv_block.ptr;
+-            seq.kc = try viewsAt(e.gpa, e.driver, &kat, attn_n, sizes.kvBytes(cap, e.heads));
+-            seq.vc = try viewsAt(e.gpa, e.driver, &kat, attn_n, sizes.kvBytes(cap, e.heads));
++            seq.kc = try viewsAt(e.gpa, e.driver, &kat, attn_n, cap * e.kv.keyRow(e.heads));
++            seq.vc = try viewsAt(e.gpa, e.driver, &kat, attn_n, cap * e.kv.valueRow(e.heads));
+             seq.ikc = try viewsAt(e.gpa, e.driver, &kat, attn_n, sizes.indexBytes(cap));
+             seq.pooled = try viewsAt(e.gpa, e.driver, &kat, attn_n, sizes.pooledBytes(cap));
+             return seq;
+@@ -98,7 +100,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             if (cap == 0 or cap > prompt.max_tokens) return error.UnexpectedTensor;
+             part_seq.* = if (parts.on) Parts.take(&parts.seqs, e.driver, seqPartsBytes(e.heads)) catch null else null;
+             errdefer Parts.giveOpt(&parts.seqs, gpa, part_seq);
+-            part_kv.* = if (part_seq.* != null and e.carve == null) Parts.takeKv(&parts.kvs, e.driver, kvPartsBytes(cap, e.heads)) catch null else null;
++            part_kv.* = if (part_seq.* != null and e.carve == null) Parts.takeKv(&parts.kvs, e.driver, kvPartsBytes(cap, e.heads, e.kv)) catch null else null;
+             errdefer Parts.giveOpt(&parts.kvs, gpa, part_kv);
+             return if (part_seq.*) |b| (if (part_kv.*) |kv| try newSeqInWithKv(e, cap, b, kv) else try newSeqIn(e, cap, b)) else try e.newSeq(cap);
+         }
+diff --git a/zig/src/families/flashnext/cuda_seq_parts_test.zig b/zig/src/families/flashnext/cuda_seq_parts_test.zig
+index 490a9fc9..2aac83e1 100644
+--- a/zig/src/families/flashnext/cuda_seq_parts_test.zig
++++ b/zig/src/families/flashnext/cuda_seq_parts_test.zig
+@@ -8,6 +8,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const prompt = @import("cuda_prompt.zig").NS(S);
+         const carve_mod = @import("cuda_carve.zig").NS(S);
+         const seq_parts = @import("cuda_seq_parts.zig").NS(S);
++        const Engine_Kv = @import("cuda_kv.zig").NS(S).Kv;
+ 
+         const Budget = struct {
+             left: usize,
+@@ -83,7 +84,6 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.graphs = .{};
+             engine.heads = .full;
+             engine.kv = .bf16;
+-            engine.kv = .bf16;
+             engine.carve = null;
+ 
+             // A whole free carveout of 256 MiB, the load plan fitted to this engine's window (cuda_lanes_load's shape).
+@@ -139,7 +139,6 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.graphs = .{};
+             engine.heads = .full;
+             engine.kv = .bf16;
+-            engine.kv = .bf16;
+             engine.carve = null;
+ 
+             var block = try cuda.DeviceBuffer.alloc(&d, seq_parts.seqPartsBytes(engine.heads));
+@@ -190,7 +189,6 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.graphs = .{};
+             engine.heads = .full;
+             engine.kv = .bf16;
+-            engine.kv = .bf16;
+             const room = carve_mod.planeBytes(.key, 2048, .full) + carve_mod.planeBytes(.value, 2048, .full);
+             const host = try a.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), room);
+             defer a.free(host);
+@@ -572,7 +570,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             engine.carve = null;
+ 
+             const block: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0x1000_0000, .len = seq_parts.seqPartsBytes(.full), .borrowed = true };
+-            const kv_block: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0x2000_0000, .len = seq_parts.kvPartsBytes(256, .full), .borrowed = true };
++            const kv_block: cuda.DeviceBuffer = .{ .d = &d, .ptr = 0x2000_0000, .len = seq_parts.kvPartsBytes(256, .full, .bf16), .borrowed = true };
+ 
+             // Without a held round graph, opening skips stream sync completely.
+             Hook.len = 0;
+@@ -597,6 +595,51 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             seq1.deinit(a);
+         }
+ 
++        test "openPooled on an fp8 engine keeps the engine's KV format and sizes the pooled block for it" {
++            const Parts = @import("cuda_lane_parts.zig").Parts;
++            const a = std.testing.allocator;
++            PoolMock.reset();
++            var d = PoolMock.makeDriver();
++            var stream: cuda.Stream = .{ .d = &d, .handle = null };
++            var engine: prompt.Engine = undefined;
++            engine.gpa = a;
++            engine.driver = &d;
++            engine.stream = &stream;
++            engine.eos = 7;
++            engine.chunk = 16;
++            engine.round_graph = .{};
++            engine.graphs = .{};
++            engine.heads = .full;
++            engine.kv = .fp8;
++            engine.carve = null;
++            const cap: usize = 512;
++
++            // The pooled block holds fp8 rows: smaller than the bf16 block, and exactly what the views slice.
++            try std.testing.expect(seq_parts.kvPartsBytes(cap, .full, .fp8) < seq_parts.kvPartsBytes(cap, .full, .bf16));
++
++            var parts: Parts = .{ .on = true };
++            defer parts.deinit(a);
++            var ps: ?cuda.DeviceBuffer = null;
++            var pk: ?cuda.DeviceBuffer = null;
++            var pooled = try seq_parts.openPooled(&engine, a, &parts, cap, &ps, &pk);
++            defer pooled.deinit(a);
++            defer Parts.giveOpt(&parts.seqs, a, &ps);
++            defer Parts.giveOpt(&parts.kvs, a, &pk);
++            try std.testing.expect(ps != null and pk != null); // the pooled-KV constructor ran
++            try std.testing.expectEqual(seq_parts.kvPartsBytes(cap, .full, .fp8), pk.?.len);
++            try std.testing.expectEqual(Engine_Kv.fp8, pooled.kv);
++            for (pooled.kc) |b| try std.testing.expectEqual(cap * Engine_Kv.fp8.keyRow(.full), b.len);
++            for (pooled.vc) |b| try std.testing.expectEqual(cap * Engine_Kv.fp8.valueRow(.full), b.len);
++
++            // snapshot -> restore guard (`snap.kv != seq.kv`, cuda_snap.zig restore): a newSeqIn lane and a pooled-KV
++            // lane of one engine must agree, or a snapshot taken on one is refused (KvFormat) on the other.
++            var plain_block = try cuda.DeviceBuffer.alloc(&d, seq_parts.seqPartsBytes(.full));
++            defer plain_block.free();
++            var plain = try seq_parts.newSeqIn(&engine, cap, plain_block);
++            defer plain.deinit(a);
++            try std.testing.expectEqual(plain.kv, pooled.kv);
++        }
++
+         test {
+             _ = @import("cuda_kv_parts_test.zig").NS(S);
+         }

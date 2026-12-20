@@ -3,7 +3,7 @@
 - **Repository:** `ashhart/TensorFold`
 - **Base:** `57554ff216c188e5b190cfdfc74ef567b3713209` (pinned 2026-12-19 01:11Z); old base `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (6,977 upstream commits between)
 - **Edited locally:** yes. 20 patches mechanically re-seated with `scripts/qwen38/zig/target/reseat.py` and the resolvers in `scripts/qwen38/zig/target/resolvers-57554ff216/` (OTS-1907); 21 patches redesigned by hand on the new flashnext layout (OTS-1929); the seven serving-pin patches replaced by one recompute (0065); the OTS-1734 credited-restore free cut onto the series as 0066 (OTS-1909).
-- **State:** the old series' 48 patches complete (42 files) plus 0066 (OTS-1909) = 43 patch files. Nothing retired, nothing left out. Host gates on the OTS-1929 head are in its comment; the OTS-1909 gates (with 0066 and the candidate dev.env) are on OTS-1909. No GPU qualification has run on this composition (S3).
+- **State:** the old series' 48 patches complete (42 files) plus 0066 (OTS-1909) = 43 patch files; plus 0067 (OTS-1986, the pooled-lane kv8 fix) = 44. Nothing retired, nothing left out. Host gates on the OTS-1929 head are in its comment; the OTS-1909 gates (with 0066 and the candidate dev.env) are on OTS-1909. No GPU qualification has run on this composition (S3).
 
 ## Seated by OTS-1907 (20, mechanical)
 0003, 0004, 0005, 0006, 0007, 0008, 0010, 0012, 0013, 0015, 0023, 0025, 0026, 0034, 0038, 0042, 0051, 0056, 0062, 0063.
@@ -40,6 +40,7 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 | patch | lever | what was done | check that still covers it |
 |---|---|---|---|
 | 0066 | credited-restore free (OTS-1734: free the credited restore predecessor before the first in-pass prepare; refuse in-pass marks when the free cannot complete; one log line per credited free) | cut from `ots-752-leg-tree` `6adb9977ff`+`3aff170cba`+`7bdc6ff604` onto the seated base: `lane_cache_queue.freeCredited`, the `Job.restored` hook (`prepareAllowed`), the `Lookup.credited` flag computed beside the budget add, and the `Snaps.cut` gate; the source-order pin joined `cuda_lanes_admission_test.zig` (the leg tree's `cuda_stream_admission_test.zig` does not exist here). `prompt_cache_reserve`/`cuda_lanes_snap` hunks checked against 0053/0054/0055 per the ledger's overlap flag | test-prompt-cache-host, test-flashnext-lanes (the credit test rides the prompt-cache test root), test-flashnext-load-admission |
+| 0067 | kv8 on pooled lanes (OTS-1986: the 0003/0015 re-seat missed upstream 57554ff2's `newSeqInWithKv`, so a lane opened from a pooled KV block ran bf16 KV on an fp8 engine and refused its own snapshot, `KvFormat`) | `newSeqInWithKv` sets `.kv = e.kv` and slices kc/vc at `cap * e.kv.keyRow/valueRow`; `kvPartsBytes` takes the engine's `Kv`; duplicated `engine.kv = .bf16;` lines removed from `cuda_seq_parts_test.zig`; new test `openPooled on an fp8 engine ...` | the new test, load-bearing under three mutants (no `.kv`, bf16 views, bf16 block size) |
 
 0066 applies after 0065 (the pins recompute) but touches no pinned kernel source, so the 0065 fixture is the final tree's recompute; `test-gradient-serving` on the OTS-1909 head proves it.
 
