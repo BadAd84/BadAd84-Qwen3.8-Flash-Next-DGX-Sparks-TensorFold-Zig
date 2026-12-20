@@ -1,0 +1,26 @@
+--- scripts/qwen38/recipe/start.sh.spark6-before	2026-12-20 21:09:12.396755093 +0000
++++ scripts/qwen38/recipe/start.sh	2026-12-20 21:09:12.396001240 +0000
+@@ -123,10 +123,13 @@
+ if [[ ! -f "$HF_CACHE/$sub/config.json" ]]; then missing "$MODEL_ID @ ${rev:0:8} not in $HF_CACHE: $why download it"; fi
+ MODEL_ARG="/root/.cache/huggingface/$sub"
+ 
++# OTS-1912: the argument pre-check runs the engine's own arg parser, and the r2 engine refuses a non-loopback --host without an API key.
++# So the key must reach the pre-check too (by name only, never on a command line). A no-op when the key is unset (production's case).
++KEY_ARGS=(); [[ -z "${TENSORFOLD_API_KEY:-}" ]] || { export TENSORFOLD_API_KEY; KEY_ARGS=(-e TENSORFOLD_API_KEY); }
+ step 2 "Checks: arguments, previous server, port, memory"
+ if (( have_image )); then
+   code=0
+-  docker run --rm --network none --entrypoint /opt/tensorfold/native/bin/tensorfold-native "$IMAGE" \
++  docker run --rm --network none "${KEY_ARGS[@]}" --entrypoint /opt/tensorfold/native/bin/tensorfold-native "$IMAGE" \
+     serve /nonexistent/argument-check --name "$SERVED_NAME" --host "$HOST" --port "$PORT" "${SERVE_ARGS[@]}" "${USER_ARGS[@]}" \
+     >/dev/null 2>"$STATE_DIR/args.err" || code=$?
+   if (( code == 2 )) || ! grep -q 'neither a directory' "$STATE_DIR/args.err"; then
+@@ -170,7 +173,7 @@
+   [[ "$name" == TENSORFOLD_API_KEY ]] && continue
+   ENV_ARGS+=(-e "$name=${!name}")
+ done < <(env | grep -E '^(TENSORFOLD|TF_)[A-Z0-9_]+=' || true)
+-KEY_ARGS=(); [[ -z "${TENSORFOLD_API_KEY:-}" ]] || { export TENSORFOLD_API_KEY; KEY_ARGS=(-e TENSORFOLD_API_KEY); }
++# (KEY_ARGS is defined before step 2, OTS-1912: the argument pre-check needs the key too)
+ # OTS-624 leg B: the looped adapter (TF_FLASHNEXT_LOOP_ADAPTER) lives outside the two standard mounts, so its
+ # directory is mounted read-only at the same path when set - without it the engine cannot open the file from
+ # inside the container and the boot dies on FileNotFound. No change for any boot that does not set it.
