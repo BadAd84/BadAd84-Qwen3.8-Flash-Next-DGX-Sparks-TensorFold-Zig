@@ -29,6 +29,26 @@ recipe `4c0dea8`) and cannot carry those defaults: that recipe has no `CHECKPOIN
 is `bf16|int8|int4` only and it has no `--learn-*` or `--prompt-cache-disk` flag, and nothing there reads
 `TF_FLASHNEXT_MTP_WEIGHTS`. The launcher table under "Build and boot tools" says which file carries what.
 
+**Planned restart on spark6.** Production is the r2 checkpoint, started by the box's `~/checkpoint-serve/start.sh`
+(box copy of `checkpoint-serve/start.sh` here) and supervised by `serve-supervise.sh` with
+`serve/qwen38-checkpoint.conf` installed as `~/.local/lib/serve-supervision/qwen38.conf`. The supervisor's
+`RESTART_CMD` takes `~/work/gpu.lock` with `flock -n`, and while the serve runs its own `qwen6-gpu-lock-holder`
+holds that lock, so on a live serve it exits 75 and changes nothing. A planned restart is one command:
+
+    ~/checkpoint-serve/start.sh planned-restart
+
+It stops the container, waits up to 60 s for the holder to exit, then runs the conf's `RESTART_CMD` unchanged. Its
+refusals all leave production running, so a refusal costs nothing:
+
+- exit 75 `planned-restart refused: a GPU window holds or waits on ~/work/gpu.lock (...)` - a window owns the box.
+  Restart after the window, or let the supervisor restore the serve when it ends.
+- exit 75 `planned-restart refused: a window script is running (...)` - a window driver is mid-run, so the box is
+  not ours even though the lock may be free.
+- exit 1 `holder did not exit; nothing restarted` - the container stopped but the holder outlived the 60 s wait, so
+  nothing was started and the serve stays down until the next `planned-restart` or the supervisor.
+- exit 75 `serve is DOWN: a window took gpu.lock between stop and restart` - a window took the lock in the gap. The
+  serve stays down and the supervisor resumes it after the window.
+
 ## Our arm (`main`)
 
 - **Series.** The dev engine is `patches/main-b25ea98de-r5-dev`: one directory of 40 patches on upstream main
