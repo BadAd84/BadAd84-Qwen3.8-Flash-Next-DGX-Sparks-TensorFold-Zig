@@ -216,19 +216,22 @@ run_pr GRAB=1 HOLDER_PID="$HPID"
 [ "$RC" = 75 ] && [ "$(stopped)" = yes ] && [ "$(restarts)" = 0 ] && echo "$OUT" | grep -q "serve is DOWN: a window took gpu.lock between stop and restart" && ok "planned-restart: a window takes the lock in the gap -> rc 75 and the DOWN message" || bad "case v rc=$RC stopped=$(stopped) $OUT"
 cleanup_pr
 
-# (vi) negative control: the same case (i) against UNPATCHED main start.sh must fail - main has no planned-restart mode
-BASE=$(git -C "$REPO" show refs/remotes/origin/main:scripts/qwen38/checkpoint-serve/start.sh 2>/dev/null || true)
+# (vi) negative control: the same case (i) against the UNPATCHED launcher must fail - it has no planned-restart mode.
+# Pinned to the OTS-2010 base commit, not origin/main: once this lands, main HAS the mode and the control would turn
+# red on every later run (and a checkout whose remote is not named origin would have no such ref at all).
+CONTROL_REV=6113d98f2a3311fa527c60c73121e389526729fe   # main before OTS-2010; byte-equal to the start.sh spark6 ran
+BASE=$(git -C "$REPO" show "$CONTROL_REV:scripts/qwen38/checkpoint-serve/start.sh" 2>/dev/null || true)
 if [ -z "$BASE" ]; then
-  bad "case vi: could not read origin/main's start.sh, so the negative control did not run"
+  bad "case vi: could not read $CONTROL_REV's start.sh, so the negative control did not run"
 else
   printf '%s\n' "$BASE" > "$T/base-start.sh"
-  ! grep -q planned-restart "$T/base-start.sh" && ok "control: main's start.sh names no planned-restart mode" || bad "control: main's start.sh already has planned-restart, so it is not a control"
+  ! grep -q planned-restart "$T/base-start.sh" && ok "control: the pre-OTS-2010 start.sh names no planned-restart mode" || bad "control: the pinned start.sh already has planned-restart, so it is not a control"
   write_pr_conf 'echo RESTART-RAN >> "$T/restart.calls"'
   touch "$UP"; start_holder "$T/holder-quit.sh"
   rm -f "$T/docker.calls" "$T/restart.calls"
   OUT=$(env T="$T" PATH="$T/bin:$PATH" HOME="$T/home" STATE="$T/state" ENV_DIR="$T/env" LOCK_HOLDER=0 \
         SUPERVISE_CONF="$T/conf/qwen38.conf" HOLDER_WAIT_S=20 bash "$T/base-start.sh" planned-restart 2>&1); RC=$?
-  [ "$RC" = 2 ] && [ "$(stopped)" = no ] && [ "$(restarts)" = 0 ] && echo "$OUT" | grep -q "usage:" && ok "control: unpatched main start.sh has no planned-restart mode (rc 2, usage, no stop)" || bad "control rc=$RC stopped=$(stopped) restarts=$(restarts) $OUT"
+  [ "$RC" = 2 ] && [ "$(stopped)" = no ] && [ "$(restarts)" = 0 ] && echo "$OUT" | grep -q "usage:" && ok "control: the unpatched start.sh has no planned-restart mode (rc 2, usage, no stop)" || bad "control rc=$RC stopped=$(stopped) restarts=$(restarts) $OUT"
   cleanup_pr
 fi
 

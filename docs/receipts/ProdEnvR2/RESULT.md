@@ -183,3 +183,13 @@ so it needed no correction. Its three entries are checked against `prod.env`'s p
 The list's citations (`prod.env:108`, `qwen6-start.sh:42-44`) are to the *old* record and the dev launcher;
 `prod.env:108` no longer exists as a row of the refreshed record under any route, which is a second reason
 to leave the list alone until the checker's carried-set question is settled.
+
+## 6. Senior re-check (OTS-2010 review, 2026-12-21)
+
+`inspect.json` is the cutover container (`bdc5c349…`, created `03:13:10Z`), so the capture was taken before
+05:38Z, not at the 05:51Z section 1 states. Production was stopped and restarted by hand at 05:38-05:40Z
+(the supervisor logged "a deliberate stop" at 05:38:05Z and then `start.sh restart` scripts), so the live
+container is now `12164c7a…`, created `2026-12-21T05:40:20Z`, on the same image `sha256:178b93c9…14be0`.
+Its `TF_`/`TENSORFOLD_` rows minus `TENSORFOLD_API_KEY` are byte-identical to `live-env.txt`'s
+(md5 `d4e611008d88e2e80d88b438b5557f8d` for both, read with `ssh spark6 docker inspect`), so the record of
+the env holds; only the container id and creation time in section 1 belong to the earlier container.
