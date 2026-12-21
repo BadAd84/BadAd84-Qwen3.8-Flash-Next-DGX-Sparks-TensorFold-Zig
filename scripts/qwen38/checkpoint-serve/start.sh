@@ -3,8 +3,10 @@
 # the Window D cutover shape). Box copy: ~/checkpoint-serve/start.sh (+ env/dev.env, env/checkpoint.env beside it);
 # source: scripts/qwen38/checkpoint-serve/, deployed from Gitea `main` only, never from a feature branch.
 #
-# What it serves: image tensorfold-qwen38:checkpoint-2026-12-11 (a2de39b9ad74), upstream 5db64b793e + 45 patches
-# (patches/main-5db64b793e-r5-dev, composed tree 6c1544b6e382758d6ef42401170af8a54416c833), main 1ea97c8a. Shape =
+# What it serves (OTS-1902, checkpoint round 2, owner-approved 2026-12-21): image tensorfold-qwen38:ckpt-r2-qwen-b366fa83
+# (sha256:178b93c97d9a...), upstream 57554ff216 + 44 patches, engine source b366fa83, env of record = main's
+# scripts/qwen38/zig/target/env/{dev,checkpoint}.env (OTS-1911/OTS-1912). Previous production: checkpoint-2026-12-11
+# (a2de39b9ad74, upstream 5db64b793e + 45 patches, main 1ea97c8a). Shape =
 # Window D's K'': PARALLEL=6, --context 262144, fp8 KV, INT4-AutoRound, vision on at 16384 image tokens, MTP drafts on,
 # TENSORFOLD_MEMORY_RESERVE_GIB=6, HC_Q12=1, mxfp8 MTP weights, TF_CUDA_CARVEOUT=0, a 4 GiB RAM prompt cache and the
 # disk tier OFF (--spill-gib 0 --prompt-cache-gib 4). It boots through the same recipe launcher (~/qwen-zig/start.sh,
@@ -17,18 +19,19 @@
 #   2. the env of record is the whole environment: env/dev.env then env/checkpoint.env (checkpoint rows win, as in the
 #      windows) are exported and nothing here restates a value of theirs. After the container is created EVERY export
 #      row of both files must be byte-equal in `docker inspect .Config.Env`, otherwise the container is removed and the
-#      boot is refused (exit 3). The only rows this file adds are EXTRA_ROWS, names the record does not state (the
-#      launcher's own Window D rows); check-checkpoint-launcher.py proves they never collide with the record.
+#      boot is refused (exit 3). This file adds no rows of its own. (The 26 Window D EXTRA_ROWS were removed in OTS-1902:
+#      none of the names occurs in the r2 tensorfold-native binary, so they were inert.) The one name it adds is
+#      TENSORFOLD_API_KEY, read from KEY_FILE below and passed by name.
 #   3. shape: see above; every one is a default of this file, overridable only for a window (PARALLEL, KV_DTYPE...).
 #
-# Rollback is the stock serve and nothing in this file touches it: ~/upstream-serve/start.sh (image
-# tensorfold-qwen38:up-1bf3aca1-p4 plus upstream.env). `start.sh stop` here and `upstream-serve/start.sh restart` is the
-# whole rollback. Both launchers own the same container name and the same gpu-lock holder.
+# Rollback (OTS-1902): put back the previous ~/checkpoint-serve (start.sh + env/, saved on the box as
+# ~/checkpoint-serve.bak-ots1902) and restart: image checkpoint-2026-12-11 with its own env of record. The older stock
+# serve, ~/upstream-serve/start.sh (tensorfold-qwen38:up-1bf3aca1-p4), still owns the same container name and lock holder.
 #
 # Stop: ./start.sh stop. Restart: ./start.sh restart (what the supervisor's RESTART_CMD runs). A caller that already
 # holds ~/work/gpu.lock boots with LOCK_HOLDER=0.
 set -euo pipefail
-IMAGE=${IMAGE:-tensorfold-qwen38:checkpoint-2026-12-11}
+IMAGE=${IMAGE:-tensorfold-qwen38:ckpt-r2-qwen-b366fa83}
 PARALLEL=${PARALLEL:-6}
 KV_DTYPE=${KV_DTYPE:-fp8}
 VISION=${VISION:-1}
@@ -41,17 +44,11 @@ ENV_DIR=${ENV_DIR:-$HERE/env}
 C=qwen38-flash-next-tf
 URL=http://127.0.0.1:8888
 
-# Rows the env of record does not state, carried from the launcher Window D booted (scripts/qwen38/zig/qwen6-start.sh's
-# exec env block). They are the Window D container's extras; the full-row gate does not check them (it checks the record).
-EXTRA_ROWS=(
-  TENSORFOLD_PROMPT_CACHE_WHOLE=1 TENSORFOLD_PROMPT_CACHE_WHOLE_MIN=1024
-  TF_FLASHNEXT_BATCH_WINDOWS=1 TF_FLASHNEXT_COPY_MISS=keep TF_FLASHNEXT_COPY_RAMP=jump TF_FLASHNEXT_COPY_RESYNC=1
-  TF_FLASHNEXT_COPY_SHARED=1 TF_FLASHNEXT_COST_RETIME=4 TF_FLASHNEXT_DRAFT_INT4=1 TF_FLASHNEXT_EARLY_DRAW=1
-  TF_FLASHNEXT_FP8_FUSED_SPLIT=4 TF_FLASHNEXT_MULTI_LRU=1 TF_FLASHNEXT_MULTI_MAX=192 TF_FLASHNEXT_MULTI_VERIFY=1
-  TF_FLASHNEXT_NGRAM_LATE=1 TF_FLASHNEXT_NGRAM_PREFETCH=1 TF_FLASHNEXT_NGRAM_RANDOM=1 TF_FLASHNEXT_NGRAM_THREADS=32
-  TF_FLASHNEXT_PREFILL_ROWS=4096 TF_FLASHNEXT_PROMPT_HEAD_SKIP=1 TF_FLASHNEXT_SHARED_SLOT_LD=1 TF_FLASHNEXT_SOLO_MAX=1024
-  TF_FLASHNEXT_UPMIX_DECODE=1 TF_FLASHNEXT_WARM_POOL=8 TF_FLASHNEXT_YARN=0 TF_FLASHNEXT_SHARED_COST_LEVELS=0
-)
+# OTS-1902: the r2 engine refuses a non-loopback bind without TENSORFOLD_API_KEY, so production reads it from KEY_FILE
+# (box copy ~/checkpoint-serve/api.key, mode 0600, never in git) and the recipe passes it to the container by name. A
+# caller that already exports TENSORFOLD_API_KEY (a window kit) keeps its own value. A missing or empty KEY_FILE is not an
+# error here: the recipe's step-2 pre-check then refuses the non-loopback bind loudly, and a loopback window boots keyless.
+KEY_FILE=${KEY_FILE:-$HERE/api.key}
 
 case "${1:-start}" in
   stop)
@@ -103,14 +100,12 @@ mkdir -p "$STATE"
 exec 8>"$STATE/start.lock"
 flock -n 8 || { echo "another start is running"; exit 1; }
 
-# The env of record first, then the launcher's extras; the recipe forwards every TENSORFOLD_*/TF_* name it finds.
+# The env of record, then the API key; the recipe forwards every TENSORFOLD_*/TF_* name it finds (the key by name only).
 set -a
 set +u; . "$ENV_DIR/dev.env"; . "$ENV_DIR/checkpoint.env"; set -u
-for row in "${EXTRA_ROWS[@]}"; do
-  n=${row%%=*}
-  if grep -q "^$n=" "$EXPECTED" || grep -qx "$n" "$UNSET_NAMES"; then echo "EXTRA_ROWS name $n is also a row of the env of record: refusing" >&2; exit 1; fi
-  export "$row"
-done
+if [ -z "${TENSORFOLD_API_KEY:-}" ] && [ -s "$KEY_FILE" ]; then
+  TENSORFOLD_API_KEY=$(tr -d '[:space:]' < "$KEY_FILE"); echo "API key read from $KEY_FILE (value not shown)"
+fi
 set +a
 
 cd "$RECIPE"

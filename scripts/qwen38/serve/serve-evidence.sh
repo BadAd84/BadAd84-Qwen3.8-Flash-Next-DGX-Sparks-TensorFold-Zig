@@ -67,9 +67,18 @@ if last:
   done
 }
 
+# OTS-1902: a key-bound engine answers /metrics 401 without its API key. METRICS_KEY_FILE (config) names the key file; the
+# key goes in a header read from a process substitution, never on a command line. Unset or unreadable: a plain curl.
+metrics_curl() {
+  if [[ -n "${METRICS_KEY_FILE:-}" && -r "$METRICS_KEY_FILE" ]]; then
+    curl -s -m 3 -H @<(printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$METRICS_KEY_FILE")") "$METRICS_URL" 2>/dev/null
+  else
+    curl -s -m 3 "$METRICS_URL" 2>/dev/null
+  fi
+}
 engine() { # rank 0 only: running, waiting, gen tokens running, max KV usage, pool free %
   [[ "$RANK" == 0 && -n "${METRICS_URL:-}" ]] || { printf -- '-\t-\t-\t-\t-'; return; }
-  { curl -s -m 3 "$METRICS_URL" 2>/dev/null; echo "@@HEALTH@@"; curl -s -m 3 "${HEALTH_URL:-}" 2>/dev/null; } | python3 -I -c '
+  { metrics_curl; echo "@@HEALTH@@"; curl -s -m 3 "${HEALTH_URL:-}" 2>/dev/null; } | python3 -I -c '
 import json, re, sys
 text = sys.stdin.read()
 metrics, _, health = text.partition("@@HEALTH@@")

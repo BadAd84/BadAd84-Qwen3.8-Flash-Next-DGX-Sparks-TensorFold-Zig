@@ -356,6 +356,17 @@ grep -q "ALERT MemAvailable 3072 MiB < 4 GiB" "$H0/mock-logs/ALERTS.log" 2>/dev/
 p=$!; sleep 2.5; kill -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
 [[ $(grep -c 'prompt cache' "$rl") == 3 && $(grep -c 'POST' "$rl") == 1 ]] && ok "E4 re-attach from .since adds no duplicate lines" || bad "E4 duplicates: $(wc -l < "$rl") lines"
 
+# OTS-1902: metrics_curl sends the key from METRICS_KEY_FILE as a header file (never argv), plain curl without one
+mkdir -p "$T/kb"; cat > "$T/kb/curl" <<'EOF'
+#!/usr/bin/env bash
+a=NOAUTH; argv="$*"; while (($#)); do [[ $1 == -H && $2 == @* ]] && a="AUTH[$(cat "${2#@}")]"; shift; done; echo "$a ARGV[$argv]"
+EOF
+chmod +x "$T/kb/curl"; printf ' k3y-value \n' > "$T/kb/key"
+mc() { env PATH="$T/kb:$PATH" METRICS_URL=http://x/metrics "$@" bash -c "$(sed -n '/^metrics_curl() {/,/^}/p' "$HERE/serve-evidence.sh"); metrics_curl"; }
+o1=$(mc METRICS_KEY_FILE="$T/kb/key"); o2=$(mc); o3=$(mc METRICS_KEY_FILE="$T/kb/missing")
+[[ "$o1" == "AUTH[Authorization: Bearer k3y-value]"* && "$o1" != *"ARGV["*k3y* ]] && [[ "$o2" == NOAUTH* && "$o3" == NOAUTH* ]] &&
+  ok "E5 /metrics sends the key from METRICS_KEY_FILE as a header file (not argv); no key file -> plain curl" || bad "E5 metrics key: [$o1] [$o2] [$o3]"
+
 # ---- OTS-1458: stray-container guard ---------------------------------------------------------------------------------
 nstops() { [[ -s "$H0/.fake/stops" ]] && wc -l < "$H0/.fake/stops" || echo 0; }
 stray_expect() { # case, want stops, log pattern

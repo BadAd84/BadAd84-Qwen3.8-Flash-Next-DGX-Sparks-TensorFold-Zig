@@ -2,7 +2,8 @@
 # test-start.sh - host test of the production checkpoint launcher (OTS-1387) with a stub docker and a stub recipe.
 # Proves: a clean boot passes the full-row env gate and names the disk flag; a container that drops, changes or
 # adds-over a record row is refused (exit 3, container removed); checkpoint.env wins over dev.env; PROMPT_CACHE_GIB=0,
-# a missing env file and an EXTRA_ROWS/record collision are refused before anything boots.
+# a missing env file is refused before anything boots. OTS-1902: the API key comes from KEY_FILE (passed by name, never
+# printed), a caller's own TENSORFOLD_API_KEY wins, no key file means no key, and the launcher adds no other row.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -68,11 +69,16 @@ run PROMPT_CACHE_GIB=0; [ "$RC" = 2 ] && [ ! -f "$T/recipe.args" ] && ok "cache 
 run PROMPT_CACHE_GIB=1; [ "$RC" = 0 ] && grep -q -- '--prompt-cache-gib 1' "$T/recipe.args" && ok "cache 1 passes through" || bad "cache 1"
 mv "$T/env/checkpoint.env" "$T/env/x"; run; [ "$RC" = 1 ] && [ ! -f "$T/recipe.args" ] && ok "missing env file refused" || bad "missing env rc=$RC"
 mv "$T/env/x" "$T/env/checkpoint.env"
-echo 'export TF_FLASHNEXT_WARM_POOL=9' >> "$T/env/checkpoint.env"; run
-[ "$RC" = 1 ] && echo "$OUT" | grep -q "also a row of the env of record" && ok "EXTRA_ROWS collision refused" || bad "collision rc=$RC $OUT"
+has() { python3 -c "import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])) else 1)" "$T/cenv.json" "$1"; }
+keys() { python3 -c "import json,sys; print(sum(r.startswith('TENSORFOLD_API_KEY=') for r in json.load(open(sys.argv[1]))))" "$T/cenv.json"; }
+run; [ "$RC" = 0 ] && [ "$(keys)" = 0 ] && ok "no key file: no TENSORFOLD_API_KEY in the container" || bad "no-key rc=$RC keys=$(keys)"
+python3 -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if len(r)==5 else 1)" "$T/cenv.json" && ok "launcher adds no row beyond the record (5 of 5)" || bad "extra rows: $(cat "$T/cenv.json")"
+printf ' s3cr3t-from-file \n' > "$T/key"; run KEY_FILE="$T/key"
+[ "$RC" = 0 ] && has TENSORFOLD_API_KEY=s3cr3t-from-file && ! echo "$OUT" | grep -q s3cr3t && ok "KEY_FILE read (trimmed), passed to the recipe, value not printed" || bad "key file rc=$RC $OUT"
+run KEY_FILE="$T/key" TENSORFOLD_API_KEY=caller-key; [ "$RC" = 0 ] && has TENSORFOLD_API_KEY=caller-key && ok "a caller's own key wins over KEY_FILE" || bad "caller key rc=$RC"
+: > "$T/key"; run KEY_FILE="$T/key"; [ "$RC" = 0 ] && [ "$(keys)" = 0 ] && ok "empty key file: no key" || bad "empty key rc=$RC"
 printf 'unset TF_QWEN_PDL\nunset TF_FLASHNEXT_DRAFT_HEAD\nexport TF_FLASHNEXT_BACK=1\nunset TF_FLASHNEXT_BACK\n' >> "$T/env/dev.env"
 printf 'export TF_FLASHNEXT_DRAFT_HEAD=3\n' >> "$T/env/checkpoint.env"
-sed -i '/WARM_POOL=9/d' "$T/env/checkpoint.env"
 run; [ "$RC" = 0 ] && echo "$OUT" | grep -q "gate: 6 rows expected, 2 unset names, 0 failures" && ok "unset rows: last statement wins (re-exported name expected, unset-after-export name not)" || bad "unset accounting rc=$RC $OUT"
 run MUTATE=add:TF_QWEN_PDL=1; [ "$RC" = 3 ] && echo "$OUT" | grep -q "unset name present: TF_QWEN_PDL=1" && ok "container carrying an unset name refused" || bad "unset present rc=$RC $OUT"
 exit $fail
