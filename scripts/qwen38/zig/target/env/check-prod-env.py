@@ -5,14 +5,14 @@
 launcher forwards the whole env of record, so what the container carries is read off the record's own FORM,
 never off a verdict kind:
 
-  carried   every `export NAME=value` row of prod.env, plus image-baked rows: the container must carry
-            the name at exactly that value, and every TF_/TENSORFOLD_ name the container carries must be
-            one of them.
+  carried   the `export NAME=value` rows of prod.env, and only them: the container must carry the name at exactly
+            that value, and every TF_/TENSORFOLD_ name the container carries must be one of them.
   unset     every `unset NAME` row: the container must NOT carry the name.
 
 The register's `# prod <kind> NAME:` verdicts stay as provenance only (measured, launcher, debt, inert ...):
 they say how a value was decided and never whether the container carries it. Every row still needs one
-(UNVERDICTED), so no row enters the record without its route.
+(UNVERDICTED), so no row enters the record without its route. A `# image-baked NAME=value:` line is not a second
+way to be carried: it only exempts its name from UNVERDICTED, and never makes a name carried.
 
 Findings:
 
@@ -87,7 +87,8 @@ def prod_settings(path):
 
 
 def verdicts(path, tag):
-    """name -> verdict kind from `# <tag> <kind> NAME: ...`, plus the image-baked names (always carried)."""
+    """name -> verdict kind from `# <tag> <kind> NAME: ...`, plus the image-baked names (UNVERDICTED-exempt, not
+    carried: a name is carried only when the record exports it — see the docstring)."""
     kinds, baked, problems = {}, set(), []
     pattern = re.compile(r"^#\s*" + re.escape(tag) + r"\s+" + VERDICT_KINDS + r"\s+([A-Z0-9_]+)\s*:\s*(.*)$")
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -171,8 +172,9 @@ def main():
     skip = {s.strip() for s in args.skip.split(",") if s.strip()}
 
     stated = {n: v for n, v in values.items() if prefix.search(n) and n not in skip}
-    # The record's own form decides: an export row is carried (so is an image-baked name the record
-    # exports), an unset row is not. The verdict kind is provenance and plays no part here.
+    # The record's own form decides: an `export` row is carried and an `unset` row is not. An image-baked name is
+    # carried only if the record exports it; baked otherwise just exempts it from UNVERDICTED (see the docstring).
+    # The verdict kind is provenance and plays no part here.
     carried = {n: v for n, v in stated.items() if v[0] == "value"}
     unset = {n for n, v in stated.items() if v[0] == "unset"}
     for name in sorted(stated):

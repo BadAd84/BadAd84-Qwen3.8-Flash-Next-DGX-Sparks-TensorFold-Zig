@@ -141,6 +141,7 @@ MAIN_ENV_REQUIRED = {
 # consulted and is kept only so a container that still carries it is not blamed for it. TF_FLASHNEXT_HC_Q12 is 0 in
 # dev.env (dev.env:333) and 1 in checkpoint.env's overlay and in prod.env (prod.env:546); both are accepted.
 MAIN_ENV_PROD_EXCEPTIONS = {
+    # Vestigial since r2 (OTS-2013): no prod.env row, so check-env never consults it. Kept, not deleted.
     "TF_FLASHNEXT_MTP_FP8": None,  # absent on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS=mxfp8)
     "TF_FLASHNEXT_HC_Q12": ("0", "1"),  # 0 is the dev.env value (dev.env:333), 1 is prod.env:546
 }

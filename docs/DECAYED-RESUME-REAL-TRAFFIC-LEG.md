@@ -71,7 +71,14 @@ Because raw prompts are neither stored in LiteLLM nor allowed off their host, `e
 
 ### Exact launch command (full production env block, no disk tier)
 
-To prevent production-drift (omitting `TENSORFOLD_PROMPT_CACHE_WHOLE=1`, `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN=1024`, `TENSORFOLD_WARM_TURNS=0`, `TF_FLASHNEXT_MULTI_LRU=1`, or other production settings from `scripts/qwen38/zig/target/env/prod.env` section 1 and `scripts/qwen38/zig/qwen6-start.sh:100-109`), every ABBA boot MUST launch with this exact command (differing ONLY in `ARM_EVICT=main|decayed_resume`, plus `--prompt-cache-gib 0` on `99-COLD`):
+To prevent production-drift (omitting `TENSORFOLD_WARM_TURNS=0` or other production settings from
+`scripts/qwen38/zig/target/env/prod.env`'s `export` rows — the r2 record has no section 1 (OTS-2013): it states 274
+of them (`docs/receipts/ProdEnvR2/RESULT.md`: "record exports 274 rows") and all 274 are carried, byte-equal, by the
+container that record describes (`docs/receipts/ProdEnvR2/live-env.txt`); it does not carry
+`TENSORFOLD_PROMPT_CACHE_WHOLE`, `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN` or `TF_FLASHNEXT_MULTI_LRU`, which the r2
+engine has no reader for (`docs/receipts/ProdEnvR2/RESULT.md` section 7) — and from
+`scripts/qwen38/zig/qwen6-start.sh:96-115`), every ABBA boot
+MUST launch with this exact command (differing ONLY in `ARM_EVICT=main|decayed_resume`, plus `--prompt-cache-gib 0` on `99-COLD`):
 
 ```bash
 cd "$HOME/qwen-zig"
@@ -102,12 +109,53 @@ exec env \
   ./start.sh restart --dashboard --prompt-cache-gib "$CACHE_GIB"
 ```
 
-Documented `main`-only differences vs `prod.env` section 1 (verified mechanically by `evict_replay.py check-env`):
-- `TENSORFOLD_CUDA_KERNELS=native` (replaces captured `sm121`: `main` refuses captured kernels with `--kv-cache fp8` + `TF_FLASHNEXT_KV_PAGES`, `docs/ENV-REGISTER.md`).
-- `TF_FLASHNEXT_KV_PAGES=4096` (`main`-only page pool required for 8 x 262,144, `dev.env:80`).
-- `TF_FLASHNEXT_MTP_WEIGHTS=mxfp8` (replaces `TF_FLASHNEXT_MTP_FP8` overlay path which has no reader on `main`, `qwen6-start.sh:38-40`).
-- `TF_FLASHNEXT_HC_Q12=0` (dev default vs `1` in `prod.env:108`, `qwen6-start.sh:42-44`).
-- `TF_CACHE_EVICT` (`main` on Arm A, `decayed_resume` on Arm B: the single variable under test).
+The block and the differences below were written against the **zmerge8** record, whose section 1 carried the
+launcher's 54 values (`docs/receipts/ProdEnvAudit/prod.env.zmerge8`, the `export` rows above its
+`# --- explicit defaults` line), and the leg ran under that record (`env.txt` compared equal across the ABBA boots —
+`docs/receipts/OTS-988-decayed-resume-real-traffic/env-diff-audit.txt`). Under the r2 record the same comparison is
+wider and the block is a partial restatement of the environment of record, so what a re-run reads is part of
+describing the record (OTS-2013).
+
+The carried set comes from the record's form — an `export` row is carried, an `unset` row is not — and the verdict
+kind is provenance only. `check-prod-env.py` reads the record that way against the live container (`check-prod-env.py
+--inspect docs/receipts/ProdEnvR2/inspect.json`: `317 rows compared (274 carried, 43 unset; 322 in the file, 5
+skipped), 274 in the container, 274 equal, 0 problem(s)`). `evict_replay.py check-env` now reads **every** `export`
+row of that record rather than section 1's 54, and compares the ones in its scope (`evict_replay.py:122-129`: the
+`TF_FLASHNEXT_*` and `TENSORFOLD_PROMPT_CACHE_*` prefixes plus `TENSORFOLD_WARM_TURNS` and
+`TENSORFOLD_MEMORY_RESERVE_GIB`) — 103 of the record's 274 rows (`scripts/qwen38/zig/target/env/prod.env`: 100
+`TF_FLASHNEXT_`, 1 `TENSORFOLD_PROMPT_CACHE_`, plus those two). Its exemptions are `MAIN_ENV_REQUIRED`
+(`evict_replay.py:135-139` — all three equal the record's own exports: `prod.env:66`, `:594`, `:626`), the
+`TF_CACHE_EVICT` arm value, and `MAIN_ENV_PROD_EXCEPTIONS` (`evict_replay.py:143-147`). A boot carrying the record's
+274 exports passes it clean, so a re-run boots the record, not this block. Of the block's 55 setting names (its
+other 11 words are the launcher's own `exec env` settings, which are not env rows), 18 carry the record's value and
+the 19th is `TF_CACHE_EVICT` — the record's row `main` on Arm A (`prod.env:230`, `live-env.txt:35`), `decayed_resume`
+on Arm B: the variable under test. The remaining 36 are these:
+- Six rows whose value the block states differently from the record. Five differ as leftovers of the older record:
+  `TENSORFOLD_MEMORY_RESERVE_GIB` (block 10, record 6, `prod.env:114` and `live-env.txt:12`),
+  `TF_FLASHNEXT_DRAFT_DEPTH_SHARED` (7 against 0, `:454`, `live-env.txt:83`), `TF_FLASHNEXT_FP8_PROMPT_TILES` (1
+  against 0, `:478`, `live-env.txt:88`), `TF_FLASHNEXT_PRODUCT_STREAMS` (8 against 16, `:650`, `live-env.txt:129`) and
+  `TF_FLASHNEXT_SHARED_EARLY_ROWS` (6 against 0, `:746`, `live-env.txt:152`). Those five equal the zmerge8 section-1
+  rows (`prod.env.zmerge8:36`, `:90`, `:105`, `:147`, `:168`); `dev.env` states the r2 value for all five
+  (`dev.env:17`, `:505`, `:509`, `:45`, `:227`), so a re-run boots the record's. The sixth is the one difference
+  check-env exempts: `TF_FLASHNEXT_HC_Q12=0` (the `dev.env:333` value the launcher states, `qwen6-start.sh:42-44`;
+  the record exports `1` at `prod.env:546`, `live-env.txt:105`, so check-env accepts either arm value).
+- 30 names the r2 record states no row for, because the served engine reads none of them: the block's
+  `TENSORFOLD_PROMPT_CACHE_WHOLE`, `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN`, `TF_FLASHNEXT_MULTI_LRU`,
+  `TF_FLASHNEXT_MULTI_MAX`, `TF_FLASHNEXT_MULTI_VERIFY`, the `TF_FLASHNEXT_COPY_*` four, `TF_FLASHNEXT_BATCH_WINDOWS`,
+  `TF_FLASHNEXT_COST_RETIME`, `TF_FLASHNEXT_DRAFT_INT4`, `TF_FLASHNEXT_EARLY_DRAW`, `TF_FLASHNEXT_FP8_FUSED_SPLIT`,
+  the `TF_FLASHNEXT_NGRAM_*` four, `TF_FLASHNEXT_PREFILL_ROWS`, `TF_FLASHNEXT_PROMPT_HEAD_SKIP`,
+  `TF_FLASHNEXT_QSA_SELECT`, `TF_FLASHNEXT_QSA_TILE`, `TF_FLASHNEXT_REDUCE_ACT`, `TF_FLASHNEXT_SEQ_POOL`,
+  `TF_FLASHNEXT_SHARED_COST_LEVELS`, `TF_FLASHNEXT_SHARED_SLOT_LD`, `TF_FLASHNEXT_SOLO_MAX`,
+  `TF_FLASHNEXT_UPMIX_DECODE`, `TF_FLASHNEXT_WARM_POOL` and `TF_FLASHNEXT_YARN`. Each carries a `retired` verdict in
+  `register.env`, and none of them is a row of `prod.env` or appears in the capture
+  (`docs/receipts/ProdEnvR2/live-env.txt`). A boot that carries them fails check-env on each as
+  `unexpected extra knob`, not as drift, and a boot of the record's own env carries none of them. The dev launcher's
+  `exec env` states 26 of the 30 (`qwen6-start.sh:100-114`), which is why the block reads like production's env and
+  is still not it.
+
+`evict_replay.py`'s main-only exception entry `TF_FLASHNEXT_MTP_FP8: None` is vestigial since r2 (OTS-2013): the
+record has no such row (`docs/receipts/ProdEnvR2/live-env.txt` does not carry it), so it is out of check-env's scope
+and that branch is never reached. It is left in place so the "overlay path, expected absent" fact stays stated.
 
 ### Production pool size arithmetic (`docs/receipts/KvTierShip/SHAPES.md`)
 

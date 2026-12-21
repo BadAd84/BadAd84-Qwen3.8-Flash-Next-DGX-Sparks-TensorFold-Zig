@@ -7,41 +7,62 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
 
 | file | rows | what it currently is |
 |---|---:|---|
-| `scripts/qwen38/zig/target/env/dev.env` | 133 exports + 9 unsets | the dev arm, complete against the composed main tree's table (gate `coverage: 128 settings in scope, set 128, missing 0`, `--strict-carried` rc 0; the 26 engine defaults of OTS-482 are receipted in `docs/receipts/EnvDefaults482/`) |
-| `scripts/qwen38/zig/target/env/prod.env` | 116 (99 exports + 17 unsets) | the production engine's complete record: 54 launcher values, 61 pinned engine defaults with read sites, 1 never compared (`TENSORFOLD_API_KEY`); the derived table and its provenance are in `docs/receipts/ProdEnvAudit/` |
+| `scripts/qwen38/zig/target/env/dev.env` | 317 (274 exports + 43 unsets) in the `TENSORFOLD_`/`TF_` names, the same 317 the r2 record states (test 2), plus 5 unsets outside those prefixes | the dev arm, complete against the composed main tree's table (gate `coverage: 128 settings in scope, set 128, missing 0`, `--strict-carried` rc 0; the 26 engine defaults of OTS-482 are receipted in `docs/receipts/EnvDefaults482/`) |
+| `scripts/qwen38/zig/target/env/prod.env` | 322 (274 exports + 48 unsets) | the production engine's complete record of `tensorfold-qwen38:ckpt-r2-qwen-b366fa83` (engine source `b366fa83`), written by `zig/target/env/gen-prod-env.py` from the env of record the r2 launcher forwards (`dev.env`, then `checkpoint.env`, last value wins). The carried set comes from the record's form — an `export` row is carried, an `unset` row is not — and the verdict kind is provenance only. The capture and its 309-row settings table are in `docs/receipts/ProdEnvR2/`; the zmerge8 record this replaced is kept in `docs/receipts/ProdEnvAudit/` |
+
+**The production record's rule (OTS-2013).** The carried set comes from the record's own form: an
+`export NAME=value` row is carried, an `unset NAME` row is not. The verdict kind is provenance only — it says how
+a value was decided, never whether the container carries it. `check-prod-env.py` enforces both directions against
+the live container (`MISSING`/`DIFF` for an `export` row, `PRESENT` for an `unset` name the container carries,
+`EXTRA` for a carried name the record does not export), and `UNVERDICTED` for a row with no `# prod` verdict, so no
+row enters the record without its route. Its rule is proven by `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh`
+(`SELFTEST-OK 7`, `--mutant` fails), whose seventh case is this record against the capture.
 
 ## The rule's tests, against those files
 
-1. **Every row set in both files.** Met for `prod.env`: 116 rows, read as `coverage: 116 settings in scope, set
-   116, missing 0, absent 17, annotations 116, worklist markers 0, passage-lost 0` against the production table,
-   and `citations: 116/116 resolve; 116/116 cited lines contain the name` (`check-prod-rows.py`). The
-   production tree carries no settings table (its build source tar has zero `environment.zig`), so the table is
-   derived from the served binary's 116 names plus the vision helper's two; the derivation and the source's
-   sha256 are in `docs/receipts/ProdEnvAudit/`. (2026-11-28: `TENSORFOLD_WARM_DELAY_MS` and
+1. **Every row set in both files.** Met for `prod.env`: 322 rows, read as `coverage: 309 settings in scope, set
+   309, missing 0, absent 48, annotations 309, worklist markers 0, passage-lost 0` against the r2 engine's own
+   settings table, and `citations: 322/322 resolve; every cited line contains the name; register cites match`
+   with `rows: table 309 + outside-table 13 = prod.env 322` (`docs/receipts/ProdEnvR2/check-prod-rows.py`). The r2
+   engine does carry a settings table, so the table is read, not reconstructed from strings: 309 rows in the
+   flashnext, cuda and common scopes, each cited to its rule row in the copied table source under
+   `docs/receipts/ProdEnvR2/src/`, from the composed tree `r2-composed-b366fa83.tar.gz` (sha256
+   `42b575ef7b51...`, `patches/main-57554ff216-r5-dev/RECORD.md`); the 13 names outside it carry `launcher` or `raw`
+   verdicts, the kinds that exist for names without a rule row. (2026-11-28: `TENSORFOLD_WARM_DELAY_MS` and
    `TF_FLASHNEXT_ROCE_MAX` left the record — their readers cannot act in the recorded production shape; the
    held-out proof and its live check are `UNREACHABLE` in `docs/receipts/ProdEnvAudit/check-prod-rows.py`,
-   OTS-259 R11.)
+   OTS-259 R11. Neither name is a row of the r2 record and neither appears in the captured environment
+   (`docs/receipts/ProdEnvR2/live-env.txt`).)
 2. **`dev.env` is `prod.env` plus candidates**, applied to names both engines read. Measured by name against
-   the 116-row production set: **24 names both files state**; **92 production rows `dev.env` omits** (the ones
-   the dev engine does not read are `retired` on the dev side, with the production engine still setting them);
-   **93 dev rows have no production row**, so they are additions on the dev engine, not candidates waiting on a
-   table that does not exist.
+   the 322-row production set: the two files state the same 317 `TENSORFOLD_`/`TF_` names (the 317 of
+   `prod-env: 317 rows compared (274 carried, 43 unset; 322 in the file, 5 skipped), 274 in the container, 274 equal,
+   0 problem(s)` that `check-prod-env.py --inspect docs/receipts/ProdEnvR2/inspect.json` prints), so **no production
+   row `dev.env` omits** and **no dev row without a production row** — the record is generated from `dev.env` plus
+   `checkpoint.env`, so their difference is what `checkpoint.env` resolves: one value among the 317,
+   `TF_FLASHNEXT_HC_Q12` (`dev.env:333` 0, `prod.env:546` 1).
    - **The 2 overturn rows are resolved per engine, with evidence, and are not violations.**
-     `TENSORFOLD_CUDA_KERNELS`: the r5 images bake a captured kernel set, and the dev engine refuses a captured set
-     with fp8 KV and with the page pool (`cuda_lanes_load.zig:33,35`), so the dev file states `native`; the register
-     already carried `image-baked` and `debt` verdicts for it naming that evidence. `TF_FLASHNEXT_PRODUCT_STREAMS`:
-     no read call exists in the dev tree, the recipe's `config.sh` computes it at 5, and production's launcher
-     overrides 8; it is a launcher-carried name, not a lever on this serve.
+     `TENSORFOLD_CUDA_KERNELS`: the r2 container carries it at `native` (`docs/receipts/ProdEnvR2/live-env.txt:2`)
+     and `dev.env:93` states the same value, so the record no longer overturns anything. The evidence stands: the
+     images carry a captured set in their own ENV (`register.env:13`), and the engine refuses a captured set with
+     fp8 KV and with the page pool (`cuda_lanes_load.zig:33,35`); the register carries the `image-baked` and `debt`
+     verdicts naming that (`register.env:13,14`). `TF_FLASHNEXT_PRODUCT_STREAMS`: patch 0058 gives it a reader
+     (`cuda_lanes_load.zig:143`, `register.env:62`), and under r2 the record and `dev.env:45` both state 16
+     (`docs/receipts/ProdEnvR2/live-env.txt:129`), so the old dev-5/production-8 split is gone.
 3. **One verdict a row, in the register, with evidence.** Met for every case where the answer is known.
    `check-env-coverage.py` now accepts the rule's seven kinds alongside the legacy `default-ok` and `unreachable`,
    requires an evidence path on the verdict's own line, and exempts `retired`, `raw`, `launcher` and `absent` from
-   table-row staleness test (those kinds exist for names without a row). The production table is read now: 116
-   `prod` verdicts (52 `measured`, 2 `launcher`, 38 `debt`, 17 `inert`, 7 `absent`), all cited, and the 93
-   dev-only names are additions. The dev arm is complete: 142 of 142 `dev.env` rows (133 exports + 9 unsets)
-   carry one verdict (11 `measured`, 67 `inert`, 46 `debt`, 13 `launcher`, 3 `absent`, 2 `raw`), the one legacy
-   `default-ok` line is
-   `absent`, 0 `unreachable` lines existed, and the coverage gate reads `annotations 102`. Two moves since the
-   2026-11-26 pass account for the difference from that pass's 116: `TF_FLASHNEXT_HC_Q12=0` joined `dev.env`
+   table-row staleness test (those kinds exist for names without a row). The production table is read now: 322
+   `# prod` verdicts, set-equal with `prod.env`, exactly one a row and every one cited —
+   `verdicts: 322 tagged verdicts, one a row, set-equal with prod.env yes` and
+   `citations: 322/322 resolve` (`docs/receipts/ProdEnvR2/check-prod-rows.py`). Each row's kind is its untagged
+   dev-arm kind, so no verdict was hand-picked for r2 (`docs/receipts/ProdEnvR2/RESULT.md` section 7). The 116-row
+   zmerge8 pass this replaces — 52 `measured`, 2 `launcher`, 38 `debt`, 17 `inert`, 7 `absent` — stays readable as
+   the preserved `# prod` block in
+   `docs/receipts/ProdEnvAudit/register-prod.zmerge8.txt`, and what follows is that older pass, kept as the record
+   of what was measured when it ran: the dev arm was complete, 142 of 142 `dev.env` rows (133 exports + 9 unsets)
+   carrying one verdict (11 `measured`, 67 `inert`, 46 `debt`, 13 `launcher`, 3 `absent`, 2 `raw`), the one legacy
+   `default-ok` line `absent`, 0 `unreachable` lines, the coverage gate reading `annotations 102`. Two moves since
+   that 2026-11-26 pass account for the difference from its 116 rows: `TF_FLASHNEXT_HC_Q12=0` joined `dev.env`
    through PR #3 (OTS-32), commit `c85999629`, merge `9e6950c17` at 2026-11-26T14:51:19Z, seven minutes after
    PR #2 merged (its verdict was already `raw`, a raw getenv with no table row); OTS-36 moved
    `TF_FLASHNEXT_GATHER_THREADS` from `debt` to `inert` (NO-SPEED-EFFECT from its read site); and 0048's
@@ -57,16 +78,22 @@ measured state against it, written 2026-11-23, so the gaps are worked rather tha
    launcher against the `production` branch and against the dev launcher, and both recipe copies' filter lines
    against the recorded line: 5 checks, 0 drifted), and `check-launcher-contract.py` proves every promoted
    `dev.env` row in a documented state (`launcher 14, engine-default 79, env-carried 21`) with an explicit off
-   arm for all 80 switch names (`0 problem(s)`). `TF_FLASHNEXT_PRODUCT_STREAMS` is the one launcher-wins row
-   (`dev.env` 5, the launcher 8) and the contract prints it as a NOTE.
+   arm for all 80 switch names (`0 problem(s)`). `TF_FLASHNEXT_PRODUCT_STREAMS` was the one launcher-wins row
+   (`dev.env` 5, the launcher 8) and the contract prints it as a NOTE. Under r2 both state 16 (`dev.env:45`,
+   `qwen6-start.sh:111`), so the NOTE no longer separates the two arms (test 2).
 5. **Tables that predate a promotion are marked.** The dev speed tables predate the launcher widening and the
    tier's default, and their headers cite the environment they ran in rather than a promotion stamp. The stamp
    belongs on each table when the promotions land.
 
 ## Worklist, in order
 
-1. Done, measured: every `dev.env` row carries one verdict in the register (116 of 116 at that pass, 117 today — test 3; 107 entries added:
-   57 `inert`, 28 `debt`, 12 `launcher`, 6 `measured`, 3 `absent`, 1 `raw`), so 0 rows are unclassified.
+1. Done, measured: every `dev.env` row carries one verdict in the register (116 of 116 at that pass, and that
+   pass's 107 entries added:
+   57 `inert`, 28 `debt`, 12 `launcher`, 6 `measured`, 3 `absent`, 1 `raw`), so 0 rows are unclassified. The count
+   that measured is now test 3's, not this one's: `dev.env` states 317 names (test 2) and `gen-prod-env.py` carries
+   each row's untagged dev-arm kind onto its `# prod` line (that is why no verdict was hand-picked for r2 —
+   `docs/receipts/ProdEnvR2/RESULT.md` section 7), so a dev row without a kind would show as `UNVERDICTED` in
+   `check-prod-env.py` and test 3 reads no such finding across 322 rows.
 2. Done, measured: the one legacy `default-ok` line is `absent` (TF_ROCE_GID_INDEX, a presence test); 0
    `unreachable` lines were present.
 3. For each retired patch, check the upstream name at its absorbing commit against ours and adjust every env
