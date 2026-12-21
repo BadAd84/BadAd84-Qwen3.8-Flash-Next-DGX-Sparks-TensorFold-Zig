@@ -10,6 +10,7 @@
 #   present         `unset` row present in the container             -> PRESENT, rc 1
 #   diff            value differs                                    -> DIFF, rc 1
 #   wrong-image     the container is not the pinned image            -> rc 3
+#   real-r2-record  prod.env against ProdEnvR2/inspect.json          -> rc 0, 0 problems
 # The `clean` case is itself the verdict-kind proof: every row is `debt`/`inert`, kinds the old
 # CARRIED_KINDS gate treated as "not carried".
 # `--mutant` restores the old CARRIED_KINDS gating in a copy of the gate and expects this selftest to FAIL.
@@ -81,6 +82,18 @@ run extra "$T/extra.json" 1 '^EXTRA TF_FOUR'
 run present "$T/present.json" 1 '^PRESENT TF_THREE'
 run diff "$T/diff.json" 1 '^DIFF TF_TWO'
 run wrong-image "$T/img.json" 3 ''
+
+# the real r2 record against the captured r2 container (274 exports carried, 48 unsets absent)
+CASES=$((CASES + 1))
+ENVD=$HERE/../../../scripts/qwen38/zig/target/env
+python3 "$GATE" --prod "$ENVD/prod.env" --register "$ENVD/register.env" --inspect "$HERE/../ProdEnvR2/inspect.json" > "$T/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -q ' 0 problem(s)' "$T/out"; then
+  echo "PROD-ENV-SELFTEST real-r2-record ok [rc 0, $(tail -1 "$T/out")]"
+else
+  echo "PROD-ENV-SELFTEST real-r2-record FAILED rc $rc: $(tail -2 "$T/out" | tr '\n' '|')"
+  FAIL=$((FAIL + 1))
+fi
 
 if [ "$FAIL" = 0 ]; then
   echo "SELFTEST-OK $CASES"
