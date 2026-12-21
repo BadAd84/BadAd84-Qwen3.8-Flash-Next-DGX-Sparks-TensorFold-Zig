@@ -1,0 +1,121 @@
+{
+ "meta": {
+  "endpoint": "http://litellm.ots-int.net:4000/v1",
+  "model": "qwen3.8-local",
+  "temperature": 0.0,
+  "thinking": "off",
+  "started": "2026-12-21T15:21:43Z",
+  "host": "forge",
+  "seed": 2044,
+  "estimate_s": {
+   "decode": 30.6,
+   "prefill": 9.096,
+   "total_s": 40
+  },
+  "quick": true,
+  "harness_sha256": "b1aa4ea16cab50d4df7adcf087f30f332a77a1f41b375b11563be4f0c4036f5a",
+  "args": {
+   "endpoint": "http://litellm.ots-int.net:4000/v1",
+   "model": "qwen3.8-local",
+   "out": "dryrun",
+   "cells": [
+    "decode",
+    "prefill"
+   ],
+   "quick": true,
+   "estimate": false,
+   "temperature": 0.0,
+   "thinking": "off",
+   "concurrency": [
+    1
+   ],
+   "decode_tokens": 256,
+   "decode_reps": 1,
+   "prefill_sizes": [
+    "4k"
+   ],
+   "prefill_reps": 1,
+   "trace": "/home/adam/multica_workspaces/ots-afd8e7eae69b/ots-2046-cc1e6c9f01b6/workdir/q/scripts/qwen38/zig/bench/traces/qwen38-real-20261204T1800Z.json",
+   "agent_seconds": 900,
+   "agent_concurrency": 6,
+   "agent_reply_cap": 4096,
+   "image_reps": 2,
+   "launch_cmd": null,
+   "health_url": null,
+   "startup_timeout": 600,
+   "mem_ssh": "spark6",
+   "engine_match": "tensorfold-native",
+   "mem_interval": 3.0,
+   "timeout": 3600
+  },
+  "wall_s": 22.4,
+  "memory_sampling": "ok"
+ },
+ "cells": {
+  "decode": {
+   "prompt_sha256": "be2d142ced2c57d2",
+   "max_tokens": 256,
+   "reps": 1,
+   "levels": {
+    "C1": {
+     "reps": [
+      {
+       "streams_ok": 1,
+       "wall_s": 19.75,
+       "per_stream_tps": [
+        14.2
+       ],
+       "per_stream_mean_tps": 14.19,
+       "aggregate_tps": 14.25,
+       "completion_tokens": [
+        256
+       ],
+       "ttft_s": [
+        1.788
+       ],
+       "errors": []
+      }
+     ],
+     "per_stream_tps_median": 14.19,
+     "aggregate_tps_median": 14.25
+    }
+   }
+  },
+  "prefill": {
+   "sizes": {
+    "4k": {
+     "reps": [
+      {
+       "prompt_tokens": 3894,
+       "ttft_s": 2.63,
+       "prefill_tps": 1480.7,
+       "cached_tokens": 2,
+       "status": 200,
+       "error": null
+      }
+     ],
+     "prefill_tps_median": 1480.7,
+     "ttft_s_median": 2.63
+    }
+   }
+  }
+ },
+ "memory": {
+  "decode": {
+   "samples": 7,
+   "mem_available_min_gib": 20.41,
+   "mem_available_max_gib": 21.59,
+   "engine_rss_max_gib": 1.78,
+   "mem_total_gib": 123.7,
+   "cell_s": 19.8
+  },
+  "prefill": {
+   "samples": 1,
+   "mem_available_min_gib": 21.59,
+   "mem_available_max_gib": 21.59,
+   "engine_rss_max_gib": 1.75,
+   "mem_total_gib": 123.7,
+   "cell_s": 2.7
+  }
+ }
+}
