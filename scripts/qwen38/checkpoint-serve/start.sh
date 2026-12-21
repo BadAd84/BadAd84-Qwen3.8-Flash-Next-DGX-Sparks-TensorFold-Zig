@@ -29,7 +29,12 @@
 # serve, ~/upstream-serve/start.sh (tensorfold-qwen38:up-1bf3aca1-p4), still owns the same container name and lock holder.
 #
 # Stop: ./start.sh stop. Restart: ./start.sh restart (what the supervisor's RESTART_CMD runs). A caller that already
-# holds ~/work/gpu.lock boots with LOCK_HOLDER=0.
+# holds ~/work/gpu.lock boots with LOCK_HOLDER=0. Modes: start (default) | stop | restart | planned-restart.
+#
+# PLANNED restart on a live serve: ./start.sh planned-restart (OTS-2010). The supervisor's RESTART_CMD takes
+# ~/work/gpu.lock with `flock -n`, and while production runs its own qwen6-gpu-lock-holder holds that lock, so on a
+# live serve RESTART_CMD exits 75 and changes nothing. planned-restart refuses while a GPU window owns the lock or a
+# window script runs, then stops, waits for the holder to exit (60 s), and runs the conf's RESTART_CMD unchanged.
 set -euo pipefail
 IMAGE=${IMAGE:-tensorfold-qwen38:ckpt-r2-qwen-b366fa83}
 PARALLEL=${PARALLEL:-6}
@@ -50,6 +55,124 @@ URL=http://127.0.0.1:8888
 # error here: the recipe's step-2 pre-check then refuses the non-loopback bind loudly, and a loopback window boots keyless.
 KEY_FILE=${KEY_FILE:-$HERE/api.key}
 
+# OTS-2010: planned restart. The supervisor's RESTART_CMD takes ~/work/gpu.lock with `flock -n`, and while production
+# runs its own qwen6-gpu-lock-holder holds it, so on a live serve RESTART_CMD exits 75 and changes nothing (the OTS-1902
+# cutover had to stop by hand first). planned-restart makes that order code: refuse while a window owns the box, stop,
+# wait for the holder to exit, then run the conf's RESTART_CMD unchanged. The crash path is untouched.
+SUPERVISE_CONF=${SUPERVISE_CONF:-$HOME/.local/lib/serve-supervision/qwen38.conf}
+HOLDER_WAIT_S=${HOLDER_WAIT_S:-60}   # how long the lock holder gets to exit after the stop (test override)
+PROC_LOCKS=${PROC_LOCKS:-/proc/locks}
+
+conf_var() { # $1 name -> the installed conf's value, empty when the conf is absent or unreadable
+  [ -r "$SUPERVISE_CONF" ] || return 0
+  ( set +u; . "$SUPERVISE_CONF" >/dev/null 2>&1; printf '%s' "${!1-}" )
+}
+
+ppid_of() { # $1 pid -> its parent pid; empty when the process is gone. comm may hold spaces and ')', so cut after the last ')'
+  awk '{ sub(/^.*\) /, ""); print $2 }' "/proc/$1/stat" 2>/dev/null
+}
+
+cmdline_of() { { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null; }   # full argv: a truncated one breaks the match below
+
+own_tree() { # $1 pid -> 0 when it is this script, something it forked, or a wrapper carrying this script's argv
+  # All of those match SCRIPT_RE without this: the $(...) subshells that call these functions, the `bash -c` a
+  # `timeout` runs, and the shell wrapper around an `ssh spark6 '~/checkpoint-serve/start.sh planned-restart'`.
+  # A wrapper is skipped only while its own command line NAMES this script, and only while it is contiguous with
+  # us, so a window driver that merely calls planned-restart (`bash window3.sh` -> start.sh) is still reported.
+  local p=$1
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do      # this script and everything it forked
+    [ "$p" = "$$" ] && return 0
+    p=$(ppid_of "$p"); [ -n "$p" ] || break
+  done
+  p=$PPID
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do      # the contiguous chain of wrappers above this script
+    case "$(cmdline_of "$p")" in
+      *"$HERE/start.sh"*|*"checkpoint-serve/start.sh"*) [ "$p" = "$1" ] && return 0 ;;
+      *) return 1 ;;
+    esac
+    p=$(ppid_of "$p"); [ -n "$p" ] || break
+  done
+  return 1
+}
+
+lock_intruders() { # -> "pid:lock:cmd" for every process holding OR waiting on a HOLD_LOCKS file, minus production's holder
+  # serve-supervise.sh cannot be sourced for its facts() (sourcing it runs the supervisor loop), so this repeats its
+  # /proc/locks expression, minus its `$2 != "->"` filter: a QUEUED window owns the box just as a holding one does.
+  local f ino p cmd out=""
+  for f in ${HOLD_LOCKS:-work/gpu.lock}; do
+    f="$HOME/$f"; [ -e "$f" ] || continue
+    ino=$(stat -L -c %i "$f") || continue
+    for p in $(awk -v ino="$ino" '{ for (i = 3; i <= NF; i++) if ($i ~ ":" ino "$") print $(i - 1) }' "$PROC_LOCKS" | sort -u); do
+      cmd=$(cmdline_of "$p" | cut -c1-100)
+      [ -n "$cmd" ] || continue
+      [[ -n "${PROD_HOLDER_RE:-}" && "$cmd" =~ $PROD_HOLDER_RE ]] && continue
+      out+="${out:+;}pid$p:${f#"$HOME"/}:${cmd// /_}"
+    done
+  done
+  printf '%s' "$out"
+}
+
+holder_pids() { # -> the pids of qwen6-gpu-lock-holder processes that are not part of this script's own invocation
+  local p out=""
+  for p in $(pgrep -f '[q]wen6-gpu-lock-holder' || true); do
+    own_tree "$p" && continue
+    out+="${out:+ }$p"
+  done
+  printf '%s' "$out"
+}
+
+window_scripts() { # -> "pid:cmd" for every process of this user matching SCRIPT_RE, minus this script's own tree
+  local p out=""
+  [ -n "${SCRIPT_RE:-}" ] || return 0
+  for p in $(pgrep -u "$(id -u)" -f "$SCRIPT_RE" || true); do
+    own_tree "$p" && continue
+    out+="${out:+,}$p:$(cmdline_of "$p" | cut -c1-100)"
+  done
+  printf '%s' "$out"
+}
+
+planned_restart() {
+  local held scripts restart_cmd waited=0 rc=0
+  if [ ! -r "$SUPERVISE_CONF" ]; then
+    echo "planned-restart: no supervision conf at $SUPERVISE_CONF, so there is no RESTART_CMD to run after the stop; nothing stopped or started" >&2
+    exit 1
+  fi
+  HOLD_LOCKS=$(conf_var HOLD_LOCKS);           HOLD_LOCKS=${HOLD_LOCKS:-work/gpu.lock}
+  PROD_HOLDER_RE=$(conf_var PROD_HOLDER_RE);   PROD_HOLDER_RE=${PROD_HOLDER_RE:-^qwen6-gpu-lock-holder }
+  SCRIPT_RE=$(conf_var SCRIPT_RE)
+  restart_cmd=$(conf_var RESTART_CMD)
+  if [ -z "$restart_cmd" ]; then
+    echo "planned-restart: $SUPERVISE_CONF states no RESTART_CMD; nothing stopped or started" >&2
+    exit 1
+  fi
+  # a. Refuse before stopping anything: a window owns the box, or a window driver is mid-run.
+  held=$(lock_intruders)
+  if [ -n "$held" ]; then
+    echo "planned-restart refused: a GPU window holds or waits on ~/work/gpu.lock ($held); it owns the box, and the supervisor restores the serve when the window ends" >&2
+    exit 75
+  fi
+  scripts=$(window_scripts)
+  if [ -n "$scripts" ]; then
+    echo "planned-restart refused: a window script is running ($scripts)" >&2
+    exit 75
+  fi
+  # b. Stop, c. wait for production's own lock holder to exit, d. run the conf's RESTART_CMD unchanged.
+  "$0" stop || { echo "planned-restart: the stop failed; nothing restarted" >&2; exit 1; }
+  while [ -n "$(holder_pids)" ]; do
+    if [ "$waited" -ge "$HOLDER_WAIT_S" ]; then
+      echo "holder did not exit; nothing restarted" >&2
+      exit 1
+    fi
+    sleep 1; waited=$((waited + 1))
+  done
+  bash -c "$restart_cmd" || rc=$?
+  if [ "$rc" = 75 ]; then
+    echo "serve is DOWN: a window took gpu.lock between stop and restart; the supervisor resumes after the window" >&2
+    exit 75
+  fi
+  exit "$rc"
+}
+
 case "${1:-start}" in
   stop)
     docker stop "$C" >/dev/null 2>&1 || true
@@ -57,8 +180,9 @@ case "${1:-start}" in
     exit 0
     ;;
   restart) "$0" stop ;;
+  planned-restart) planned_restart ;;
   start) ;;
-  *) echo "usage: $0 [start|stop|restart]" >&2; exit 2 ;;
+  *) echo "usage: $0 [start|stop|restart|planned-restart]" >&2; exit 2 ;;
 esac
 
 case "$PROMPT_CACHE_GIB" in ''|*[!0-9]*|0) echo "PROMPT_CACHE_GIB must be a positive integer (0 puts the cache_salt 400 back), got '$PROMPT_CACHE_GIB'" >&2; exit 2 ;; esac
