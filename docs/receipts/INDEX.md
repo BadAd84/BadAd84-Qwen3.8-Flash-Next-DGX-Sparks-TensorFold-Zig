@@ -273,6 +273,9 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/ProdEnvAudit/src/zig/src/server/vision.zig` | `work/ProdEnvAudit/src/zig/src/server/vision.zig` | `68136236889edbc7` | (index only) |
 | `docs/receipts/ProdEnvAudit/strings-P.txt` | `work/ProdEnvAudit/strings-P.txt` | `43dad35b649c015c` | (index only) |
 | `docs/receipts/ProdEnvAudit/tree-compare.txt` | `work/ProdEnvAudit/tree-compare.txt` | `2e9c1ccac1d039d7` | (index only) |
+| `docs/receipts/ProdEnvR2/RESULT.md` | (authored here) | `5739f7f1abf8799d` | `docs/receipts/ProdEnvR2/inspect.json` |
+| `docs/receipts/ProdEnvR2/inspect.json` | (authored here) | `f5206d7aee4334ee` | `docs/receipts/ProdEnvR2/RESULT.md` |
+| `docs/receipts/ProdEnvR2/live-env.txt` | (authored here) | `0a570bfcdbaef91c` | `docs/receipts/ProdEnvR2/RESULT.md` |
 | `docs/receipts/ProseDraft/out.fetched/out/B0a/env.txt` | `work/ProseDraft/out.fetched/out/B0a/env.txt` | `2a7043efe18f2149` | `docs/KNOB-COVERAGE.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/ProseDraft/POLICY.md` | `work/ProseDraft/POLICY.md` | `96a68754dec63d19` | `docs/ENV-REGISTER.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |
 | `docs/receipts/ProseDraft/RESULT.md` | `work/ProseDraft/RESULT.md` | `5ff75439aa38b26a` | `docs/ENV-REGISTER.md`, `docs/INT4-PORT.md`, `docs/KNOB-COVERAGE.md`, `docs/KNOB-SCREEN.md`, `scripts/qwen38/README.md`, `scripts/qwen38/zig/target/env/dev.env` |

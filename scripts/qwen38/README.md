@@ -103,8 +103,17 @@ refusals all leave production running, so a refusal costs nothing:
 ## The environment
 
 `zig/target/env/dev.env` is the arm's environment of record. `prod.env` is the PRODUCTION engine's complete record:
-118 rows, one for every name the production engine reads, each at its value with a verdict and a citation. The
-engine is the tree the zmerge8-kfix image was built from (source tar sha256
+118 rows, one for every name the production engine reads, each at its value with a verdict and a citation. **It
+still describes the zmerge8 engine, two production engines back.** Production since the 2026-12-21 cutover is
+`tensorfold-qwen38:ckpt-r2-qwen-b366fa83` (`sha256:178b93c9...`, engine source `b366fa83`), and its live
+environment is captured read-only in `docs/receipts/ProdEnvR2/` (`inspect.json`, `live-env.txt`, `RESULT.md`).
+The refresh of `prod.env` and the `# prod` register block to that engine is NOT done: the r2 launcher forwards the
+whole env of record, so 274 of the names it carries are not levers, and `check-prod-env.py`'s carried set
+(`measured`/`launcher`) then reports 244 `EXTRA` findings, while the production settings table is still derived
+from zmerge8's read sites. `docs/receipts/ProdEnvR2/RESULT.md` section 3 carries the findings and what the fix
+needs. The record below is therefore the zmerge8 one, unchanged and green:
+
+The engine is the tree the zmerge8-kfix image was built from (source tar sha256
 `e5139fcd8c6101c776d9c600021228d389e648f58a398842498d95c3ebcccecc`, the image's `ai-engine.src-sha256` label),
 and it has no `zig/src/platform/environment.zig`: its table is derived from its own read sites and kept at
 `docs/receipts/ProdEnvAudit/prod-settings-table.zig` (the served binary's 116 names plus the vision helper's
