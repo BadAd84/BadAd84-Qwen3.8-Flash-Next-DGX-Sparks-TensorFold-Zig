@@ -336,17 +336,20 @@ def png(side: int, seed: int) -> bytes:
 
 
 def cell_image(ep: Endpoint, a) -> dict:
-    parts = [{"type": "text", "text": "Four images follow. Answer with one word: are any two of them identical?"}]
-    for i in range(4):
-        b64 = base64.b64encode(png(2048, 100 + i)).decode()
-        parts.append({"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}})
     rows = []
     for rep in range(a.image_reps):
+        # Every rep is cold: its own salt line first (no shared text prefix) and its own four images (no image or
+        # encoder cache hit on a repeated picture), so the median never mixes a cold TTFT with a warm one.
+        parts = [{"type": "text", "text": f"(image rep {rep} salt {SEED:x}-img-{rep}) Four images follow. "
+                  "Answer with one word: are any two of them identical?"}]
+        for i in range(4):
+            b64 = base64.b64encode(png(2048, 100 + 10 * rep + i)).decode()
+            parts.append({"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}})
         res = ep.chat([{"role": "user", "content": parts}], 8)
         if res["status"] and 400 <= res["status"] < 500:
             return {"skipped": True, "note": f"endpoint refused the image request (HTTP {res['status']}): "
-                    f"{(res['error'] or '')[:200]}"}
-        rows.append({k: res[k] for k in ("status", "error", "ttft_s", "elapsed_s", "prompt_tokens")})
+                    f"{(res['error'] or '')[:200]}", "reps_before_refusal": rows}
+        rows.append({k: res[k] for k in ("status", "error", "ttft_s", "elapsed_s", "prompt_tokens", "cached_tokens")})
     ttfts = [x["ttft_s"] for x in rows if x["ttft_s"]]
     return {"skipped": False, "images": "4x 2048x2048 PNG", "reps": rows, "ttft_s_median": r(med(ttfts), 2),
             "note": "OTS-781 shape; the Qwen engine needs --vision-image-tokens 16384 to read all four at full size, "
@@ -394,6 +397,29 @@ def estimate(a) -> dict:
     return est
 
 
+def partial_failures(cells: dict) -> list:
+    """Requests that failed inside a cell that otherwise completed. Any of these makes rc 1, so a window driver
+    never reads a median built from fewer requests than it asked for as a clean result."""
+    out = []
+    for k, v in (cells.get("decode") or {}).get("levels", {}).items():
+        for i, rep in enumerate(v["reps"]):
+            want = int(k[1:])
+            if rep["streams_ok"] < want:
+                out.append(f"decode {k} rep {i}: {rep['streams_ok']}/{want} streams ok {rep['errors'][:1]}")
+    for k, v in (cells.get("prefill") or {}).get("sizes", {}).items():
+        for i, row in enumerate(v["reps"]):
+            if row["status"] != 200 or row["ttft_s"] is None:
+                out.append(f"prefill {k} rep {i}: HTTP {row['status']} {(row['error'] or '')[:120]}")
+    g = cells.get("agent") or {}
+    if g.get("requests") and g["ok"] < g["requests"]:
+        out.append(f"agent: {g['requests'] - g['ok']}/{g['requests']} requests failed {g['errors'][:1]}")
+    g = cells.get("image") or {}
+    for i, row in enumerate(g.get("reps") or []):
+        if row["status"] != 200 or row["ttft_s"] is None:
+            out.append(f"image rep {i}: HTTP {row['status']} {(row['error'] or '')[:120]}")
+    return out
+
+
 # ---------------------------------------------------------------- report
 def markdown(res: dict) -> str:
     L = [f"# ots2044 bench: {res['meta']['model']} @ {res['meta']['endpoint']}", "",
@@ -428,11 +454,14 @@ def markdown(res: dict) -> str:
         g = c["image"]
         L += ["## Image TTFT (OTS-781: four 2048x2048)", "",
               g["note"] if g.get("skipped") else f"TTFT median {g['ttft_s_median']} s, prompt_tokens "
-              f"{[x['prompt_tokens'] for x in g['reps']]}. {g['note']}", ""]
+              f"{[x['prompt_tokens'] for x in g['reps']]}, cached_tokens {[x['cached_tokens'] for x in g['reps']]}. "
+              f"{g['note']}", ""]
     if "startup" in c:
         g = c["startup"]
         L += ["## Startup", "", f"{g['seconds']} s launch -> first 200" if g.get("measured") and g.get("seconds")
               else g.get("note") or g.get("error"), ""]
+    pf = res["meta"].get("partial_failures") or []
+    L += ["## Partial failures", "", "none" if not pf else "\n".join(f"- {x}" for x in pf), ""]
     L += ["## Memory (per cell)", "", "| cell | samples | MemAvailable min GiB | engine RSS max GiB | cell s |", "|---|---|---|---|---|"]
     for k, v in res["memory"].items():
         L.append(f"| {k} | {v.get('samples')} | {v.get('mem_available_min_gib')} | {v.get('engine_rss_max_gib')} | {v.get('cell_s')} |")
@@ -518,6 +547,7 @@ def main(argv=None) -> int:
         res["memory"][cell] = mem
         print(f"[{time.strftime('%H:%M:%S')}] cell {cell} done in {t1 - t0:.1f}s", flush=True)
     sampler.stop_ev.set()
+    res["meta"]["partial_failures"] = partial_failures(res["cells"])
     res["meta"]["wall_s"] = r(time.time() - t_start, 1)
     res["meta"]["memory_sampling"] = "ok" if sampler.ok else f"no samples ({sampler.note or 'ssh/local failed'})"
     # agent rows are bulky: keep them in results.json only
@@ -527,7 +557,10 @@ def main(argv=None) -> int:
         f.write(markdown(res))
     print(markdown(res))
     errs = [k for k, v in res["cells"].items() if "error" in v and v.get("error")]
-    return 1 if (fail or errs) else 0
+    partial = partial_failures(res["cells"])
+    if partial:
+        print("PARTIAL FAILURES (rc 1): " + "; ".join(partial), flush=True)
+    return 1 if (fail or errs or partial) else 0
 
 
 if __name__ == "__main__":
