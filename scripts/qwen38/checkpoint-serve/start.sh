@@ -122,11 +122,13 @@ holder_pids() { # -> the pids of qwen6-gpu-lock-holder processes that are not pa
 }
 
 window_scripts() { # -> "pid:cmd" for every process of this user matching SCRIPT_RE, minus this script's own tree
-  local p out=""
+  local p cmd out=""
   [ -n "${SCRIPT_RE:-}" ] || return 0
   for p in $(pgrep -u "$(id -u)" -f "$SCRIPT_RE" || true); do
+    cmd=$(cmdline_of "$p")
+    [ -n "$cmd" ] || continue          # exited between pgrep and this read: an empty argv is not a running window
     own_tree "$p" && continue
-    out+="${out:+,}$p:$(cmdline_of "$p" | cut -c1-100)"
+    out+="${out:+,}$p:$(cut -c1-100 <<<"$cmd")"
   done
   printf '%s' "$out"
 }
