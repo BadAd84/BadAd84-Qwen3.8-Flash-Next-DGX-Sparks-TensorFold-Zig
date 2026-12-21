@@ -9,10 +9,10 @@ tree, copied under docs/receipts/ProdEnvAudit/src/.
 
 This script writes, from ROWS:
 
-  scripts/qwen38/zig/target/env/prod.env          the complete record (launcher section + defaults)
+  docs/receipts/ProdEnvAudit/prod.env.zmerge8     the complete record (launcher section + defaults)
   docs/receipts/ProdEnvAudit/prod-settings-table.zig  the table the coverage gate is pointed at
   docs/receipts/ProdEnvAudit/prod-launcher.env    the launcher-only view (54 rows)
-  scripts/qwen38/zig/target/env/register.env      the tagged `prod` verdict block
+  docs/receipts/ProdEnvAudit/register-prod.zmerge8.txt  the tagged `prod` verdict block
 
 and verifies every citation line before writing: the cited file must exist and the cited line must
 contain the setting's name. Run it from the repo root; check-prod-rows.py then re-checks the
@@ -26,8 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 EVID = "docs/receipts/ProdEnvAudit"
-PROD_ENV = ROOT / "scripts/qwen38/zig/target/env/prod.env"
-REGISTER = ROOT / "scripts/qwen38/zig/target/env/register.env"
+PROD_ENV = ROOT / EVID / "prod.env.zmerge8"
+REGISTER = ROOT / EVID / "register-prod.zmerge8.txt"
 TABLE = ROOT / EVID / "prod-settings-table.zig"
 LAUNCHER_VIEW = ROOT / EVID / "prod-launcher.env"
 LIVE = ROOT / EVID / "live-env.txt"

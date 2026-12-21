@@ -22,8 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 EVID = ROOT / "docs/receipts/ProdEnvAudit"
-PROD = ROOT / "scripts/qwen38/zig/target/env/prod.env"
-REGISTER = ROOT / "scripts/qwen38/zig/target/env/register.env"
+PROD = EVID / "prod.env.zmerge8"
+REGISTER = EVID / "register-prod.zmerge8.txt"
 TABLE = EVID / "prod-settings-table.zig"
 LAUNCHER_VIEW = EVID / "prod-launcher.env"
 LIVE = EVID / "live-env.txt"
