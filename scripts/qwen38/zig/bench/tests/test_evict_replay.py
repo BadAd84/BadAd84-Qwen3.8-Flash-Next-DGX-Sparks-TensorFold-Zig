@@ -194,16 +194,17 @@ class TestCheckEnvPreflight(unittest.TestCase):
 
     def test_missing_prompt_cache_or_flashnext_knobs_fail_loudly(self):
         env, prod = self._build_valid_main_env("main")
-        del env["TENSORFOLD_PROMPT_CACHE_WHOLE"]
-        del env["TENSORFOLD_PROMPT_CACHE_WHOLE_MIN"]
-        del env["TF_FLASHNEXT_MULTI_LRU"]
-        del env["TENSORFOLD_WARM_TURNS"]
+        # Names the r2 production record (OTS-2013) carries in these prefixes. The zmerge8 record's
+        # PROMPT_CACHE_WHOLE, PROMPT_CACHE_WHOLE_MIN and MULTI_LRU have no reader in the r2 engine and are gone.
+        gone = ["TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS", "TENSORFOLD_WARM_TURNS", "TF_FLASHNEXT_CHUNK",
+                "TF_FLASHNEXT_WINDOW_CHECK"]
+        for name in gone:
+            self.assertIn(name, prod, f"{name} is no longer a carried row of prod.env; pick another")
+            del env[name]
         problems = er.check_arm_env_against_prod(env, prod, "main")
         joined = "\n".join(problems)
-        self.assertIn("TENSORFOLD_PROMPT_CACHE_WHOLE", joined)
-        self.assertIn("TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", joined)
-        self.assertIn("TF_FLASHNEXT_MULTI_LRU", joined)
-        self.assertIn("TENSORFOLD_WARM_TURNS", joined)
+        for name in gone:
+            self.assertIn(name, joined)
 
     def test_wrong_arm_or_extra_knob_fails_loudly(self):
         env, prod = self._build_valid_main_env("main")

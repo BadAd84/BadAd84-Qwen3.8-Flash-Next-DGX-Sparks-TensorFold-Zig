@@ -45,8 +45,9 @@ ots-infra's; the GLM serve is glm5.3-flash-dev.
   recipe, `~/work/` for the harnesses); the repo copy is the source.
 - `scripts/qwen38/zig/target/env/` - the environment of record: `dev.env` is our arm (every setting the served tree
   reads, each with the file that measured it; gate `check-dev-env.py`), `prod.env` is the production engine's
-  complete record, 116 rows against its own derived table (`docs/receipts/ProdEnvAudit/`), gated by
-  `check-env-coverage.py --tag prod` and the kind-driven `check-prod-env.py`. A setting with no value in the env is
+  complete record, 322 names (274 exports + 48 unsets) of the r2 engine against its own table
+  (`docs/receipts/ProdEnvR2/`; written by `gen-prod-env.py`; the zmerge8 record is kept in `docs/receipts/ProdEnvAudit/`), gated by
+  `check-env-coverage.py --tag prod` and the form-driven `check-prod-env.py` (export = carried, unset = absent). A setting with no value in the env is
   a hard stop at a rebase, not a note in the register.
 - **`PROMOTION-RULES.md` owns how an env row or a launcher option becomes a default**: every row of the served
   engine's table set in BOTH env files, `dev.env` being `prod.env` plus candidates that only raise a default,
@@ -335,12 +336,15 @@ idles for its whole loop and reports nothing. Each driver's own vocabulary is ta
   its read site. Run both against the served tree at every re-seat and after any patch that adds a registry row; a
   new upstream knob is then a hard stop until its value is written. Why: an upstream default in no env file cost 7
   to 11 percent for two days (`docs/ENV-REGISTER.md`).
-- `check-env-coverage.py ... --tag prod` with `--table docs/receipts/ProdEnvAudit/prod-settings-table.zig` and
-  `--dev scripts/qwen38/zig/target/env/prod.env` - the production record is complete against its derived table
-  (`116 settings in scope, set 116, missing 0, passage-lost 0`). `check-prod-env.py --inspect <docker inspect>`
-  compares only the rows whose verdict says the container carries them, in both directions, and a row with no
-  `prod` verdict fails; its kind filter is proven by `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh`
-  (`SELFTEST-OK 6`).
+- `check-env-coverage.py ... --tag prod` with `--table docs/receipts/ProdEnvR2/prod-settings-table.zig`,
+  `--dev scripts/qwen38/zig/target/env/prod.env` and `--passes '^(TENSORFOLD|TF_)'` - the production record is complete
+  against the r2 engine's table (`309 settings in scope, set 309, missing 0, passage-lost 0`).
+  `check-prod-env.py --inspect <docker inspect>` takes the carried set from the record's form (an `export` row is
+  carried, an `unset` row must be absent, both directions) and a row with no `prod` verdict fails; the verdict kind
+  is provenance only. Its rule is proven, with the old kind-gated rule as a mutant, by
+  `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh` (`SELFTEST-OK 7`, `--mutant` fails). `check-prod-rows.py`
+  in `docs/receipts/ProdEnvR2/` re-checks rows, verdicts, citations and the table; the zmerge8 audit in
+  `docs/receipts/ProdEnvAudit/` stays green on its preserved `.zmerge8` copies.
 - `check-register-evidence.py` - one verdict a row, every cited path opened, every `path:line` read and required to
   contain the setting or a read call (`0 problem(s)`); the coverage gate only matches the evidence as text, so
   this check is what makes a citation real. Its two failure proofs are in `docs/receipts/RegisterVerdicts/`.

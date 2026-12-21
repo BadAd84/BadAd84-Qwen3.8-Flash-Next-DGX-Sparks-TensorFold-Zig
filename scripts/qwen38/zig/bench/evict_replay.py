@@ -117,7 +117,8 @@ CONSISTENT_CONFIG_KEYS = (
     "exact_sample",
 )
 
-# Env prefixes audited by check-env against scripts/qwen38/zig/target/env/prod.env section 1 (OTS-905 D2).
+# Env prefixes audited by check-env against the exports of scripts/qwen38/zig/target/env/prod.env (OTS-905 D2). Since the
+# r2 record (OTS-2013) prod.env has no section 1: every `export` row is carried, so all of them are read.
 PROD_ENV_AUDIT_PREFIXES = (
     "TENSORFOLD_PROMPT_CACHE_",
     "TF_FLASHNEXT_",
@@ -127,18 +128,21 @@ PROD_ENV_AUDIT_EXACT = (
     "TENSORFOLD_MEMORY_RESERVE_GIB",
 )
 
-# Documented main-composition differences vs origin/production's section 1 prod.env
-# (sources: docs/ENV-REGISTER.md, scripts/qwen38/zig/qwen6-start.sh:38-44, scripts/qwen38/zig/target/env/dev.env:80).
+# Documented main-composition differences vs the production record's exports. Re-checked against the r2 record
+# (OTS-2013): the three required values below equal prod.env's own exports (CUDA_KERNELS, KV_PAGES at prod.env:594,
+# MTP_WEIGHTS at prod.env:626), so they now state a floor rather than a difference.
+# (sources: docs/ENV-REGISTER.md, scripts/qwen38/zig/target/env/dev.env:80,521).
 MAIN_ENV_REQUIRED = {
     "TENSORFOLD_CUDA_KERNELS": "native",
     "TF_FLASHNEXT_KV_PAGES": "4096",
     "TF_FLASHNEXT_MTP_WEIGHTS": "mxfp8",
 }
-# Production's TF_FLASHNEXT_MTP_FP8 overlay has no reader on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS=mxfp8);
-# TF_FLASHNEXT_HC_Q12 defaults to 0 on main (qwen6-start.sh:42-44) vs 1 in prod.env:108.
+# The r2 record no longer carries TF_FLASHNEXT_MTP_FP8 (it is not an export row of prod.env), so that entry is never
+# consulted and is kept only so a container that still carries it is not blamed for it. TF_FLASHNEXT_HC_Q12 is 0 in
+# dev.env (dev.env:333) and 1 in checkpoint.env's overlay and in prod.env (prod.env:546); both are accepted.
 MAIN_ENV_PROD_EXCEPTIONS = {
     "TF_FLASHNEXT_MTP_FP8": None,  # absent on main (replaced by TF_FLASHNEXT_MTP_WEIGHTS=mxfp8)
-    "TF_FLASHNEXT_HC_Q12": ("0", "1"),  # 0 is dev default (qwen6-start.sh:44), 1 is prod.env:108
+    "TF_FLASHNEXT_HC_Q12": ("0", "1"),  # 0 is the dev.env value (dev.env:333), 1 is prod.env:546
 }
 
 
@@ -734,7 +738,8 @@ def select_exact_sample(turns: list, sample_size: int) -> list:
 
 
 def parse_prod_env_section1(prod_env_path: str) -> dict:
-    """Read section 1 (live carried exports, before '# --- explicit defaults:') of prod.env."""
+    """Read the carried exports of prod.env: every `export` row (the r2 record has no defaults section; the
+    marker below stops the read at the zmerge8 record's section 2 if that older shape is ever passed)."""
     out = {}
     with open(prod_env_path, encoding="utf-8") as f:
         for line in f:

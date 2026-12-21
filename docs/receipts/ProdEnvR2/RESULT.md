@@ -193,3 +193,15 @@ container is now `12164c7a…`, created `2026-12-21T05:40:20Z`, on the same imag
 Its `TF_`/`TENSORFOLD_` rows minus `TENSORFOLD_API_KEY` are byte-identical to `live-env.txt`'s
 (md5 `d4e611008d88e2e80d88b438b5557f8d` for both, read with `ssh spark6 docker inspect`), so the record of
 the env holds; only the container id and creation time in section 1 belong to the earlier container.
+
+## 7. Resolution (OTS-2013, Part B follow-up)
+
+Section 3's conflict was settled by the EM-approved rule change: `check-prod-env.py` takes its carried set from the
+record's form (an `export` row is carried, an `unset` row is not), and the verdict kind stays as provenance. With
+it, `prod.env` and the `# prod` register block were regenerated for r2 by `scripts/qwen38/zig/target/env/gen-prod-env.py`
+(322 names, no verdict hand-picked: each row's kind is its untagged dev-arm kind), the zmerge8 record was preserved under
+`docs/receipts/ProdEnvAudit/*.zmerge8*`, and the r2 settings table was derived from the composed `b366fa83` tree
+(`prod-settings-table.zig`, `gen-table.py`, `check-prod-rows.py`). The main-only exception list in
+`evict_replay.py check-env` (section 5) still passes against the new record; its citations were corrected. One
+consequence: the r2 record carries no `TENSORFOLD_PROMPT_CACHE_WHOLE`, `_WHOLE_MIN` or `TF_FLASHNEXT_MULTI_LRU`
+(no reader in the r2 engine), so `test_evict_replay.py`'s missing-knob case now deletes names the r2 record does carry.

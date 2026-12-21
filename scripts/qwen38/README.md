@@ -103,29 +103,29 @@ refusals all leave production running, so a refusal costs nothing:
 ## The environment
 
 `zig/target/env/dev.env` is the arm's environment of record. `prod.env` is the PRODUCTION engine's complete record:
-118 rows, one for every name the production engine reads, each at its value with a verdict and a citation. **It
-still describes the zmerge8 engine, two production engines back.** Production since the 2026-12-21 cutover is
-`tensorfold-qwen38:ckpt-r2-qwen-b366fa83` (`sha256:178b93c9...`, engine source `b366fa83`), and its live
-environment is captured read-only in `docs/receipts/ProdEnvR2/` (`inspect.json`, `live-env.txt`, `RESULT.md`).
-The refresh of `prod.env` and the `# prod` register block to that engine is NOT done: the r2 launcher forwards the
-whole env of record, so 274 of the names it carries are not levers, and `check-prod-env.py`'s carried set
-(`measured`/`launcher`) then reports 244 `EXTRA` findings, while the production settings table is still derived
-from zmerge8's read sites. `docs/receipts/ProdEnvR2/RESULT.md` section 3 carries the findings and what the fix
-needs. The record below is therefore the zmerge8 one, unchanged and green:
+322 names, one row each (274 `export`, 48 `unset`), at their values with a verdict kind and a citation. Production
+since the 2026-12-21 cutover is `tensorfold-qwen38:ckpt-r2-qwen-b366fa83` (`sha256:178b93c97d9a...`, engine source
+`b366fa83`); the r2 launcher forwards the whole env of record (`dev.env`, then `checkpoint.env`, last value wins), so
+`prod.env` is written by `zig/target/env/gen-prod-env.py` from those two files and re-run at the next cutover. **What
+the container carries is read off the record's form**: an `export` row is carried at that value, an `unset` row is
+not. The `# prod <kind> NAME:` verdicts in `register.env` (each name's dev-arm kind) are provenance only: they say how
+a value was decided, never whether the container carries it. A name with no dev-arm verdict stops the generator.
 
-The engine is the tree the zmerge8-kfix image was built from (source tar sha256
-`e5139fcd8c6101c776d9c600021228d389e648f58a398842498d95c3ebcccecc`, the image's `ai-engine.src-sha256` label),
-and it has no `zig/src/platform/environment.zig`: its table is derived from its own read sites and kept at
-`docs/receipts/ProdEnvAudit/prod-settings-table.zig` (the served binary's 116 names plus the vision helper's
-`TENSORFOLD_VIDEO_TOKENS` and `TENSORFOLD_VISION_WEIGHTS`). Section 1 of prod.env is the 54-name live launcher
-environment; section 2 states every other name at the engine's own default, with the read site cited above its line;
-the verdicts are the `# prod <kind> NAME:` block in `register.env`. Gates:
-`check-env-coverage.py --table docs/receipts/ProdEnvAudit/prod-settings-table.zig --dev prod.env --register
-register.env --scopes flashnext,cuda,common --passes '^(TENSORFOLD|TF_FLASHNEXT)_' --tag prod` reads `coverage: 118
-settings in scope, set 118, missing 0, absent 17, annotations 118, worklist markers 0, passage-lost 0`, and
-`docs/receipts/ProdEnvAudit/check-prod-rows.py` reads `prod-env: 0 setting(s) without a citation` with `citations:
-118/118 resolve`; `check-prod-env.py` compares the rows whose `prod` verdict says the container carries them (54) and
-stays green. The provenance and every output are in `docs/receipts/ProdEnvAudit/RESULT.md`.
+The container is captured read-only in `docs/receipts/ProdEnvR2/` (`inspect.json`, `live-env.txt`, `RESULT.md`). The
+settings table is the engine's own (`docs/receipts/ProdEnvR2/prod-settings-table.zig`, 309 rows in the flashnext, cuda
+and common scopes, each cited to its rule row in the copied table source under `ProdEnvR2/src/`, with the other
+read sites in `read-sites.txt`; regenerate with `gen-table.py --tree <r2-composed-b366fa83>`); the 13 names outside
+it are `launcher` or `raw` rows the recipe supplies. Gates:
+`check-prod-env.py --inspect docs/receipts/ProdEnvR2/inspect.json` (0 findings: 274 carried, 48 unset absent; its
+selftest with the old kind-gated rule as a mutant is `docs/receipts/ProdEnvAudit/check-prod-env-selftest.sh`),
+`docs/receipts/ProdEnvR2/check-prod-rows.py`, and `check-env-coverage.py --table
+docs/receipts/ProdEnvR2/prod-settings-table.zig --dev prod.env --register register.env --scopes flashnext,cuda,common
+--passes '^(TENSORFOLD|TF_)' --tag prod` (`309 settings in scope, set 309, missing 0, passage-lost 0`).
+
+The zmerge8 record this replaced, and its audit (116 names derived from the served binary's strings, still green), are
+kept as `docs/receipts/ProdEnvAudit/prod.env.zmerge8`, `register-prod.zmerge8.txt` and `check-prod-rows.py` there.
+`evict_replay.py check-env` reads `prod.env`'s exports; the r2 record no longer carries `TENSORFOLD_PROMPT_CACHE_WHOLE`,
+`_WHOLE_MIN` or `TF_FLASHNEXT_MULTI_LRU` (the r2 engine has no reader for them), so check-env no longer enforces them.
 
 The dev rule (`docs/ENV-REGISTER.md`): **every setting the served
 tree reads is SET in `dev.env`**, because presence is what an upstream rebase silently inherits and a value in the
