@@ -3,7 +3,7 @@
 - **Repository:** `ashhart/TensorFold`
 - **Base:** `57554ff216c188e5b190cfdfc74ef567b3713209` (pinned 2026-12-19 01:11Z); old base `5db64b793e9f31a7f2e9b28a057bda76ea2aee82` (6,977 upstream commits between)
 - **Edited locally:** yes. 20 patches mechanically re-seated with `scripts/qwen38/zig/target/reseat.py` and the resolvers in `scripts/qwen38/zig/target/resolvers-57554ff216/` (OTS-1907); 21 patches redesigned by hand on the new flashnext layout (OTS-1929); the seven serving-pin patches replaced by one recompute (0065); the OTS-1734 credited-restore free cut onto the series as 0066 (OTS-1909).
-- **State:** the old series' 48 patches complete (42 files) plus 0066 (OTS-1909) = 43 patch files; plus 0067 (OTS-1986, the pooled-lane kv8 fix) = 44. Nothing retired, nothing left out. Host gates on the OTS-1929 head are in its comment; the OTS-1909 gates (with 0066 and the candidate dev.env) are on OTS-1909. GPU-qualified on spark6 by OTS-1910 (S3) and merged to `main` with its `dev.env` by OTS-1911 (S4); see the last section.
+- **State:** the old series' 48 patches complete (42 files) plus 0066 (OTS-1909) = 43 patch files; plus 0067 (OTS-1986, the pooled-lane kv8 fix) = 44; plus 0068 (OTS-2009, the whole-prompt cache) = 45. Nothing retired, nothing left out. Host gates on the OTS-1929 head are in its comment; the OTS-1909 gates (with 0066 and the candidate dev.env) are on OTS-1909. GPU-qualified on spark6 by OTS-1910 (S3) and merged to `main` with its `dev.env` by OTS-1911 (S4); see the last section.
 
 ## Seated by OTS-1907 (20, mechanical)
 0003, 0004, 0005, 0006, 0007, 0008, 0010, 0012, 0013, 0015, 0023, 0025, 0026, 0034, 0038, 0042, 0051, 0056, 0062, 0063.
@@ -46,6 +46,14 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 
 **Pin repair (OTS-1989).** `0065-serving-pins.patch`'s row for `cuda_lanes_admission_test.zig` moves from `111d376e…` to `8bec1bdf…`, the composed tree's actual bytes, inside the `.patch` file so every composition carries it. The other 218 pinned rows match. OTS-1989's P7 media-graphs lever (`port-qwen-0068-media-graphs` @ `1ec4b1d0ab`) is **not** seated: its spark6 ABBA was exact and graphed but NEUTRAL (c1 −1.6 %, c8 +0.5 %, both noise), so it was withdrawn rather than left as a dead default-off patch.
 
+## Seated by OTS-2009 (whole-prompt cache, patch 0068)
+
+| patch | lever | what was done | check that still covers it |
+|---|---|---|---|
+| 0068 | whole-prompt cache (production 0027 `be29dfd645`; a re-sent prompt resumes with zero forward: the state at the prompt's end carries its last logits row and the first draft's row) | ported onto the seated base, off by default (`TENSORFOLD_PROMPT_CACHE_WHOLE=0`, `_WHOLE_MIN=1024`): `Rules.whole`/`whole_min` and `wholeRules`/`wholeAt` in `prompt_cache.zig`, the end mark in `marksRewind`, `Entry.whole` in `keep.place`, the `at == len` accept in `index.find` (exact prompt only), the `Snapshots` `whole_bytes` estimate and `prompt_cache_reserve`'s keyed width, `Snap.whole`/`Snap.logits` + `orderWholeForOf`/`wholeBytesOf` in the flashnext family, the `at == len` resume in `restore`/`resumeKept`, the refused-shape predicate in `reached`, and the lane host's replay guards (`prefilled` publishes no rate on a replay, `freeCredited` keeps the credited state) | test-prompt-cache-host, test-lanes-host, test-environment-host, test-cuda-host, test-gradient-serving |
+
+0068 applies after 0067. It is off by default, so the composed tree's behaviour is unchanged unless the setting is on. Its whole entries never spill to disk (`!e.whole` in both `rows.write.queuedGen` conditions). It also carries one fix to 0066's test rig: `prompt_cache_credit_test`'s `Rig` now sets `job.marks` as `kept()` does (`lane_stream.zig:206`), which the step-9 replay guard assumes. The GPU leg (MTP drafts on; replay's first token and full reply == fresh; draft acceptance replay vs fresh; golden 6/6; resumed == fresh, plus OTS-700's spark6 lever on/off ABBA c1+c8) is booked by the Senior on OTS-391 after review; no GPU qualification has run on it yet.
+
 ### r2 lever verdicts (from the OTS-1908 ledger, Senior-accepted 2026-12-19)
 
 - **IN (already seated):** `0064` FUSED_SPLIT (`TF_FLASHNEXT_FUSED_SPLIT=1`, in the candidate `dev.env`), `0062`/`0063` serve-stop (host-gated; S3 owes one stop check on the boot), `0058` draft stop lines (turned ON in the candidate `dev.env`; the OTS-866 receipt predates the re-seat, so the S3 solo screen re-confirms it), `0057`'s contract fix, the launcher preflight.
@@ -55,7 +63,9 @@ Three of them changed in OTS-1929 because the host gates (never run on them in O
 - **OUT (unchanged):** `decayed_resume` (DROP; `TF_CACHE_EVICT` stays `main`), `0057` tiles, `0059` warm-turns, `0041` KS tile, `0018` readout fuse, `HC_Q12`, MX128/GEMM2, `0046` `DRAFT_HEAD=int4` switch (loader stays), vision-attn-tc, production-form `FP8_FUSED_SPLIT` (never with `0064`), `TF_CUDA_CARVEOUT=1` (the S3 capacity boot could not run: spark6 has no `/dev/dri` with `nvidia_drm modeset` off, so `dev.env` keeps `=0`), looped adapter.
 
 ## Pins
-`zig/tests/fixtures/gradient-serving.tsv` is recomputed a single time, after the last code patch, in `0065-serving-pins.patch`. The old 0020, 0022, 0028, 0040, 0045, 0047 and 0061 changed only hashes (checked row by row: no row added, removed or re-worded), so they are consolidated into it rather than retired. This is not an upstream absorption; see RETIRED.md. 0066 (OTS-1909) lands after it and touches no pinned kernel source, so the fixture stays the final tree's recompute (`test-gradient-serving` proves it on the OTS-1909 head).
+`zig/tests/fixtures/gradient-serving.tsv` is recomputed a single time, after the last code patch, in `0065-serving-pins.patch`. The old 0020, 0022, 0028, 0040, 0045, 0047 and 0061 changed only hashes (checked row by row: no row added, removed or re-worded), so they are consolidated into it rather than retired. This is not an upstream absorption; see RETIRED.md. 0066 (OTS-1909) **does** touch a pinned file — it appends a source-order test to `cuda_lanes_admission_test.zig` — and OTS-1989 moved that row to the composed bytes `8bec1bdf…`, so the fixture is the final tree's recompute again.
+
+0068 (OTS-2009) touches eight pinned files (`cuda_lanes.zig`, `cuda_lanes_restore_test.zig`, `cuda_rank_engine.zig`, `cuda_snap.zig`, `core/lane_host.zig`, `platform/environment.zig`, `platform/environment_test.zig`, `platform/environment_valid_cases.zig`), so their rows are recomputed inside `0065-serving-pins.patch` in the same commit as 0068, per the series rule. Only the eight hashes moved: no row is added, removed or reworded, and the other 211 rows still match. `test-gradient-serving` is rc 0 on the 45-patch tree.
 
 ## Not seated
 None.

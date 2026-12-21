@@ -1,0 +1,2246 @@
+diff --git a/docs/environment-names.md b/docs/environment-names.md
+index 094a22b5b..1cffae1df 100644
+--- a/docs/environment-names.md
++++ b/docs/environment-names.md
+@@ -271,6 +271,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
+ | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | release, tool, test | other |
+ | `TENSORFOLD_PRIORITY_AGE_MS` | release, tool, test | other |
+ | `TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS` | release, tool, test | other |
++| `TENSORFOLD_PROMPT_CACHE_WHOLE` | release, tool, test | other |
++| `TENSORFOLD_PROMPT_CACHE_WHOLE_MIN` | release, tool, test | other |
+ | `TENSORFOLD_WARM_TURNS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_CONNECT_SECONDS` | release, tool, test | other |
+ | `TENSORFOLD_PULL_STALL_SECONDS` | release, tool, test | other |
+diff --git a/zig/build/lane_halt_host.zig b/zig/build/lane_halt_host.zig
+index fccf4d3ef..d74ae1d5f 100644
+--- a/zig/build/lane_halt_host.zig
++++ b/zig/build/lane_halt_host.zig
+@@ -54,7 +54,7 @@ pub fn steps(b: *std.Build) void {
+     const halt = b.addTest(.{ .root_module = api, .filters = &.{ "halt (", "halt fails" } });
+     b.step("test-lane-halt-host", "Halt ordering with a fake backend and no GPU dependencies").dependOn(&b.addRunArtifact(halt).step);
+     b.step("test-lane-lone-host", "Existing lone-driver handoff and reclaim with a fake backend").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api, .filters = &.{"lone driver"} })).step);
+-    b.step("test-priced-shared-startup-host", "Priced recording targets and actual unpriced startup refusal").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api, .filters = &.{ "lane_root_copy_test", "lane_host_first_test", "lane_host_many_test", "unpriced" } })).step);
++    b.step("test-priced-shared-startup-host", "Priced recording targets and actual unpriced startup refusal").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = api, .filters = &.{ "lane_root_copy_test", "lane_host_first_test", "replay guards", "replays a completion prompt", "lane_host_many_test", "unpriced" } })).step);
+     @import("unbounded_core_host.zig").steps(b, lanes, api);
+     const lane_api = b.step("test-lane-api-host", "Shared lane host and engine API CPU regressions");
+     _ = @import("shard_helper.zig").attach(b, lane_api, b.addTest(.{ .root_module = api }), 4);
+diff --git a/zig/src/core/lane_cache_queue.zig b/zig/src/core/lane_cache_queue.zig
+index 8af5eb4f4..eebb3a716 100644
+--- a/zig/src/core/lane_cache_queue.zig
++++ b/zig/src/core/lane_cache_queue.zig
+@@ -97,6 +97,7 @@ pub fn keep(h: *LaneHost, job: *Job, stream: *anyopaque, at: u32) void {
+ pub fn freeCredited(h: *LaneHost, job: *Job) bool {
+     if (job.credit_unmet) return false;
+     if (!job.credited) return true; // no credit was counted: nothing to free, nothing changes
++    if (job.marks.len == 0) return true; // a replay plans no in-pass marks: freeing the credited state would waste it
+     job.credited = false; // once per lookup
+     const bytes = if (job.entry) |e| e.bytes else 0;
+     const at = if (job.entry) |e| e.at else 0;
+diff --git a/zig/src/core/lane_host.zig b/zig/src/core/lane_host.zig
+index 76eb9d1c1..89f207c7a 100644
+--- a/zig/src/core/lane_host.zig
++++ b/zig/src/core/lane_host.zig
+@@ -498,7 +498,7 @@ pub const LaneHost = struct {
+         const effective_len = job.stream.prompt().len;
+         const filled_new = effective_len -| job.stream.cached;
+         h.lock();
+-        if (done > began) h.st.prefill_rate = @as(f64, @floatFromInt(filled_new)) / (@as(f64, @floatFromInt(done - began)) / 1e9);
++        if (filled_new > 0 and done > began) h.st.prefill_rate = @as(f64, @floatFromInt(filled_new)) / (@as(f64, @floatFromInt(done - began)) / 1e9);
+         h.st.prefill_at = done;
+         job.prefilled = done;
+         load.credit(h, job);
+diff --git a/zig/src/core/lane_host_replay_guard_test.zig b/zig/src/core/lane_host_replay_guard_test.zig
+new file mode 100644
+index 000000000..cca713247
+--- /dev/null
++++ b/zig/src/core/lane_host_replay_guard_test.zig
+@@ -0,0 +1,55 @@
++//! A whole-prompt replay fills 0 rows: it publishes no prefill rate and its credited state is not freed.
++const std = @import("std");
++const lanes = @import("lanes");
++const api = @import("engine_api.zig");
++const Host = @import("lane_host.zig").LaneHost;
++const queue = @import("lane_cache_queue.zig");
++const t = std.testing;
++const a = t.allocator;
++fn noop(_: *anyopaque, _: api.Id, _: *const api.Event) void {}
++
++test "replay guards: a replay reports cached == len and no prefill rate; a real fill still does" {
++    var target: lanes.fake.Fake = .{ .gpa = a };
++    var cfg = try lanes.Config.init(a, .{}, 1, 0);
++    defer cfg.deinit(a);
++    var core: lanes.Engine = undefined;
++    core.cfg = &cfg;
++    var vt = target.stepped().vtable.*;
++    core.backend = .{ .ptr = &target, .vtable = &vt };
++    var host = Host.init(a, t.io, &core, .{ .lanes = 1 });
++    const tokens: [16]u32 = @splat(3);
++    const request: api.Request = .{ .prompt = &tokens, .max_tokens = 1 };
++    var job: Host.Job = .{ .host = &host, .id = 1, .request = &request, .sink = .{ .ctx = &host, .event = noop } };
++    job.stream.prompt_len = tokens.len;
++    job.stream.cached = tokens.len; // a replay: the whole prompt came from the kept state
++    job.stream.reuse = .{};
++    host.st.prefill_rate = 123; // a real fill's rate: a replay (0 rows over its time) must not overwrite it with 0
++    host.prefilled(&job, 0);
++    try t.expectEqual(@as(f64, 123), host.st.prefill_rate);
++    try t.expect(job.prefilled != null);
++
++    var fill: Host.Job = .{ .host = &host, .id = 2, .request = &request, .sink = .{ .ctx = &host, .event = noop } };
++    fill.stream.prompt_len = tokens.len;
++    fill.stream.cached = 0;
++    fill.stream.reuse = .{};
++    host.prefilled(&fill, 0);
++    try t.expect(host.st.prefill_rate > 0 and host.st.prefill_rate != 123);
++}
++
++test "replay guards: a credited state survives a replay (no in-pass marks), and is still freed for a marked pass" {
++    var target: lanes.fake.Fake = .{ .gpa = a };
++    var cfg = try lanes.Config.init(a, .{}, 1, 0);
++    defer cfg.deinit(a);
++    var core: lanes.Engine = undefined;
++    core.cfg = &cfg;
++    var vt = target.stepped().vtable.*;
++    core.backend = .{ .ptr = &target, .vtable = &vt };
++    var host = Host.init(a, t.io, &core, .{ .lanes = 1 });
++    const tokens: [16]u32 = @splat(3);
++    const request: api.Request = .{ .prompt = &tokens, .max_tokens = 1 };
++    var job: Host.Job = .{ .host = &host, .id = 1, .request = &request, .sink = .{ .ctx = &host, .event = noop } };
++    job.credited = true;
++    try t.expect(queue.freeCredited(&host, &job)); // nothing to free: the replay needs the state
++    try t.expect(job.credited); // untouched, not spent
++    try t.expect(!job.credit_unmet);
++}
+diff --git a/zig/src/core/lane_host_reuse_test.zig b/zig/src/core/lane_host_reuse_test.zig
+index e6b482141..6ce4b849d 100644
+--- a/zig/src/core/lane_host_reuse_test.zig
++++ b/zig/src/core/lane_host_reuse_test.zig
+@@ -512,3 +512,85 @@ test "a resumed prompt's fill counts its restored prefix as filled from the firs
+     try std.testing.expectEqual(@as(?u32, 16), got.fill_prompt_tokens);
+     try std.testing.expectEqual(@as(?u32, 8), got.fill_tokens_left); // the restored 8 count as filled, not as left
+ }
++
++test "a lane host replays a completion prompt from its whole state, under its own cache salt only" {
++    const gpa = std.testing.allocator;
++    var cfg = try lanes.Config.init(gpa, .{ .exact_width = 8, .gpu_tokens = true, .hidden_rows = true }, 8, 7);
++    defer cfg.deinit(gpa);
++    var target: lanes.fake.Fake = .{ .gpa = gpa };
++    defer target.deinit();
++    var clock: lanes.fake.FixedClock = .{};
++    var core = lanes.Engine.init(gpa, &cfg, target.backend(), clock.clock());
++    defer core.deinit();
++    const Snaps = struct {
++        fn bytes(_: *anyopaque, at: u32) u64 {
++            return 64 + 4 * @as(u64, at);
++        }
++        fn wholeBytes(_: *anyopaque, at: u32) u64 {
++            return 64 + 4 * @as(u64, at);
++        }
++        fn save(ptr: *anyopaque, owner: ?*anyopaque, at: u32) anyerror!pc.Saved {
++            const f: *lanes.fake.Fake = @ptrCast(@alignCast(ptr));
++            return f.save(@ptrCast(@alignCast(owner.?)), at);
++        }
++        fn restore(_: *anyopaque, _: ?*anyopaque, _: pc.Saved) anyerror!void {
++            return error.BackendRestores;
++        }
++        fn drop(ptr: *anyopaque, saved: pc.Saved) void {
++            const f: *lanes.fake.Fake = @ptrCast(@alignCast(ptr));
++            f.drop(saved);
++        }
++    };
++    var store = pc.Store.init(gpa, .{ .ptr = &target, .vtable = &.{ .bytes = Snaps.bytes, .whole_bytes = Snaps.wholeBytes, .save = Snaps.save, .restore = Snaps.restore, .drop = Snaps.drop } }, .{ .min_prompt = 64, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer store.deinit();
++    var host = LaneHost.init(gpa, std.testing.io, &core, .{ .lanes = 2 });
++    host.cache = &store;
++    try host.start();
++    defer host.stop();
++    const Box = struct {
++        mutex: std.Io.Mutex = .init,
++        tokens: std.ArrayList(u32) = .empty,
++        cached: ?u32 = null,
++        done: ?Reason = null,
++        fn event(ctx: *anyopaque, _: Id, e: *const Event) void {
++            const b: *@This() = @ptrCast(@alignCast(ctx));
++            b.mutex.lockUncancelable(std.testing.io);
++            defer b.mutex.unlock(std.testing.io);
++            switch (e.*) {
++                .prefilled => |c| b.cached = c,
++                .tokens => |t| b.tokens.appendSlice(gpa, t) catch {},
++                .finished => |f| b.done = f.reason,
++                else => {},
++            }
++        }
++        fn wait(b: *@This()) Reason {
++            while (true) {
++                b.mutex.lockUncancelable(std.testing.io);
++                const d = b.done;
++                b.mutex.unlock(std.testing.io);
++                if (d) |r| return r;
++                std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
++            }
++        }
++    };
++    const e = host.engine();
++    const p = [_]u32{ 3, 1, 4, 1, 5, 9, 2, 6, 5, 3 }; // a completion: no history, under min_prompt
++    const salt = @import("cache_salt_key.zig");
++    // (salt, cached tokens): cold under A, its replay, another salt cold, unsalted cold, unsalted replay
++    const runs = [_]struct { salt: u64, cached: u32 }{ .{ .salt = 0xa11, .cached = 0 }, .{ .salt = 0xa11, .cached = 10 }, .{ .salt = 0xb22, .cached = 0 }, .{ .salt = 0, .cached = 0 }, .{ .salt = 0, .cached = 10 } };
++    var want: ?[]u32 = null;
++    defer if (want) |w| gpa.free(w);
++    for (runs, 1..) |run, id| {
++        var b: Box = .{};
++        defer b.tokens.deinit(gpa);
++        const key: ?[]u32 = if (run.salt != 0) try salt.salted(gpa, &p, run.salt) else null;
++        defer if (key) |k| gpa.free(k);
++        const r: Request = .{ .prompt = &p, .max_tokens = 6, .cache_key = key orelse &.{}, .salted = key != null, .cache_salt = run.salt };
++        try e.submit(@intCast(id), &r, .{ .ctx = &b, .event = Box.event });
++        try std.testing.expectEqual(Reason.length, b.wait());
++        try std.testing.expectEqual(@as(?u32, run.cached), b.cached);
++        if (want) |w| try std.testing.expectEqualSlices(u32, w, b.tokens.items) else want = try gpa.dupe(u32, b.tokens.items);
++    }
++    try std.testing.expectEqual(@as(u64, 2), store.counts.hits);
++    try std.testing.expectEqual(@as(usize, 3), store.entries.items.len); // A's, B's and the unsalted state
++}
+diff --git a/zig/src/core/lane_host_tests.zig b/zig/src/core/lane_host_tests.zig
+index d5f368b9d..14cb52980 100644
+--- a/zig/src/core/lane_host_tests.zig
++++ b/zig/src/core/lane_host_tests.zig
+@@ -14,6 +14,7 @@ test {
+     _ = @import("lane_failure_review_test.zig");
+     _ = @import("lane_host_first_test.zig");
+     _ = @import("lane_host_prefix_join_test.zig");
++    _ = @import("lane_host_replay_guard_test.zig");
+ }
+ 
+ test {
+diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
+index 34ec8195e..356eb74aa 100644
+--- a/zig/src/core/prompt_cache.zig
++++ b/zig/src/core/prompt_cache.zig
+@@ -27,6 +27,10 @@ pub const Snapshots = struct {
+     pub const VTable = struct {
+         /// The most new storage `save` takes at `at` tokens (checked against the budget before any copy).
+         bytes: *const fn (ptr: *anyopaque, at: u32) u64,
++        /// The storage a whole-prompt state at `at` tokens takes, exact (null: this family keeps none): the `bytes` of
++        /// the state at the prompt's end plus what a replay needs from it (the last logits row, a drafting lane's head
++        /// row). `place` charges it for a whole keep so `held` stays exact.
++        whole_bytes: ?*const fn (ptr: *anyopaque, at: u32) u64 = null,
+         /// Copy the live state after `at` prompt tokens to new storage; `owner`: lane core's stream (null: one stream).
+         save: *const fn (ptr: *anyopaque, owner: ?*anyopaque, at: u32) anyerror!Saved,
+         /// Make the live state `saved`'s: the next prompt chunk starts at its position.
+@@ -84,6 +88,35 @@ pub const Pages = struct {
+ };
+ /// What a family's states depend on beyond their position.
+ pub const Rules = @import("prompt_rules.zig").Rules;
++/// `rules` with whole-prompt states as the settings ask: `whole` (TENSORFOLD_PROMPT_CACHE_WHOLE) "1" keeps them, unset
++/// or "0" keeps none; `min` (TENSORFOLD_PROMPT_CACHE_WHOLE_MIN) the shortest prompt that keeps one, 1 .. 2^32 - 1
++/// (unset: Rules.whole_min). Any other value is refused (error.BadSetting, logged with the setting's name), and so is
++/// "1" for a family that cannot resume a prompt's very end (`can`), never read as on or off.
++pub fn wholeRules(rules: Rules, can: bool, whole: ?[]const u8, min: ?[]const u8) !Rules {
++    var r = rules;
++    r.whole = false;
++    if (whole) |v| {
++        if (std.mem.eql(u8, v, "1")) {
++            if (!can) {
++                std.log.warn("TENSORFOLD_PROMPT_CACHE_WHOLE=1 refused: this engine keeps no whole-prompt states", .{});
++                return error.BadSetting;
++            }
++            r.whole = true;
++        } else if (!std.mem.eql(u8, v, "0")) {
++            std.log.warn("TENSORFOLD_PROMPT_CACHE_WHOLE={s} refused: 0 (none) or 1 (whole-prompt states)", .{v});
++            return error.BadSetting;
++        }
++    }
++    if (min) |v| {
++        const n = if (v.len != 0 and v[0] != '+') std.fmt.parseInt(u32, v, 10) catch 0 else 0; // digits only: no sign
++        if (n == 0) {
++            std.log.warn("TENSORFOLD_PROMPT_CACHE_WHOLE_MIN={s} refused: the shortest prompt kept whole, 1 .. 4294967295 tokens", .{v});
++            return error.BadSetting;
++        }
++        r.whole_min = n;
++    }
++    return r;
++}
+ pub const Eviction = @import("prompt_cache_decay.zig").Policy;
+ 
+ pub const Entry = struct {
+@@ -105,6 +138,7 @@ pub const Entry = struct {
+     rewind: bool = false, // selected as a rewind: a reply born with this request does not supersede it
+     branched: bool = false, // resumed again after a later prompt kept a longer state extending it: never superseded
+     intermediate: bool = false, // any kept state at a ladder position: once superseded, goes after other copies but before any newest state
++    whole: bool = false, // kept at its prompt's end with its last logits row (Rules.whole): the very same prompt resumes it with no forward, and it never spills to disk
+     expired: bool = false, // hidden from lookups immediately, reclaimed only at safe host boundaries
+     deadline_ms: i64 = 0, // confidential keep: the monotonic-ms it expires at, wiped on collection (0: no deadline)
+     removed_as: @import("prompt_cache_miss.zig").Reason = .evicted, // what the removal ring records when this entry goes
+@@ -428,6 +462,25 @@ pub const Store = struct {
+ 
+     const reserve = @import("prompt_cache_reserve.zig").reserve;
+ 
++    /// Where a whole-prompt state of `prompt` is kept (its end), or null: the family keeps none, the pass is planned,
++    /// the prompt is too short, or the request carries images (the state is text-only).
++    pub fn wholeAt(s: *const Store, prompt: []const u32) ?u32 {
++        if (!s.rules.whole or s.rules.planned) return null;
++        if (prompt.len < s.rules.whole_min or prompt.len > std.math.maxInt(u32)) return null;
++        if (s.image_query) |q| if (q.len != 0) return null;
++        return @intCast(prompt.len);
++    }
++
++    /// The bytes keeping a state at `at` takes when it is a whole keep: the family's exact `whole_bytes` (the end state
++    /// plus what a replay reads from it). Null when `at` is no whole keep point, or the family keeps no whole states.
++    pub fn wholeBytesAt(s: *const Store, prompt: []const u32, at: u32) ?u64 {
++        const w = s.wholeAt(prompt) orelse return null;
++        if (w != at) return null;
++        const f = s.family.vtable.whole_bytes orelse return null;
++        const n = f(s.family.ptr, at);
++        return if (n == 0) null else n; // a family that cannot size this end keeps none: 0 is no keep
++    }
++
+     /// Whether this lookup's rewind prefix came up recently, then remember it as the newest (a repeat moves up).
+     pub fn noteRewind(s: *Store) void {
+         const key = s.active_rewind_key;
+@@ -495,7 +548,8 @@ pub const Store = struct {
+ 
+     pub const resumedWithReason = lifetime.resumedWithReason;
+ 
+-    /// Where a pass from `from` keeps states: the history, then min_gap apart the stable prefix and shared blocks.
++    /// Where a pass from `from` keeps states: the history, then min_gap apart the stable prefix and shared blocks;
++    /// then the prompt's end (Rules.whole) unless the pass resumes there or another mark is within min_gap below it.
+     pub fn marks(s: *const Store, a: Allocator, prompt: []const u32, from: u32, history_len: u32, shared: []const u32, starts: []const u32, previous: []const u32) ![]const u32 {
+         return s.marksRewind(a, prompt, from, history_len, 0, shared, starts, &.{}, previous);
+     }
+@@ -503,7 +557,11 @@ pub const Store = struct {
+     /// `marks` with the active rewind second: kept however near the other marks, never at or before the resume point.
+     fn marksRewind(s: *const Store, a: Allocator, prompt: []const u32, from: u32, history_len: u32, rewind: u32, shared: []const u32, starts: []const u32, spans: []const modes.Span, previous: []const u32) ![]const u32 {
+         const short = !s.rules.planned and prompt.len < s.rules.min_prompt; // the history's mark only, where the pass cuts a chunk anyway
+-        if (short and s.rules.chunk == 0) return &.{};
++        if (short and s.rules.chunk == 0) { // no interior mark at all: the end state (Rules.whole) is the one it can keep
++            const at = s.wholeAt(prompt) orelse return &.{};
++            if (at <= from) return &.{};
++            return try a.dupe(u32, &.{at});
++        }
+         var out: std.ArrayList(u32) = .empty;
+         errdefer out.deinit(a);
+         var want: std.ArrayList(u32) = .empty;
+@@ -537,6 +595,15 @@ pub const Store = struct {
+             }
+             if (std.mem.indexOfScalar(u32, out.items, at) == null) try out.append(a, at);
+         }
++        // the prompt's end (Rules.whole): a state there replays the very prompt with no forward, unless the pass resumes
++        // there or another mark sits within min_gap below it (a chat prompt's history mark, a warm pass's end or the
++        // repeat mark keeps that turn instead; every planned mark is inside the prompt, so all are < at)
++        if (s.wholeAt(prompt)) |at| if (at > from) {
++            const near = for (out.items) |o| {
++                if (@max(o, at) - @min(o, at) < s.rules.min_gap) break true;
++            } else false;
++            if (!near) try out.append(a, at);
++        };
+         std.mem.sort(u32, out.items, {}, std.sort.asc(u32));
+         return out.toOwnedSlice(a);
+     }
+diff --git a/zig/src/core/prompt_cache_credit_test.zig b/zig/src/core/prompt_cache_credit_test.zig
+index e5ba78727..1a4f3a769 100644
+--- a/zig/src/core/prompt_cache_credit_test.zig
++++ b/zig/src/core/prompt_cache_credit_test.zig
+@@ -152,6 +152,7 @@ const Rig = struct {
+         if (borrower) e.borrowers += 1; // another lookup borrowed it after ours planned
+         r.job.entry = e;
+         r.job.credited = r.lookup.credited;
++        r.job.marks = r.lookup.marks; // as kept() does: a marked pass, not a replay (no in-pass marks)
+         r.job.started = true;
+         r.job.stream.cached = e.at; // the restore copied it
+         r.job.stream.reuse.hook = .{ .ptr = &r.job, .at = Job.kept, .restored = Job.restored };
+diff --git a/zig/src/core/prompt_cache_fake.zig b/zig/src/core/prompt_cache_fake.zig
+index 36aa7cb42..63955a9d3 100644
+--- a/zig/src/core/prompt_cache_fake.zig
++++ b/zig/src/core/prompt_cache_fake.zig
+@@ -44,6 +44,7 @@ pub const Fake = struct {
+     writes: usize = 0,
+     fail_restore: bool = false,
+     refuse_at: ?u32 = null, // a test's restore refusal for the state kept at this position
++    whole_row: u64 = 16, // the bytes a whole-prompt state holds past `bytes` (its last logits row)
+     live: usize = 0,
+     spare_bytes: u64 = 0,
+     peer: ?*Peer = null, // speed-up mode's rank 1: it keeps the same states and drops them only when a request names them
+@@ -53,8 +54,16 @@ pub const Fake = struct {
+     pub const State = struct { at: u32, sum: u64 };
+ 
+     pub fn snapshots(f: *Fake) Snapshots {
++        return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .whole_bytes = wholeBytesFn, .save = saveFn, .restore = restoreFn, .drop = dropFn } };
++    }
++    /// A family that cannot carry a prompt's last row: no `whole_bytes`, so no whole keep.
++    pub fn snapshotsNoWhole(f: *Fake) Snapshots {
+         return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .save = saveFn, .restore = restoreFn, .drop = dropFn } };
+     }
++    /// A family that has `whole_bytes` but reports 0 at this end (a shape that cannot carry the rows): no whole keep.
++    pub fn snapshotsUnsizeable(f: *Fake) Snapshots {
++        return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .whole_bytes = unsizedWholeFn, .save = saveFn, .restore = restoreFn, .drop = dropFn } };
++    }
+     /// With learned states on disk: a state's position and sum in one file.
+     pub fn learned(f: *Fake) Snapshots {
+         return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .save = saveFn, .restore = restoreFn, .drop = dropFn, .write = writeFn, .read = readFn, .forget = forgetFn, .forget_checked = checkedForgetFn, .reclaim = pc.singleReclaim } };
+@@ -166,6 +175,14 @@ pub const Fake = struct {
+     fn bytesFn(_: *anyopaque, at: u32) u64 {
+         return 100 + at;
+     }
++    /// The state at the prompt's end plus the last logits row a replay draws from.
++    fn wholeBytesFn(ptr: *anyopaque, at: u32) u64 {
++        return 100 + at + of(ptr).whole_row;
++    }
++    /// 0: this family keeps no whole state at this end, so `place` keeps none whatever its rules ask.
++    fn unsizedWholeFn(_: *anyopaque, _: u32) u64 {
++        return 0;
++    }
+     fn saveFn(ptr: *anyopaque, _: ?*anyopaque, at: u32) anyerror!Saved {
+         const f = of(ptr);
+         f.save_calls += 1;
+@@ -203,7 +220,7 @@ pub const Fake = struct {
+ 
+     /// A prompt pass from `plan.from`, keeping at each mark; returns the sum a fresh pass would give.
+     pub fn pass(f: *Fake, s: *Store, prompt: []const u32, plan: Plan) u64 {
+-        if (plan.from == 0) f.* = .{ .gpa = f.gpa, .fail_save = f.fail_save, .fail_restore = f.fail_restore, .fail_write = f.fail_write, .writes = f.writes, .live = f.live, .spare_bytes = f.spare_bytes, .peer = f.peer };
++        if (plan.from == 0) f.* = .{ .gpa = f.gpa, .fail_save = f.fail_save, .fail_restore = f.fail_restore, .fail_write = f.fail_write, .writes = f.writes, .live = f.live, .spare_bytes = f.spare_bytes, .peer = f.peer, .whole_row = f.whole_row };
+         if (f.peer) |p| p.in_pass = true;
+         defer if (f.peer) |p| {
+             p.in_pass = false;
+diff --git a/zig/src/core/prompt_cache_index.zig b/zig/src/core/prompt_cache_index.zig
+index 32eed88d0..82e1a2447 100644
+--- a/zig/src/core/prompt_cache_index.zig
++++ b/zig/src/core/prompt_cache_index.zig
+@@ -3,11 +3,20 @@ const std = @import("std");
+ const pc = @import("prompt_cache.zig");
+ const modes = @import("cache_modes.zig");
+ 
+-/// The longest kept token prefix with matching canonical spans through its position, leaving at least one row.
++/// The longest kept token prefix with matching canonical spans through its position, leaving at least one row — or the
++/// prompt's own end, which only a whole-prompt state (its last logits row kept) may serve.
+ pub fn find(s: *pc.Store, prompt: []const u32, starts: []const u32, spans: []const modes.Span) ?*pc.Entry {
+     std.debug.assert(s.by_position.items.len == s.entries.items.len); // add and Store.remove keep them equal
+-    for (s.by_position.items[below(s, prompt.len)..]) |e| { // longest first: the first match is the scan's winner
+-        if (e.expired or e.salt != s.salt or e.tokens.len > prompt.len or e.at >= prompt.len or !@import("prompt_cache_splice.zig").usableEntry(s, e, starts)) continue;
++    // The band starts one position past the longest interior state: `below(s, prompt.len)` would leave out the states at
++    // the prompt's very end.
++    for (s.by_position.items[below(s, prompt.len + 1)..]) |e| { // longest first: the first match is the scan's winner
++        // A state at the prompt's end resumes it with no forward only when it is the whole one (the end with its last
++        // logits row); any other state there would have to replay a row it does not hold.
++        if (e.at > prompt.len or (e.at == prompt.len and !e.whole)) continue;
++        // And a whole state serves that very prompt alone: a longer prompt's interior resume reads the head row past its
++        // end, which the whole save never wrote.
++        if (e.whole and e.at != prompt.len) continue;
++        if (e.expired or e.salt != s.salt or e.tokens.len > prompt.len or !@import("prompt_cache_splice.zig").usableEntry(s, e, starts)) continue;
+         const n = e.tokens.len;
+         if (prompt[n - 1] != e.tokens[n - 1] or !std.mem.eql(u32, prompt[0..n], e.tokens)) continue;
+         if (!modes.equal(e.decode_spans, spans, e.at) or !@import("cache_images.zig").matches(s, e)) continue;
+diff --git a/zig/src/core/prompt_cache_index_oracle.zig b/zig/src/core/prompt_cache_index_oracle.zig
+index 7c3b537ea..bb3f924f4 100644
+--- a/zig/src/core/prompt_cache_index_oracle.zig
++++ b/zig/src/core/prompt_cache_index_oracle.zig
+@@ -7,7 +7,9 @@ const modes = @import("cache_modes.zig");
+ pub fn find(s: *const pc.Store, prompt: []const u32, starts: []const u32, spans: []const modes.Span) ?*pc.Entry {
+     var best: ?*pc.Entry = null;
+     for (s.entries.items) |e| {
+-        if (e.expired or e.salt != s.salt or e.tokens.len > prompt.len or e.at >= prompt.len or !s.usable(e.at, starts)) continue;
++        // the same end rule the index applies: only a whole state may serve the prompt's own end, and only that prompt
++        if (e.at > prompt.len or (e.at == prompt.len and !e.whole) or (e.whole and e.at != prompt.len)) continue;
++        if (e.expired or e.salt != s.salt or e.tokens.len > prompt.len or !s.usable(e.at, starts)) continue;
+         if (best != null and e.at <= best.?.at) continue;
+         const n = e.tokens.len;
+         if (prompt[n - 1] != e.tokens[n - 1] or !std.mem.eql(u32, prompt[0..n], e.tokens)) continue;
+diff --git a/zig/src/core/prompt_cache_index_test.zig b/zig/src/core/prompt_cache_index_test.zig
+index e839c4041..6b100f03a 100644
+--- a/zig/src/core/prompt_cache_index_test.zig
++++ b/zig/src/core/prompt_cache_index_test.zig
+@@ -413,6 +413,126 @@ test "snapshot index: forked conversations on full stores resume and evict as th
+     try std.testing.expect(hits > 500 and evicted > 1000); // resumes and evictions were exercised
+ }
+ 
++test "snapshot index: the exact prompt finds its whole state at the end" {
++    const prompt = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8 };
++    var f: Fake = .{ .gpa = a };
++    var s = pc.Store.init(a, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    try keep(&s, &f, &prompt, 4, &.{});
++    try keep(&s, &f, &prompt, 8, &.{}); // the end offer's keep: a whole state at the prompt's very end
++    const whole = s.entries.items[1];
++    try std.testing.expect(whole.whole);
++    try std.testing.expectEqual(@as(u32, 8), whole.at);
++    try std.testing.expectEqual(@as(usize, 8), whole.tokens.len); // keyed at its end, no lookahead token
++    try oracle.check(&s);
++    // the band starts at below(len + 1), so the state at len is scanned and wins as the longest
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == whole);
++    try std.testing.expect(oracle.find(&s, &prompt, &.{}, &.{}) == whole);
++    s.remove(0); // the whole state alone: still found, no interior state to fall back on
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == whole);
++    try std.testing.expect(oracle.find(&s, &prompt, &.{}, &.{}) == whole);
++    try oracle.check(&s);
++}
++
++test "snapshot index: a longer prompt never picks the whole state" {
++    const prompt = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8 };
++    var longer: [12]u32 = undefined;
++    @memcpy(longer[0..8], &prompt);
++    for (longer[8..], 9..) |*t, i| t.* = @intCast(i); // the next turn: the same history and a reply
++    var f: Fake = .{ .gpa = a };
++    var s = pc.Store.init(a, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    try keep(&s, &f, &prompt, 4, &.{});
++    try keep(&s, &f, &prompt, 8, &.{});
++    const whole = s.entries.items[1];
++    try std.testing.expect(whole.whole);
++    // a whole state serves its own prompt alone: the longer prompt resumes from the interior state, as before
++    try std.testing.expect(s.find(&longer, &.{}, &.{}) == s.entries.items[0]);
++    try std.testing.expect(s.find(&longer, &.{}, &.{}) != whole);
++    try std.testing.expectEqual(@as(u32, 4), s.find(&longer, &.{}, &.{}).?.at);
++    try std.testing.expect(oracle.find(&s, &longer, &.{}, &.{}) == s.find(&longer, &.{}, &.{}));
++    s.remove(0); // no interior state left: the longer prompt is cold, never the whole one
++    try std.testing.expect(s.find(&longer, &.{}, &.{}) == null);
++    try std.testing.expect(oracle.find(&s, &longer, &.{}, &.{}) == null);
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == whole); // its own prompt still resumes it
++    try oracle.check(&s);
++}
++
++test "snapshot index: a plain state at the prompt's end is still refused" {
++    const prompt = [_]u32{ 1, 2, 3, 4, 5, 6 };
++    var f: Fake = .{ .gpa = a };
++    // lookahead 0: a plain keep can sit at the prompt's end, and it carries no last logits row to replay
++    var s = pc.Store.init(a, f.snapshots(), .{ .lookahead = 0, .min_prompt = 0 }, 1 << 20);
++    defer s.deinit();
++    try keep(&s, &f, &prompt, 6, &.{});
++    try std.testing.expect(!s.entries.items[0].whole);
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == null);
++    try std.testing.expect(oracle.find(&s, &prompt, &.{}, &.{}) == null);
++    try keep(&s, &f, &prompt, 4, &.{});
++    // a prompt that runs past the state still resumes it (the end rule is only about the prompt's own end)
++    try std.testing.expectEqual(@as(u32, 4), s.find(prompt[0..5], &.{}, &.{}).?.at);
++    try std.testing.expect(oracle.find(&s, prompt[0..5], &.{}, &.{}) == s.find(prompt[0..5], &.{}, &.{}));
++    try std.testing.expect(s.find(prompt[0..4], &.{}, &.{}) == null); // the state at 4 is no whole one: refused
++    try std.testing.expect(oracle.find(&s, prompt[0..4], &.{}, &.{}) == null);
++    // the same position with the whole rules keeps the end state, which that very prompt does find
++    var t = pc.Store.init(a, f.snapshots(), .{ .lookahead = 0, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer t.deinit();
++    try keep(&t, &f, &prompt, 6, &.{});
++    try std.testing.expect(t.entries.items[0].whole);
++    try std.testing.expect(t.find(&prompt, &.{}, &.{}) == t.entries.items[0]);
++    try oracle.check(&t);
++}
++
++test "snapshot index: a whole state under another salt is cold" {
++    const prompt = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8 };
++    var f: Fake = .{ .gpa = a };
++    var s = pc.Store.init(a, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    s.salt = 0x51a7;
++    try keep(&s, &f, &prompt, 8, &.{});
++    const whole = s.entries.items[0];
++    try std.testing.expect(whole.whole);
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == whole); // its own salt resumes it
++    s.salt = 0x51a8;
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == null); // another tenant's identical prompt is cold
++    try std.testing.expect(oracle.find(&s, &prompt, &.{}, &.{}) == null);
++    s.salt = null;
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == null); // and so is an unsalted one
++    try std.testing.expect(oracle.find(&s, &prompt, &.{}, &.{}) == null);
++    s.salt = 0x51a7;
++    try std.testing.expect(s.find(&prompt, &.{}, &.{}) == whole);
++    try oracle.check(&s);
++}
++
++test "snapshot index: whole states at the end agree with the whole-store scan over random keeps and queries" {
++    var seed: u64 = 0x0beef00d;
++    var prompt: [64]u32 = undefined;
++    for (&prompt, 0..) |*t, i| t.* = @intCast(1 + i * 2);
++    var query: [96]u32 = undefined; // the kept prompt, then a longer turn's tokens
++    @memcpy(query[0..64], &prompt);
++    for (query[64..], 65..) |*t, i| t.* = @intCast(i);
++    for ([_]u32{ 1, 0 }) |lookahead| { // the family's shape, and the lookahead-0 replace case
++        var f: Fake = .{ .gpa = a };
++        var s = pc.Store.init(a, f.snapshots(), .{ .lookahead = lookahead, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 25);
++        defer s.deinit();
++        for (0..200) |_| {
++            const at: u32 = 1 + next(&seed) % 64; // the prompt's end included: a whole keep
++            try keep(&s, &f, &prompt, at, spanSet(next(&seed)));
++            try oracle.check(&s);
++            try std.testing.expectEqual(s.entries.items.len, f.live);
++            for (0..6) |_| {
++                const n: usize = 1 + next(&seed) % 96;
++                const requested = spanSet(next(&seed));
++                try std.testing.expect(oracle.find(&s, query[0..n], &.{}, requested) == s.find(query[0..n], &.{}, requested));
++            }
++            if (next(&seed) % 8 == 0) { // a whole state is dropped like any other
++                const i = next(&seed) % s.entries.items.len;
++                if (s.entries.items[i].borrowers == 0) s.remove(i);
++            }
++        }
++    }
++}
++
+ test {
+     _ = @import("prompt_cache_index_persistence_test.zig");
+ }
+diff --git a/zig/src/core/prompt_cache_keep.zig b/zig/src/core/prompt_cache_keep.zig
+index b03d779f6..4b80f3873 100644
+--- a/zig/src/core/prompt_cache_keep.zig
++++ b/zig/src/core/prompt_cache_keep.zig
+@@ -36,12 +36,21 @@ pub fn keepBorn(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*any
+ /// The state at `at` kept, or the same one touched; false when nothing was kept.
+ fn place(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*anyopaque, starts: []const u32, spans: []const modes.Span) bool {
+     s.collectExpired();
+-    const n = @as(usize, at) + s.rules.lookahead;
++    // A whole-prompt state is the prompt's own end with its last logits row: keyed with no lookahead token (`n = at`,
++    // the end has none past it) and resumable only by that very prompt. A family without `whole_bytes` keeps none.
++    const whole = if (s.wholeBytesAt(prompt, at)) |_| true else false;
++    const n = if (whole) @as(usize, at) else @as(usize, at) + s.rules.lookahead;
+     if (at == 0 or n > prompt.len or s.hold) return false;
+     s.clock += 1;
+     const shared = if (s.keep_spliced) false else std.mem.indexOfScalar(u64, s.shared_keys.items, sharedKey(prompt[0..n])) != null;
+     for (s.entries.items) |e| if (!e.expired and e.salt == s.salt and (!e.remote or s.keep_remote) and (!e.spliced or s.keep_spliced) and e.at == at and std.mem.eql(u32, e.tokens, prompt[0..n]) and modes.equal(e.decode_spans, spans, at) and images.matches(s, e)) {
+-        if (s.disk) |r| if (!e.remote and !e.spliced and r.second_sight.enabledNow()) rows.write.queuedGen(r, e, starts, keepGen(s));
++        if (whole and !e.whole) { // the same position without the prompt's last row: the whole one replaces it (production's rule)
++            if (e.borrowers > 0) return false; // a restore stands on it: no whole state at this position this time
++            const i = std.mem.indexOfScalar(*Entry, s.entries.items, e).?;
++            s.remove(i);
++            break;
++        }
++        if (s.disk) |r| if (!e.remote and !e.spliced and !e.whole and r.second_sight.enabledNow()) rows.write.queuedGen(r, e, starts, keepGen(s));
+         e.used = e.seen.touch(s.clock); // the same state again: no copy
+         e.shared = e.shared or (shared and !e.spliced);
+         @import("prompt_cache_decay.zig").kept(s, e, prompt);
+@@ -56,7 +65,8 @@ fn place(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*anyopaque,
+     const decoded = modes.prefix(s.gpa, spans, at) catch |err| return s.fail(at, err);
+     var owns_decoded = true;
+     defer if (owns_decoded) s.gpa.free(decoded);
+-    const bytes = s.family.vtable.bytes(s.family.ptr, at);
++    // A whole keep's estimate is its exact size (the end state plus what a replay needs from it), so `held` stays exact.
++    const bytes = s.wholeBytesAt(prompt, at) orelse s.family.vtable.bytes(s.family.ptr, at);
+     if (bytes > s.budget or s.most == 0) {
+         s.counts.refused += 1;
+         s.ring.note(prompt[0..n], at, .not_kept);
+@@ -110,7 +120,7 @@ fn place(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*anyopaque,
+         return s.fail(at, err);
+     };
+     const charged = if (s.family.vtable.charged) |f| f(s.family.ptr, saved) else bytes;
+-    e.* = .{ .salt = s.salt, .image_noted = image_noted, .tokens = last[0..n], .images = image_ids, .image_frame = s.image_frame, .decode_spans = decoded, .at = at, .saved = saved, .bytes = charged, .born = born, .used = s.clock, .seen = .of(s, last[0..n], decoded, starts, at), .last = last, .shared = shared, .rewind = at == s.active_rewind_at and sharedKey(last[0..n]) == s.active_rewind_key, .intermediate = @import("prompt_intermediate.zig").is(s.rules, prompt.len, at), .own = last, .remote = s.keep_remote, .spliced = s.keep_spliced };
++    e.* = .{ .salt = s.salt, .image_noted = image_noted, .tokens = last[0..n], .images = image_ids, .image_frame = s.image_frame, .decode_spans = decoded, .at = at, .saved = saved, .bytes = charged, .born = born, .used = s.clock, .seen = .of(s, last[0..n], decoded, starts, at), .last = last, .shared = shared, .rewind = at == s.active_rewind_at and sharedKey(last[0..n]) == s.active_rewind_key, .intermediate = @import("prompt_intermediate.zig").is(s.rules, prompt.len, at), .whole = whole, .own = last, .remote = s.keep_remote, .spliced = s.keep_spliced };
+     owns_decoded = false;
+     owns_images = false;
+     index.add(s, e) catch {
+@@ -123,7 +133,7 @@ fn place(s: *Store, prompt: []const u32, born: u32, at: u32, owner: ?*anyopaque,
+     s.counts.kept += 1;
+     if (!e.remote and !e.spliced) @import("prompt_cache_remote.zig").retireTwins(s, e); // the engine's own copy hides remote twins
+     if (shared and !e.remote and !e.spliced) learned.learn(s, e, starts);
+-    if (s.disk) |r| if (!e.remote and !e.spliced) rows.write.queuedGen(r, e, starts, keepGen(s)); // remote and spliced states never spill to disk
++    if (s.disk) |r| if (!e.remote and !e.spliced and !e.whole) rows.write.queuedGen(r, e, starts, keepGen(s)); // remote, spliced and whole states never spill to disk: a whole Snap's head sits at at-1 rows plus a streams row, not the at-row layout cuda_disk's body(at, head) writes
+     if (s.family.vtable.trim) |f| f(s.family.ptr, s.budget -| s.held); // spare storage only within the budget's room
+     return true;
+ }
+diff --git a/zig/src/core/prompt_cache_miss.zig b/zig/src/core/prompt_cache_miss.zig
+index fbaa58066..547032d4c 100644
+--- a/zig/src/core/prompt_cache_miss.zig
++++ b/zig/src/core/prompt_cache_miss.zig
+@@ -99,13 +99,19 @@ pub fn derive(s: *const pc.Store, prompt: []const u32, starts: []const u32, span
+             }
+             // A divergent expired prefix is a changed prompt or reply, not an exact match that expired.
+         }
+-        if (e.at >= prompt.len and std.mem.startsWith(u32, e.tokens, prompt[0..@min(prompt.len, e.tokens.len)])) {
+-            // the request ends inside this state, before its resume point
+-            cause = .ends_inside;
+-            n = @intCast(prompt.len);
+-            break;
++        // find's own end rule: a state past the prompt, or at its end without the whole one's last logits row, cannot
++        // resume this prompt — the request ends inside it. A whole state at the end is read on like any other state (its
++        // salt is the reuse checks' business, as for every entry here).
++        if (e.at > prompt.len or (e.at == prompt.len and !e.whole)) {
++            if (std.mem.startsWith(u32, e.tokens, prompt[0..@min(prompt.len, e.tokens.len)])) {
++                // the request ends inside this state, before its resume point
++                cause = .ends_inside;
++                n = @intCast(prompt.len);
++                break;
++            }
++            continue;
+         }
+-        if (e.tokens.len > prompt.len or e.at >= prompt.len) continue;
++        if (e.tokens.len > prompt.len) continue;
+         const lcp: u32 = @intCast(std.mem.indexOfDiff(u32, e.tokens, prompt) orelse @as(usize, @min(e.tokens.len, prompt.len)));
+         if (lcp == 0) continue; // a foreign state: another conversation's path, never this miss's cause
+         if (lcp < e.tokens.len and lcp < prompt.len) { // the paths part here
+diff --git a/zig/src/core/prompt_cache_miss_test.zig b/zig/src/core/prompt_cache_miss_test.zig
+index 620c9696c..61a3daec0 100644
+--- a/zig/src/core/prompt_cache_miss_test.zig
++++ b/zig/src/core/prompt_cache_miss_test.zig
+@@ -290,6 +290,48 @@ test "miss reasons: an expired kept state says expired" {
+     try std.testing.expectEqual(miss.Reason.cold, unrelated.miss.?.reason);
+ }
+ 
++test "miss reasons: a whole-state replay of the very prompt is a full resume, not ends_inside" {
++    var arena = std.heap.ArenaAllocator.init(gpa);
++    defer arena.deinit();
++    var f: fake.Fake = .{ .gpa = gpa };
++    var store = pc.Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1024);
++    defer store.deinit();
++    const prompt = tokens(8, 71);
++    defer gpa.free(prompt);
++    store.salt = 7;
++    f.at = 8; // the live state stands at the prompt's end
++    _ = store.keep(prompt, 8, null, &.{}, &.{}); // the end offer's keep: a whole state at the prompt's very end
++    try std.testing.expect(store.entries.items[0].whole);
++    // the same prompt again replays it with no forward: nothing further to resume, so no miss reason
++    const l = try store.lookup(arena.allocator(), prompt, 0, &.{}, &.{}, &.{});
++    defer if (l.entry) |e| store.release(e);
++    try std.testing.expect(l.entry.?.whole);
++    try std.testing.expectEqual(@as(u32, 8), l.miss.?.resumed_len);
++    try std.testing.expectEqual(@as(u32, 8), l.miss.?.shared_len);
++    try std.testing.expectEqual(@as(u32, 0), l.miss.?.lost);
++    try std.testing.expectEqual(miss.Reason.none, l.miss.?.reason);
++    // another tenant's identical prompt resumes nothing: the salt is the reuse checks' business, as for every entry
++    store.salt = 8;
++    const other = try store.lookup(arena.allocator(), prompt, 0, &.{}, &.{}, &.{});
++    defer if (other.entry) |e| store.release(e);
++    try std.testing.expect(other.entry == null);
++    try std.testing.expectEqual(@as(u32, 0), other.miss.?.resumed_len);
++    try std.testing.expectEqual(@as(u32, 8), other.miss.?.shared_len);
++    try std.testing.expectEqual(miss.Reason.cold, other.miss.?.reason);
++    // a plain state at the prompt's end (no last logits row) is still a miss, as before
++    store.salt = null;
++    var g: fake.Fake = .{ .gpa = gpa };
++    var plain = pc.Store.init(gpa, g.snapshots(), .{ .lookahead = 0, .min_prompt = 0 }, 1024);
++    defer plain.deinit();
++    g.at = 8;
++    _ = plain.keep(prompt, 8, null, &.{}, &.{});
++    try std.testing.expect(!plain.entries.items[0].whole);
++    const p = try plain.lookup(arena.allocator(), prompt, 0, &.{}, &.{}, &.{});
++    defer if (p.entry) |e| plain.release(e);
++    try std.testing.expect(p.entry == null);
++    try std.testing.expectEqual(miss.Reason.ends_inside, p.miss.?.reason);
++}
++
+ fn plan(a: std.mem.Allocator, s: *pc.Store, prompt: []const u32) !pc.Plan {
+     return s.begin(a, prompt, 0, &.{}, &.{}, null, &.{});
+ }
+diff --git a/zig/src/core/prompt_cache_reserve.zig b/zig/src/core/prompt_cache_reserve.zig
+index fd1959eaa..5416df636 100644
+--- a/zig/src/core/prompt_cache_reserve.zig
++++ b/zig/src/core/prompt_cache_reserve.zig
+@@ -26,14 +26,24 @@ pub const Guard = struct {
+     }
+ };
+ 
+-/// Bytes a new state at `at` would take: 0 when it is already kept.
++/// Bytes a new state at `at` would take: 0 when it is already kept. A whole keep point takes the family's exact
++/// `whole_bytes` (its end state plus what a replay reads from it), so a promise holds what the keep really charges.
+ fn newBytes(s: *const pc.Store, prompt: []const u32, at: u32, spans: []const modes.Span) u64 {
+-    return if (exists(s, prompt, at, spans)) 0 else s.family.vtable.bytes(s.family.ptr, at);
++    const whole = s.wholeBytesAt(prompt, at);
++    if (exists(s, prompt, at, spans)) return 0;
++    return whole orelse s.family.vtable.bytes(s.family.ptr, at);
++}
++
++/// The keyed width of a keep at `at`: a whole state keys no lookahead token (`n = at`, the end has none past it).
++fn keyedWidth(s: *const pc.Store, prompt: []const u32, at: u32) usize {
++    return if (s.wholeBytesAt(prompt, at) != null) @intCast(at) else @as(usize, at) + s.rules.lookahead;
+ }
+ 
+ fn exists(s: *const pc.Store, prompt: []const u32, at: u32, spans: []const modes.Span) bool {
+-    const n = @as(usize, at) + s.rules.lookahead;
++    const whole = s.wholeBytesAt(prompt, at) != null;
++    const n = keyedWidth(s, prompt, at);
+     for (s.entries.items) |e| {
++        if (whole and !e.whole) continue; // a non-whole state at the end is replaced by the whole one: not this keep already
+         if (!e.expired and e.salt == s.salt and e.at == at and e.tokens.len == n and n <= prompt.len and
+             std.mem.eql(u32, e.tokens, prompt[0..n]) and modes.equal(e.decode_spans, spans, at) and images.matches(s, e))
+             return true;
+diff --git a/zig/src/core/prompt_cache_test.zig b/zig/src/core/prompt_cache_test.zig
+index 196c8add6..721bff289 100644
+--- a/zig/src/core/prompt_cache_test.zig
++++ b/zig/src/core/prompt_cache_test.zig
+@@ -443,3 +443,346 @@ test "a dead state leaves lookup at once and storage at the next safe boundary"
+     try std.testing.expectEqual(@as(usize, 1), s.entries.items.len);
+     try std.testing.expectEqual(@as(u64, 1), s.counts.evicted);
+ }
++
++test "whole settings are strict: 0 or 1 and a token count, anything else is refused by name" {
++    const base: pc.Rules = .{ .lookahead = 1 };
++    const off = try pc.wholeRules(base, true, null, null);
++    try std.testing.expect(!off.whole);
++    try std.testing.expectEqual(base.whole_min, off.whole_min);
++    try std.testing.expect(!(try pc.wholeRules(base, true, "0", null)).whole);
++    try std.testing.expect(!(try pc.wholeRules(base, false, "0", null)).whole); // off needs no capability
++    const on = try pc.wholeRules(base, true, "1", "300");
++    try std.testing.expect(on.whole);
++    try std.testing.expectEqual(@as(u32, 300), on.whole_min);
++    try std.testing.expectEqual(@as(u32, 1), (try pc.wholeRules(base, true, null, "1")).whole_min);
++    try std.testing.expectEqual(@as(u32, 4294967295), (try pc.wholeRules(base, true, "1", "4294967295")).whole_min);
++    try std.testing.expectEqual(@as(u32, 1), on.lookahead); // other rules pass through
++    try std.testing.expectError(error.BadSetting, pc.wholeRules(base, false, "1", null)); // the family cannot
++    for ([_][]const u8{ "", "2", "on", "true", "1 ", "-1", "01", "+1" }) |v| try std.testing.expectError(error.BadSetting, pc.wholeRules(base, true, v, null));
++    for ([_][]const u8{ "", "0", "-5", "x", "4294967296", "1e3", " 5", "+5" }) |v| try std.testing.expectError(error.BadSetting, pc.wholeRules(base, true, "1", v));
++    try std.testing.expectError(error.BadSetting, pc.wholeRules(base, true, "0", "0")); // a bad min is refused even with whole off
++}
++
++test "wholeAt: the prompt's end, unless off, planned, short or carrying images" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    const prompt = [_]u32{ 1, 2, 3, 4, 5 };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .whole = true, .whole_min = 5 }, 1 << 20);
++    defer s.deinit();
++    try std.testing.expectEqual(@as(?u32, 5), s.wholeAt(&prompt));
++    try std.testing.expectEqual(@as(?u32, null), s.wholeAt(prompt[0..4])); // under whole_min
++    s.rules.whole = false;
++    try std.testing.expectEqual(@as(?u32, null), s.wholeAt(&prompt));
++    s.rules.whole = true;
++    s.rules.planned = true;
++    try std.testing.expectEqual(@as(?u32, null), s.wholeAt(&prompt));
++    s.rules.planned = false;
++    const none: []const @import("lanes").stream.Image = &.{};
++    s.image_query = none; // an empty query is a text request
++    try std.testing.expectEqual(@as(?u32, 5), s.wholeAt(&prompt));
++    const one: []const @import("lanes").stream.Image = &.{.{ .pixels = &.{}, .gh = 1, .gw = 1, .at = 0, .tokens = 1 }};
++    s.image_query = one;
++    try std.testing.expectEqual(@as(?u32, null), s.wholeAt(&prompt));
++    s.image_query = null;
++}
++
++test "a whole keep: keyed at the prompt's end with no lookahead token, and charged its exact size" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6 }; // a completion: no history
++    // the pass plans the prompt's own end (step 4's end mark): a keep there is a whole one
++    try std.testing.expectEqualSlices(u32, &.{6}, (try s.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks);
++    try std.testing.expectEqual(fresh(&t1), f.pass(&s, &t1, .{}));
++    try std.testing.expect(s.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 1), s.entries.items.len);
++    const e = s.entries.items[0];
++    try std.testing.expect(e.whole);
++    try std.testing.expectEqual(@as(u32, 6), e.at);
++    // the end keys no lookahead token: six words, not seven (which the prompt does not have)
++    try std.testing.expectEqual(@as(usize, 6), e.tokens.len);
++    try std.testing.expectEqualSlices(u32, &t1, e.tokens);
++    // the estimate is the family's exact whole size: 100 + 6 + the 16-byte logits row
++    try std.testing.expectEqual(@as(u64, 122), e.bytes);
++    try std.testing.expectEqual(@as(u64, 122), s.held);
++    try std.testing.expectEqual(@as(?u64, null), s.wholeBytesAt(&t1, 5)); // an interior position is no whole keep
++    try std.testing.expectEqual(@as(?u64, 122), s.wholeBytesAt(&t1, 6));
++    // an interior keep is unchanged: keyed at + lookahead and charged the plain estimate
++    f.at = 3;
++    try std.testing.expect(s.keep(&t1, 3, null, &.{}, &.{}));
++    try std.testing.expect(!s.entries.items[1].whole);
++    try std.testing.expectEqual(@as(usize, 4), s.entries.items[1].tokens.len);
++    try std.testing.expectEqual(@as(u64, 103), s.entries.items[1].bytes);
++    try std.testing.expectEqual(@as(usize, s.entries.items.len), f.live);
++}
++
++test "a whole keep's exact estimate is what the budget sees: a whole state past it is refused" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6 }; // a plain state 106 bytes, its whole one 122
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 110);
++    defer s.deinit();
++    _ = f.pass(&s, &t1, .{});
++    try std.testing.expect(!s.keep(&t1, 6, null, &.{}, &.{})); // 122 > 110: refused, and nothing evicted in vain
++    try std.testing.expectEqual(@as(usize, 0), s.entries.items.len);
++    try std.testing.expectEqual(@as(u64, 1), s.counts.refused);
++    try std.testing.expectEqual(@as(u64, 0), s.counts.evicted);
++    // with room for exactly 122 the same keep lands
++    var t = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 122);
++    defer t.deinit();
++    try std.testing.expect(t.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 1), t.entries.items.len);
++    try std.testing.expectEqual(@as(u64, 122), t.held);
++    try std.testing.expectEqual(@as(usize, t.entries.items.len), f.live);
++}
++
++test "a whole keep replaces a non-whole state at its position; a family without whole_bytes keeps none" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    // lookahead 0: a plain state can sit at the prompt's end, so the replace case is reachable (production's rule)
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 0, .min_prompt = 0 }, 1 << 20);
++    defer s.deinit();
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6 };
++    f.at = 6;
++    try std.testing.expect(s.keep(&t1, 6, null, &.{}, &.{})); // a plain state at the end: 106 bytes
++    try std.testing.expect(!s.entries.items[0].whole);
++    try std.testing.expectEqual(@as(u64, 106), s.held);
++    try std.testing.expectEqual(@as(usize, 1), f.live);
++    s.rules.whole = true; // the setting turned on: the next keep at the end is a whole one
++    s.rules.whole_min = 4;
++    try std.testing.expect(s.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 1), s.entries.items.len); // it replaced the plain one
++    try std.testing.expect(s.entries.items[0].whole);
++    try std.testing.expectEqual(@as(u64, 122), s.held);
++    try std.testing.expectEqual(@as(usize, 1), f.live); // the plain copy was freed, not leaked
++    // a borrowed non-whole state at the end is never freed for a whole one: this keep keeps nothing
++    var u = Store.init(gpa, f.snapshots(), .{ .lookahead = 0, .min_prompt = 0 }, 1 << 20);
++    defer u.deinit();
++    try std.testing.expect(u.keep(&t1, 6, null, &.{}, &.{}));
++    u.entries.items[0].borrowers += 1; // a restore stands on it
++    u.rules.whole = true;
++    u.rules.whole_min = 4;
++    try std.testing.expect(!u.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expect(!u.entries.items[0].whole);
++    u.entries.items[0].borrowers -= 1;
++    // a family that cannot carry the last row keeps no whole state, though its rules ask for one
++    var g: Fake = .{ .gpa = gpa };
++    var v = Store.init(gpa, g.snapshotsNoWhole(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer v.deinit();
++    _ = g.pass(&v, &t1, .{});
++    try std.testing.expect(!v.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 0), v.entries.items.len);
++    try std.testing.expectEqual(@as(?u64, null), v.wholeBytesAt(&t1, 6));
++    try std.testing.expectEqual(@as(usize, 0), g.live);
++    // its interior keeps are unaffected
++    g.at = 3;
++    try std.testing.expect(v.keep(&t1, 3, null, &.{}, &.{}));
++    try std.testing.expect(!v.entries.items[0].whole);
++    try std.testing.expectEqual(@as(usize, 1), g.live);
++}
++
++test "a family that reports no whole size keeps no whole state, and keeps its interior marks" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshotsUnsizeable(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6 };
++    _ = f.pass(&s, &t1, .{});
++    // whole_bytes is present, but its 0 at this end is no keep point: the store keeps nothing there
++    try std.testing.expectEqual(@as(?u64, null), s.wholeBytesAt(&t1, 6));
++    try std.testing.expect(!s.keep(&t1, 6, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 0), s.entries.items.len);
++    try std.testing.expectEqual(@as(usize, 0), f.live);
++    // an interior mark is unchanged: keyed at + lookahead, charged the plain estimate
++    f.at = 3;
++    try std.testing.expect(s.keep(&t1, 3, null, &.{}, &.{}));
++    try std.testing.expect(!s.entries.items[0].whole);
++    try std.testing.expectEqual(@as(u64, 103), s.held);
++    try std.testing.expectEqual(@as(usize, 1), f.live);
++}
++
++test "a whole keep never spills to disk, while its plain neighbours still do" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var tmp = std.testing.tmpDir(.{});
++    defer tmp.cleanup();
++    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
++    defer a.free(root);
++    var prompt: [1500]u32 = undefined;
++    for (&prompt, 0..) |*token, i| token.* = @intCast(1000 + i * 7 % 997);
++    const RowFake = @import("rows_fake.zig").Fake;
++    const rows = @import("rows_store.zig");
++    const waits = @import("rows_test_wait.zig");
++    var f: RowFake = .{ .gpa = gpa, .prompt = &prompt };
++    const r = try rows.Rows.open(gpa, f.snapshots(), .{ .sync_writes = true, .root = root, .identity = 41, .cap = 1 << 34, .floor = 0, .daily = 1 << 40, .lookahead = 1 });
++    defer r.deinit();
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 1, .whole = true, .whole_min = 1400 }, 1 << 30);
++    defer s.deinit();
++    s.disk = r;
++    // the pass keeps its history's mark and, 100 apart, the prompt's own end (step 4's end mark)
++    const plan = try s.begin(a, &prompt, 1400, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqualSlices(u32, &.{ 1400, 1500 }, plan.marks);
++    try std.testing.expectEqual(@import("rows_fake.zig").fresh(&prompt), f.pass(&s, plan));
++    try std.testing.expectEqual(@as(usize, 2), s.entries.items.len); // the history's plain state and the whole one
++    try std.testing.expect(s.keep(&prompt, 1500, null, &.{}, &.{})); // the same end again: no copy
++    try waits.published(r);
++    try std.testing.expectEqual(@as(usize, 2), s.entries.items.len);
++    const whole = for (s.entries.items) |e| {
++        if (e.whole) break e;
++    } else return error.NoWholeState;
++    try std.testing.expectEqual(@as(u32, 1500), whole.at);
++    try std.testing.expectEqual(@as(usize, 1500), whole.tokens.len); // keyed at its end, no lookahead token
++    // the plain state at 1400 went to disk; the whole state at 1500 did not
++    try std.testing.expectEqual(@as(usize, 1), r.states.items.len);
++    try std.testing.expectEqual(@as(u32, 1400), r.states.items[0].at);
++    // a second sight of the same whole state queues nothing either
++    const queued = r.queue.items.len;
++    try std.testing.expect(s.keep(&prompt, 1500, null, &.{}, &.{}));
++    try std.testing.expectEqual(queued, r.queue.items.len);
++    try std.testing.expectEqual(@as(usize, 1), r.states.items.len);
++    // the whole state's charge is its exact size: the image at 1500 plus the logits row
++    try std.testing.expectEqual(@as(u64, RowFake.imageBytes(1500) + @import("rows_fake.zig").logits_row), whole.bytes);
++    try std.testing.expectEqual(@as(usize, s.entries.items.len), f.live);
++}
++
++test "the disk writer refuses a whole entry however it is queued: a handover export writes none" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var tmp = std.testing.tmpDir(.{});
++    defer tmp.cleanup();
++    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
++    defer a.free(root);
++    var prompt: [900]u32 = undefined;
++    for (&prompt, 0..) |*token, i| token.* = @intCast(1000 + i * 7 % 997);
++    const RowFake = @import("rows_fake.zig").Fake;
++    const rows = @import("rows_store.zig");
++    var f: RowFake = .{ .gpa = gpa, .prompt = &prompt };
++    const r = try rows.Rows.open(gpa, f.snapshots(), .{ .sync_writes = true, .root = root, .identity = 43, .cap = 1 << 34, .floor = 0, .daily = 1 << 40, .lookahead = 1 });
++    defer r.deinit();
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 900 }, 1 << 30);
++    defer s.deinit();
++    s.disk = r;
++    try std.testing.expectEqual(@import("rows_fake.zig").fresh(&prompt), f.pass(&s, .{}));
++    try std.testing.expect(s.keep(&prompt, 900, null, &.{}, &.{}));
++    const e = s.entries.items[0];
++    try std.testing.expect(e.whole);
++    // the store's own keep already declined to queue it; queuing it directly (a handover export does) must too
++    try std.testing.expectEqual(@as(usize, 0), r.queue.items.len);
++    rows.write.queued(r, e, &.{});
++    try std.testing.expectEqual(@as(usize, 0), r.queue.items.len);
++    try std.testing.expectEqual(@as(usize, 0), r.states.items.len);
++    try std.testing.expectEqual(@as(u64, 0), r.counts.writes);
++    // a plain state queued the same way does write: the guard is about `whole`, not about the writer
++    f.at = 600;
++    try std.testing.expect(s.keep(&prompt, 600, null, &.{}, &.{}));
++    const plain = for (s.entries.items) |x| {
++        if (!x.whole) break x;
++    } else return error.NoPlainState;
++    rows.write.queued(r, plain, &.{});
++    try @import("rows_test_wait.zig").published(r);
++    try std.testing.expectEqual(@as(usize, 1), r.states.items.len);
++    try std.testing.expectEqual(@as(u32, 600), r.states.items[0].at);
++    try std.testing.expectEqual(@as(usize, s.entries.items.len), f.live);
++}
++
++test "the end mark is planned on a cold pass, and suppressed by a history mark within min_gap below it" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    const rules: pc.Rules = .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .whole = true, .whole_min = 4 };
++    // a cold completion: no history, no other mark, so the prompt's own end is the one state the pass keeps
++    var cold = Store.init(gpa, f.snapshots(), rules, 1 << 20);
++    defer cold.deinit();
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8 };
++    try std.testing.expectEqualSlices(u32, &.{8}, (try cold.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks);
++    try std.testing.expectEqual(fresh(&t1), f.pass(&cold, &t1, try cold.begin(a, &t1, 0, &.{}, &.{}, null, &.{})));
++    const kept = cold.find(&t1, &.{}, &.{}) orelse return error.NoEndState;
++    try std.testing.expect(kept.whole); // the mark kept the prompt's end whole, not a plain interior state
++    try std.testing.expectEqual(@as(u32, 8), kept.at);
++    try std.testing.expectEqual(@as(usize, 8), kept.tokens.len); // keyed with no lookahead token: the end has none past it
++    // the very same prompt again resumes it at its end: no mark is planned there and the pass runs no forward
++    const again = try cold.begin(a, &t1, 0, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, 8), again.from);
++    try std.testing.expectEqual(@as(usize, 0), again.marks.len);
++    try std.testing.expectEqual(fresh(&t1), f.pass(&cold, &t1, again));
++
++    // a chat prompt: its history mark sits one below the end, inside min_gap, so that turn keeps instead
++    var chat = Store.init(gpa, f.snapshots(), rules, 1 << 20);
++    defer chat.deinit();
++    const t2 = [_]u32{ 1, 2, 3, 4, 5, 9, 9, 9 };
++    try std.testing.expectEqualSlices(u32, &.{5}, (try chat.begin(a, &t2, 5, &.{}, &.{}, null, &.{})).marks); // the end 8 is 3 below: suppressed
++    const t3 = [_]u32{ 1, 2, 3, 4, 5, 9, 9, 9, 9 };
++    try std.testing.expectEqualSlices(u32, &.{ 5, 9 }, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks); // 4 apart: not within, both planned
++    chat.rules.min_gap = 5;
++    try std.testing.expectEqualSlices(u32, &.{5}, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks); // 4 < 5: suppressed again
++    chat.rules.min_gap = 4;
++    try std.testing.expectEqualSlices(u32, &.{8}, (try chat.begin(a, &t3, 8, &.{}, &.{}, null, &.{})).marks); // history 8, the end 9 one below
++}
++
++test "the end mark is suppressed by a warm pass's end and by the repeat mark, both at len - lookahead" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
++    // a warm pass (its history the whole prompt) keeps at len - lookahead = 9; the end 10 is one below it
++    var warm = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .warm = .on, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer warm.deinit();
++    try std.testing.expectEqualSlices(u32, &.{9}, (try warm.begin(a, &t1, 10, &.{}, &.{}, null, &.{})).marks);
++    // the same pass where nothing warms: its history mark is the end itself, so the end mark is the one planned
++    var plain = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer plain.deinit();
++    try std.testing.expectEqualSlices(u32, &.{10}, (try plain.begin(a, &t1, 10, &.{}, &.{}, null, &.{})).marks);
++    // the repeat mark lands at len - max(lookahead, 1) = 9 from a prompt's second sight; the end 10 is one below it
++    var repeat = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .repeat_min = 4, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer repeat.deinit();
++    try std.testing.expectEqualSlices(u32, &.{10}, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks); // unseen: no repeat mark
++    repeat.repeat_log.note(gpa, repeat.rules.repeat_min, &t1);
++    try std.testing.expectEqualSlices(u32, &.{9}, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks); // seen: the repeat mark keeps that turn
++    repeat.rules.min_gap = 1; // exactly one apart is not "within": both are planned
++    try std.testing.expectEqualSlices(u32, &.{ 9, 10 }, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks);
++}
++
++test "a short prompt keeps its end state: whole_min gates it, min_prompt does not" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
++    // under the default min_prompt (4096) and with no chunk rows: the end state is the only mark this pass can keep
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer s.deinit();
++    try std.testing.expectEqualSlices(u32, &.{12}, (try s.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks);
++    try std.testing.expectEqual(fresh(&t1), f.pass(&s, &t1, try s.begin(a, &t1, 0, &.{}, &.{}, null, &.{})));
++    try std.testing.expect(s.find(&t1, &.{}, &.{}) != null);
++    // the same prompt again resumes at its end: no mark is planned there
++    const again = try s.begin(a, &t1, 0, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, 12), again.from);
++    try std.testing.expectEqual(@as(usize, 0), again.marks.len);
++    // under whole_min the short prompt keeps nothing, exactly as before this step
++    var small = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .whole = true, .whole_min = 13 }, 1 << 20);
++    defer small.deinit();
++    try std.testing.expectEqual(@as(usize, 0), (try small.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks.len);
++    // with whole off, likewise
++    var off = Store.init(gpa, f.snapshots(), .{ .lookahead = 1 }, 1 << 20);
++    defer off.deinit();
++    try std.testing.expectEqual(@as(usize, 0), (try off.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks.len);
++    // a chunked short pass keeps its chunk end too: the end mark is added beside it once they are min_gap apart
++    var chunked = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .chunk = 6, .min_gap = 4, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer chunked.deinit();
++    try std.testing.expectEqualSlices(u32, &.{ 6, 12 }, (try chunked.begin(a, &t1, 7, &.{}, &.{}, null, &.{})).marks);
++    chunked.rules.min_gap = 7; // the same two, 6 apart, are now within the gap: the chunk end keeps alone
++    try std.testing.expectEqualSlices(u32, &.{6}, (try chunked.begin(a, &t1, 7, &.{}, &.{}, null, &.{})).marks);
++}
+diff --git a/zig/src/core/prompt_rules.zig b/zig/src/core/prompt_rules.zig
+index b3aa5f285..cceedb46b 100644
+--- a/zig/src/core/prompt_rules.zig
++++ b/zig/src/core/prompt_rules.zig
+@@ -45,6 +45,10 @@ pub const Rules = struct {
+     head_message_starts: u8 = 0,
+     /// Minimum surviving tail tokens after the last deleted span for zero-RoPE KV splice (0: off; Inkling2: 1027).
+     splice_min_tail: u32 = 0,
++    /// Keep a prompt's state at its very end with its last logits row: the same prompt again resumes with no forward.
++    whole: bool = false,
++    /// The shortest prompt whose whole-prompt state is kept.
++    whole_min: u32 = 1024,
+     /// Opt-in 0-length hole parity gate: route exact prefix hits through copy-on-write splice([at/2, at/2)).
+     splice_zero_test: bool = false,
+ };
+diff --git a/zig/src/core/rows_fake.zig b/zig/src/core/rows_fake.zig
+index c32ea970a..6724d7fb6 100644
+--- a/zig/src/core/rows_fake.zig
++++ b/zig/src/core/rows_fake.zig
+@@ -15,6 +15,9 @@ const ring_row = 4;
+ /// A kept state: its position and image.
+ pub const Kept = struct { at: u32, img: []u8 };
+ 
++/// The bytes a whole-prompt state holds past its image: the prompt's last logits row, on the host.
++pub const logits_row: u64 = 2 * 152064;
++
+ /// The error every copy fails with once `after` of them have succeeded.
+ pub const Fault = struct { after: usize, err: anyerror };
+ 
+@@ -38,7 +41,7 @@ pub const Fake = struct {
+     gathered: usize = 0, // copies out of kept states made so far
+ 
+     pub fn snapshots(f: *Fake) pc.Snapshots {
+-        return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .save = saveFn, .restore = restoreFn, .drop = dropFn, .rows = &.{ .parts = partsFn, .gather = gatherFn, .blank = blankFn, .scatter = scatterFn } } };
++        return .{ .ptr = f, .vtable = &.{ .bytes = bytesFn, .whole_bytes = wholeBytesFn, .save = saveFn, .restore = restoreFn, .drop = dropFn, .rows = &.{ .parts = partsFn, .gather = gatherFn, .blank = blankFn, .scatter = scatterFn } } };
+     }
+ 
+     fn of(ptr: *anyopaque) *Fake {
+@@ -55,7 +58,8 @@ pub const Fake = struct {
+         try out.append(a, .{ .bytes = 12 });
+     }
+ 
+-    fn imageBytes(at: u32) usize {
++    /// The bytes a fresh pass's image at `at` takes (the family's `bytes` before any padding).
++    pub fn imageBytes(at: u32) usize {
+         return 16 + @as(usize, at) * key_row + @as(usize, at / 4 + 1) * pool_row + @as(usize, at) * mtp_row + @as(usize, @min(at, window)) * ring_row + 12;
+     }
+ 
+@@ -94,7 +98,9 @@ pub const Fake = struct {
+             @memcpy(out[off + u * pool_row ..][0..pool_row], std.mem.asBytes(&h)[0..pool_row]);
+         }
+         off += (at / 4 + 1) * pool_row;
+-        for (0..at) |p| std.mem.writeInt(u32, out[off + p * mtp_row ..][0..4], @truncate(std.hash.Wyhash.hash(3, std.mem.sliceAsBytes(p_[0 .. p + 2]))), .little);
++        // the MTP rows read one token on; a whole state at the prompt's end has none past it, so the last row reads
++        // only the tokens the prompt holds (the family's whole Snap keeps its head at at-1 rows plus a streams row)
++        for (0..at) |p| std.mem.writeInt(u32, out[off + p * mtp_row ..][0..4], @truncate(std.hash.Wyhash.hash(3, std.mem.sliceAsBytes(p_[0..@min(p + 2, p_.len)]))), .little);
+         off += at * mtp_row;
+         for (at -| window..at) |p| std.mem.writeInt(u32, out[off + (p % window) * ring_row ..][0..4], p_[p] *% 7 +% @as(u32, @intCast(p)), .little);
+         off += @as(usize, @min(at, window)) * ring_row;
+@@ -104,6 +110,10 @@ pub const Fake = struct {
+     fn bytesFn(ptr: *anyopaque, at: u32) u64 {
+         return imageBytes(at) + of(ptr).padding;
+     }
++    /// A whole-prompt state's exact size: the image at `at` plus the host logits row a replay draws from.
++    fn wholeBytesFn(ptr: *anyopaque, at: u32) u64 {
++        return imageBytes(at) + of(ptr).padding + logits_row;
++    }
+     fn saveFn(ptr: *anyopaque, _: ?*anyopaque, at: u32) anyerror!pc.Saved {
+         const f = of(ptr);
+         if (at != f.at) return error.NotAtMark;
+diff --git a/zig/src/core/rows_write.zig b/zig/src/core/rows_write.zig
+index a69894846..c803e558c 100644
+--- a/zig/src/core/rows_write.zig
++++ b/zig/src/core/rows_write.zig
+@@ -45,6 +45,10 @@ pub fn queued(r: *Rows, e: *pc.Entry, starts: []const u32) void {
+ /// Queue a newly kept entry under request generation `request_gen`; transient families stage only admitted keeps.
+ pub fn queuedGen(r: *Rows, e: *pc.Entry, starts: []const u32, request_gen: u64) void {
+     if (r.stopped) return;
++    // A whole-prompt state never reaches disk: its Snap's head sits at at-1 rows plus a streams row, which is not the
++    // at-row layout `body(at, head)` writes, so a recalled one would be corrupt. The store's own keeps skip it too
++    // (prompt_cache_keep.zig); this catches the paths that queue an already-kept entry (a handover export).
++    if (e.whole) return;
+     if (e.image_frame != 0 or e.images.len != 0 or !@import("cache_images.zig").diskSafe(e.tokens)) {
+         if (!e.image_noted) pc.note("imprint: {d} tokens kept RAM-only (ImageConversation); image states are not written to disk", .{e.at});
+         e.image_noted = true;
+diff --git a/zig/src/families/flashnext/cuda_lanes.zig b/zig/src/families/flashnext/cuda_lanes.zig
+index ea8dcef35..3f77a2eb6 100644
+--- a/zig/src/families/flashnext/cuda_lanes.zig
++++ b/zig/src/families/flashnext/cuda_lanes.zig
+@@ -42,6 +42,10 @@ pub fn Namespace(comptime S: flashnext_geom.Shape, comptime Tri: type) type {
+         pub const prompt_rows: u32 = @intCast(prompt.batch.default_chunk);
+         /// The prompt cache's copies of a stream's state (cuda_snap.zig), called with `Loaded.target`.
+         pub const snap_bytes = snaps.bytes;
++        /// Keeps a prompt's state at its very end with its last logits row (prompt_cache Rules.whole): 1 opts in.
++        pub const snap_whole = true;
++        /// A whole-prompt state's exact bytes (cuda_snap.zig wholeBytesOf), the store's charge for a whole keep.
++        pub const snap_whole_bytes = snaps.wholeBytes;
+         pub const snap_repeat_min: u32 = 16;
+         /// Any row's state is exact (cuda_lanes_snap.zig), so the proven message starts keep states by default.
+         pub const snap_message_starts: u8 = 4;
+diff --git a/zig/src/families/flashnext/cuda_lanes_restore_test.zig b/zig/src/families/flashnext/cuda_lanes_restore_test.zig
+index 8c7d98a58..1e05d1926 100644
+--- a/zig/src/families/flashnext/cuda_lanes_restore_test.zig
++++ b/zig/src/families/flashnext/cuda_lanes_restore_test.zig
+@@ -6,6 +6,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const cuda = @import("cuda");
+         const lanes = @import("lanes");
+         const prompt = @import("cuda_prompt.zig").NS(S);
++        const wt = @import("cuda_prompt_wt.zig").NS(S);
++        const sizes = @import("cuda_seq_bytes.zig").NS(S);
++        const Heads = @import("cuda_heads.zig").NS(S).Heads;
+         const mtp = @import("cuda_mtp.zig").NS(S);
+         const snap = @import("cuda_snap.zig").NS(S);
+         const ranks = @import("cuda_rank_engine.zig").NS(S);
+@@ -212,6 +215,106 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             try check(&rank, q, w);
+         }
+ 
++        /// A host-memory driver: device pointers are page-allocated host blocks, so a copy moves real bytes.
++        const Host = struct {
++            var blocks: [1024]?[]u8 = @splat(null);
++            var copies: usize = 0;
++            fn alloc(out: *u64, n: usize) callconv(.c) c_int {
++                const b = std.heap.page_allocator.alloc(u8, @max(n, 1)) catch return 2;
++                for (&blocks) |*x| if (x.* == null) {
++                    x.* = b;
++                    out.* = @intFromPtr(b.ptr);
++                    return 0;
++                };
++                std.heap.page_allocator.free(b);
++                return 2;
++            }
++            fn free(p: u64) callconv(.c) c_int {
++                for (&blocks) |*x| if (x.*) |b| if (@intFromPtr(b.ptr) == p) {
++                    std.heap.page_allocator.free(b);
++                    x.* = null;
++                };
++                return 0;
++            }
++            fn copy(dst: u64, src: u64, n: usize, _: cuda.abi.Stream) callconv(.c) c_int {
++                const d: [*]u8 = @ptrFromInt(dst);
++                const s: [*]const u8 = @ptrFromInt(src);
++                @memcpy(d[0..n], s[0..n]);
++                copies += 1;
++                return 0;
++            }
++            fn ok(_: cuda.abi.Stream) callconv(.c) c_int {
++                return 0;
++            }
++            fn ctx() callconv(.c) c_int {
++                return 0;
++            }
++            fn driver() cuda.Driver {
++                copies = 0;
++                blocks = @splat(null);
++                var d: cuda.Driver = .{ .lib = undefined, .api = undefined };
++                d.api.cuMemAlloc_v2 = alloc;
++                d.api.cuMemFree_v2 = free;
++                d.api.cuMemcpyDtoDAsync_v2 = copy;
++                d.api.cuStreamSynchronize = ok;
++                d.api.cuCtxSynchronize = ctx;
++                return d;
++            }
++        };
++
++        /// A contiguous sequence of host buffers, every byte its own pattern, with a head cache at `head_at` rows.
++        const Fixture = struct {
++            gpa: std.mem.Allocator,
++            mem: std.ArrayList([]u8) = .empty,
++            lists: [6][]cuda.DeviceBuffer = undefined,
++            tail: []u8 = &.{},
++            logits: []u8 = &.{},
++            head: mtp.Draft = undefined,
++            head_at: usize = 0,
++
++            fn init(f: *Fixture, d: *cuda.Driver, stream: cuda.Stream, at: usize, seed: u8, drafting: bool) !prompt.Seq {
++                const h: Heads = .full;
++                const counts = [6]usize{ wt.linear_n, wt.linear_n, wt.attn_n, wt.attn_n, wt.attn_n, wt.attn_n };
++                const lens = [6]usize{ sizes.convBytes(h), sizes.stateBytes(h), sizes.kvBytes(at, h), sizes.kvBytes(at, h), sizes.indexBytes(at), sizes.pooledBytes(at) };
++                for (&f.lists, counts, lens, 0..) |*list, n, len, k| {
++                    list.* = try f.gpa.alloc(cuda.DeviceBuffer, n);
++                    for (list.*, 0..) |*b, i| {
++                        const m = try f.gpa.alloc(u8, len);
++                        try f.mem.append(f.gpa, m);
++                        for (m, 0..) |*c, j| c.* = @truncate(seed +% k *% 31 +% i *% 7 +% j);
++                        b.* = .{ .d = d, .ptr = @intFromPtr(m.ptr), .len = len, .borrowed = true };
++                    }
++                }
++                f.tail = try f.gpa.alloc(u8, wt.ple_tail_n * wt.wide * 2);
++                for (f.tail, 0..) |*c, j| c.* = @truncate(seed +% 200 +% j);
++                f.logits = try f.gpa.alloc(u8, wt.vocab * 2);
++                for (f.logits, 0..) |*c, j| c.* = @truncate(seed +% 90 +% j);
++                if (drafting) {
++                    f.head_at = at;
++                    f.head = try mtp.Draft.init(f.gpa, d, stream, at + 8, 4, 8, h);
++                    f.head.len = at;
++                    // the prompt's last row of streams, which a whole save copies and a replay's first draft reads
++                    f.head.prompt_last = f.head.streams.ptr + (at - 1) * wt.wide * 2;
++                }
++                return .{ .heads = h, .conv = f.lists[0], .state = f.lists[1], .kc = f.lists[2], .vc = f.lists[3], .ikc = f.lists[4], .pooled = f.lists[5], .tail = .{ .d = d, .ptr = @intFromPtr(f.tail.ptr), .len = f.tail.len, .borrowed = true }, .history = .{ 3, 4 }, .fed = at, .logits = f.logits, .cap = at + 8 };
++            }
++
++            fn deinit(f: *Fixture) void {
++                if (f.head_at != 0) f.head.deinit();
++                for (f.mem.items) |m| f.gpa.free(m);
++                f.mem.deinit(f.gpa);
++                for (f.lists) |l| f.gpa.free(l);
++                f.gpa.free(f.tail);
++                f.gpa.free(f.logits);
++            }
++        };
++
++        /// The host bytes a piece of a saved state holds, for a test that compares a copy against its live source.
++        fn hostSlice(p: *const cuda.DeviceBuffer) []const u8 {
++            const m: [*]const u8 = @ptrFromInt(p.ptr);
++            return m[0..p.len];
++        }
++
+         /// Each case runs independently in the CUDA family's standard host test root.
+         pub fn Cases(comptime Cuda: type, comptime open: anytype, comptime restore: anytype, comptime drop: anytype) type {
+             return struct {
+@@ -284,6 +387,258 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                         }
+                     }.check, null);
+                 }
++
++                // Step 6: a whole save's head at `at - 1` rows, its first-draft row and logits row; interior unchanged.
++                test "family save: a drafting lane's whole save keeps the head at len-1 rows, the prompt_last row and the logits" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 11, true);
++                    // the pass leaves a drafting lane's head one row short of the prompt
++                    f.head.len = at - 1;
++                    // a row the first draft will read: `prompt_last` is the prompt's last row of streams
++                    const last_row = f.head.prompt_last;
++                    @memcpy(@as([*]u8, @ptrFromInt(last_row))[0 .. wt.wide * 2], &@as([wt.wide * 2]u8, @splat(0xAB)));
++                    const kept = try snap.save(gpa, &d, stream, &seq, &f.head, true);
++                    defer snap.drop(gpa, stream, kept);
++                    try std.testing.expect(kept.whole);
++                    try std.testing.expectEqual(at, kept.at);
++                    // its device buffer is the whole layout: model at at rows, head pieces at at-1 rows, the row
++                    try std.testing.expectEqual(snap.wholeDeviceBytesOf(.bf16, at, true, .full, snap.no_extra), kept.buf.len);
++                    // the head's pieces sit at at-1 rows: the whole layout is the model's state plus exactly those
++                    try std.testing.expectEqual(snap.bytesForOf(.bf16, at, false, .full, snap.no_extra) + headPieceBytes(at - 1) + wt.wide * 2, kept.buf.len);
++                    try std.testing.expect(headPieceBytes(at - 1) < headPieceBytes(at));
++                    // the walk's last part is the wide*2 row copied from d.prompt_last: its bytes are the row's
++                    const buf: [*]const u8 = @ptrFromInt(kept.buf.ptr);
++                    const row_at = kept.buf.len - wt.wide * 2;
++                    try std.testing.expectEqualSlices(u8, &@as([wt.wide * 2]u8, @splat(0xAB)), buf[row_at..][0 .. wt.wide * 2]);
++                    // and the logits row is the prompt's own last row, host bytes, copied whole
++                    try std.testing.expect(kept.logits != null);
++                    try std.testing.expectEqualSlices(u8, f.logits, kept.logits.?);
++                    try std.testing.expectEqual(wt.vocab * 2, kept.logits.?.len);
++                }
++
++                test "family save: a non-drafting lane's whole save carries only the logits row" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 21, false);
++                    const kept = try snap.save(gpa, &d, stream, &seq, null, true);
++                    defer snap.drop(gpa, stream, kept);
++                    try std.testing.expect(kept.whole);
++                    // no head row: the device buffer is the plain state's bytes at the prompt's end
++                    try std.testing.expectEqual(snap.bytes(at, false, .full), kept.buf.len);
++                    try std.testing.expectEqual(snap.bytes(at, false, .full) + wt.vocab * 2, snap.wholeBytesOf(.bf16, at, false, .full, snap.no_extra));
++                    try std.testing.expectEqualSlices(u8, f.logits, kept.logits.?);
++                    // the whole state's pieces are the plain order's: every copy is the interior save's, in its order
++                    const plain = try snap.save(gpa, &d, stream, &seq, null, false);
++                    defer snap.drop(gpa, stream, plain);
++                    try std.testing.expectEqual(plain.buf.len, kept.buf.len);
++                    const a: [*]const u8 = @ptrFromInt(plain.buf.ptr);
++                    const b: [*]const u8 = @ptrFromInt(kept.buf.ptr);
++                    try std.testing.expectEqualSlices(u8, a[0..plain.buf.len], b[0..kept.buf.len]);
++                    try std.testing.expect(!plain.whole and plain.logits == null);
++                }
++
++                test "family save: an interior save is byte-identical whether or not the lane could keep a whole one" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 31, true);
++                    f.head.len = at;
++                    // the interior save is the plain one: the same buffer, the same order, the same bytes
++                    const kept = try snap.save(gpa, &d, stream, &seq, &f.head, false);
++                    defer snap.drop(gpa, stream, kept);
++                    try std.testing.expect(!kept.whole);
++                    try std.testing.expect(kept.logits == null);
++                    try std.testing.expectEqual(snap.bytesForOf(.bf16, at, true, .full, snap.no_extra), kept.buf.len);
++                    // the interior save is the plain layout; a whole save is this, one head row fewer, plus the row.
++                    try std.testing.expectEqual(snap.wholeDeviceBytesOf(.bf16, at, true, .full, snap.no_extra), kept.buf.len - headRowBytes(at) + wt.wide * 2);
++                    // one row on is a key, a value and an indexer-key row (at 37 no block of 4 completes), not nothing
++                    try std.testing.expectEqual(2 * Heads.full.kvRow() + wt.index_dim * 2, headRowBytes(at));
++                    // a whole save of the same lane (head one row short) is this buffer, that row fewer, plus the row
++                    f.head.len = at - 1;
++                    const whole = try snap.save(gpa, &d, stream, &seq, &f.head, true);
++                    defer snap.drop(gpa, stream, whole);
++                    try std.testing.expectEqual(kept.buf.len - headRowBytes(at) + wt.wide * 2, whole.buf.len);
++                    try std.testing.expectEqual(snap.wholeDeviceBytesOf(.bf16, at, true, .full, snap.no_extra), whole.buf.len);
++                    // the model's pieces (every copy before the head's) are the interior save's, byte for byte
++                    var model_bytes: usize = f.tail.len;
++                    for (f.lists[0]) |b| model_bytes += b.len;
++                    for (f.lists[1]) |b| model_bytes += b.len;
++                    const a: [*]const u8 = @ptrFromInt(kept.buf.ptr);
++                    const b: [*]const u8 = @ptrFromInt(whole.buf.ptr);
++                    try std.testing.expectEqualSlices(u8, a[0..model_bytes], b[0..model_bytes]);
++                }
++
++                test "family save: a drafting lane refuses a whole save when its head is not one row short of the prompt" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 41, true);
++                    f.head.len = at; // a head that ran to the prompt's end: the row `at - 1` is a draft's, not the pass's
++                    Host.copies = 0;
++                    try std.testing.expectError(error.NotAtMark, snap.save(gpa, &d, stream, &seq, &f.head, true));
++                    try std.testing.expectEqual(@as(usize, 0), Host.copies);
++                    // a whole save at no tokens is refused too (whole_min gates it; the guard stands regardless)
++                    seq.fed = 0;
++                    f.head.len = 0;
++                    try std.testing.expectError(error.NotAtMark, snap.save(gpa, &d, stream, &seq, null, true));
++                }
++
++                // Step 7: the replay. Zero forwards: a restore only copies, `filledAfter` is null so step() runs none.
++                test "family replay: a drafting lane's whole state restores the head at len-1, prompt_last at streams row 0 and the logits" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 11, true);
++                    f.head.len = at - 1;
++                    @memcpy(@as([*]u8, @ptrFromInt(f.head.prompt_last))[0 .. wt.wide * 2], &@as([wt.wide * 2]u8, @splat(0xAB)));
++                    const kept = try snap.save(gpa, &d, stream, &seq, &f.head, true);
++                    defer snap.drop(gpa, stream, kept);
++
++                    // a different lane (other bytes, no head state, a stale prompt_last)
++                    var g: Fixture = .{ .gpa = gpa };
++                    defer g.deinit();
++                    var into = try g.init(&d, stream, at, 99, true);
++                    g.head.reset();
++                    g.head.prompt_last = 0;
++                    @memset(g.logits, 0);
++                    into.fed = 0;
++                    try std.testing.expect(snap.serves(kept, at));
++                    try std.testing.expectEqual(@as(?usize, null), snap.filledAfter(kept));
++                    try snap.restore(stream, &into, &g.head, kept);
++                    try std.testing.expectEqual(@as(usize, at), into.fed);
++                    try std.testing.expectEqual(f.head.len, g.head.len); // at - 1: the head's row len-1 is the first draft's
++                    try std.testing.expectEqual(g.head.streams.ptr, g.head.prompt_last);
++                    try std.testing.expectEqual(@as(usize, 0), g.head.drafted);
++                    // the row the first draft reads is the fresh pass's, the logits row the first draw reads too
++                    try std.testing.expectEqualSlices(u8, &@as([wt.wide * 2]u8, @splat(0xAB)), @as([*]const u8, @ptrFromInt(g.head.prompt_last))[0 .. wt.wide * 2]);
++                    try std.testing.expectEqualSlices(u8, f.logits, into.logits);
++                    try std.testing.expectEqual(seq.history, into.history);
++                    // the model's DeltaNet windows and states (whole pieces) are the source's; the rows' tails past `at` are not kept
++                    for (f.lists[0..2], g.lists[0..2]) |fl, gl| for (fl, gl) |a, b| try std.testing.expectEqualSlices(u8, hostSlice(&a), hostSlice(&b));
++                    try std.testing.expectEqualSlices(u8, f.tail, g.tail);
++                }
++
++                test "family replay: another prompt's pass in between leaves the kept state intact and the replay exact" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 11, true);
++                    f.head.len = at - 1;
++                    @memcpy(@as([*]u8, @ptrFromInt(f.head.prompt_last))[0 .. wt.wide * 2], &@as([wt.wide * 2]u8, @splat(0xAB)));
++                    const kept = try snap.save(gpa, &d, stream, &seq, &f.head, true);
++                    defer snap.drop(gpa, stream, kept);
++
++                    // another prompt runs on its own lane, keeps its own whole state, and is restored first
++                    var o: Fixture = .{ .gpa = gpa };
++                    defer o.deinit();
++                    var other = try o.init(&d, stream, at, 77, true);
++                    o.head.len = at - 1;
++                    @memset(@as([*]u8, @ptrFromInt(o.head.prompt_last))[0 .. wt.wide * 2], 0xCD);
++                    const theirs = try snap.save(gpa, &d, stream, &other, &o.head, true);
++                    defer snap.drop(gpa, stream, theirs);
++
++                    var g: Fixture = .{ .gpa = gpa };
++                    defer g.deinit();
++                    var into = try g.init(&d, stream, at, 5, true);
++                    try snap.restore(stream, &into, &g.head, theirs);
++                    try std.testing.expectEqualSlices(u8, o.logits, into.logits);
++                    try std.testing.expectEqualSlices(u8, &@as([wt.wide * 2]u8, @splat(0xCD)), @as([*]const u8, @ptrFromInt(g.head.prompt_last))[0 .. wt.wide * 2]);
++                    // now the first prompt again: its own row, logits and head length, nothing of the other's
++                    try snap.restore(stream, &into, &g.head, kept);
++                    try std.testing.expectEqualSlices(u8, f.logits, into.logits);
++                    try std.testing.expectEqualSlices(u8, &@as([wt.wide * 2]u8, @splat(0xAB)), @as([*]const u8, @ptrFromInt(g.head.prompt_last))[0 .. wt.wide * 2]);
++                    try std.testing.expectEqual(@as(usize, at - 1), g.head.len);
++                    try std.testing.expectEqualSlices(u8, f.logits, kept.logits.?);
++                }
++
++                test "family replay: a non-drafting lane replays from the logits row alone" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 21, false);
++                    const kept = try snap.save(gpa, &d, stream, &seq, null, true);
++                    defer snap.drop(gpa, stream, kept);
++                    var g: Fixture = .{ .gpa = gpa };
++                    defer g.deinit();
++                    var into = try g.init(&d, stream, at, 3, false);
++                    @memset(g.logits, 0);
++                    into.fed = 0;
++                    try snap.restore(stream, &into, null, kept);
++                    try std.testing.expectEqual(@as(usize, at), into.fed);
++                    try std.testing.expectEqualSlices(u8, f.logits, into.logits);
++                    try std.testing.expectEqualSlices(u8, f.tail, g.tail);
++                }
++
++                test "family replay: a whole state serves only its exact prompt; a longer one resumes from interior marks" {
++                    const gpa = std.testing.allocator;
++                    var d = Host.driver();
++                    const stream: cuda.Stream = .{ .d = &d, .handle = null };
++                    const at = 37;
++                    var f: Fixture = .{ .gpa = gpa };
++                    defer f.deinit();
++                    var seq = try f.init(&d, stream, at, 11, true);
++                    f.head.len = at - 1;
++                    const whole = try snap.save(gpa, &d, stream, &seq, &f.head, true);
++                    defer snap.drop(gpa, stream, whole);
++                    try std.testing.expect(snap.serves(whole, at));
++                    try std.testing.expect(!snap.serves(whole, at + 1)); // a longer prompt: never the whole entry
++                    try std.testing.expect(!snap.serves(whole, at - 1));
++                    // without its row it cannot replay at all
++                    const row = whole.logits;
++                    whole.logits = null;
++                    try std.testing.expect(!snap.serves(whole, at));
++                    whole.logits = row;
++                    // an interior state still resumes a longer prompt and never the prompt that ends at it
++                    f.head.len = at;
++                    const interior = try snap.save(gpa, &d, stream, &seq, &f.head, false);
++                    defer snap.drop(gpa, stream, interior);
++                    try std.testing.expect(snap.serves(interior, at + 1));
++                    try std.testing.expect(!snap.serves(interior, at));
++                    try std.testing.expectEqual(@as(?usize, at), snap.filledAfter(interior));
++                    // a whole restore refuses a lane whose logits row is another size, copying nothing
++                    var into = seq;
++                    into.logits = into.logits[0 .. into.logits.len - 2];
++                    Host.copies = 0;
++                    try std.testing.expectError(error.SnapShape, snap.restore(stream, &into, null, whole));
++                    try std.testing.expectEqual(@as(usize, 0), Host.copies);
++                }
++
++                // A head cache's pieces at `n` rows, summed from the walk's own order.
++                fn headPieceBytes(n: usize) usize {
++                    const o = snap.order(n, true, .full);
++                    var total: usize = 0;
++                    for (o.p[7..11]) |p| total += p.layers * p.n;
++                    return total;
++                }
++
++                // The bytes one more head row adds at `n` rows, from the walk's own pieces (not a hand formula).
++                fn headRowBytes(n: usize) usize {
++                    return headPieceBytes(n) - headPieceBytes(n - 1);
++                }
+             };
+         }
+     };
+diff --git a/zig/src/families/flashnext/cuda_lanes_snap.zig b/zig/src/families/flashnext/cuda_lanes_snap.zig
+index 255bc6fd7..c49484a24 100644
+--- a/zig/src/families/flashnext/cuda_lanes_snap.zig
++++ b/zig/src/families/flashnext/cuda_lanes_snap.zig
+@@ -19,6 +19,23 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return @import("sys").environment.read(?bool, "TF_FLASHNEXT_KEEP_INPASS", null) catch null;
+         }
+ 
++        /// Whether a lane's shape can carry a whole-prompt state (a rank, share, DFlash2, loop or media lane keeps none).
++        /// The one predicate `reached`, `save` and `wholeBytes` ask; `dflash` is the engine's drafter or the lane's rings.
++        pub fn wholeShape(ranks: bool, share: bool, dflash: bool, loop: bool, media: bool) bool {
++            return !(ranks or share or dflash or loop or media);
++        }
++
++        /// Whether the pass standing at its end offers the cache the whole state: the last chunk, the prompt's end among the
++        /// stream's marks, and a shape that carries one.
++        pub fn wholeEnd(last: bool, marked: bool, ranks: bool, share: bool, dflash: bool, loop: bool, media: bool) bool {
++            return last and marked and wholeShape(ranks, share, dflash, loop, media);
++        }
++
++        /// Whether a save at `at` is whole: the prompt's end, a shape carrying the rows, a text-only request.
++        pub fn wholeSaveAt(at: usize, prompt_len: usize, ranks: bool, share: bool, dflash: bool, loop: bool, media: bool) bool {
++            return at == prompt_len and wholeShape(ranks, share, dflash, loop, media);
++        }
++
+         pub fn Snaps(comptime Cuda: type) type {
+             return struct {
+                 const share = @import("cuda_lanes_share.zig").NS(S).Share(Cuda);
+@@ -58,7 +75,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 /// The pass stands at `stop`: TF_KV_SHARE's store keeps it at a mark; else the cache's hook does.
+                 pub fn reached(self: *Cuda, s: *lanes.Stream, l: anytype, stop: usize, last: bool) !void {
+                     if (self.kv.share) return share.reached(self, s, l, stop, last);
+-                    if (!last and std.mem.indexOfScalar(u32, s.reuse.marks, @intCast(stop)) != null) if (s.reuse.hook) |k| k.at(k.ptr, s, @intCast(stop));
++                    const marked = std.mem.indexOfScalar(u32, s.reuse.marks, @intCast(stop)) != null;
++                    if (!last and marked) if (s.reuse.hook) |k| k.at(k.ptr, s, @intCast(stop));
++                    // the prompt's end: once, and only where the shape carries a whole state (else the end keeps nothing)
++                    if (wholeEnd(last, marked, self.ranks != null, self.kv.share, self.dflash != null or l.dflash != null, self.engine.loop != null, l.seq.media != null)) {
++                        if (s.reuse.hook) |k| k.at(k.ptr, s, @intCast(stop));
++                    }
+                 }
+ 
+                 /// After the pass: each kept state finished, then offered to the cache.
+@@ -88,7 +110,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     return base + if (self.dflash != null) dflash2.ringBytes() else 0;
+                 }
+ 
+-                /// The owner stream's state, its prompt pass standing at `at`.
++                /// A whole state's bytes at `at` (cuda_snap.zig wholeBytesOf); 0 when this shape keeps none.
++                pub fn wholeBytes(ptr: *anyopaque, at: u32) u64 {
++                    const self = of(ptr);
++                    if (!wholeShape(self.ranks != null, self.kv.share, self.dflash != null, self.engine.loop != null, false)) return 0; // media is the lane's: save refuses it
++                    return snap.wholeBytesOf(self.engine.kv, at, self.head != null, self.engine.heads, snap.no_extra);
++                }
++
++                /// The owner stream's state, its pass at `at`; whole (Rules.whole) when the lane's shape carries one.
+                 pub fn save(ptr: *anyopaque, owner: ?*anyopaque, at: u32) anyerror!*anyopaque {
+                     const self = of(ptr);
+                     if (self.kv.share) return try share.save(self, owner orelse return error.NoStream, at);
+@@ -109,7 +138,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     if (self.dflash != null) if (l.dflash) |*dl| {
+                         if (dl.end != at) return error.NotAtMark;
+                     };
+-                    const saved = try snap.save(self.gpa, self.engine.driver, self.stream, &l.seq, mtp_d);
++                    const whole = wholeSaveAt(at, s.prompt().len, self.ranks != null, self.kv.share, self.dflash != null or l.dflash != null, self.engine.loop != null, l.seq.media != null);
++                    const saved = try snap.save(self.gpa, self.engine.driver, self.stream, &l.seq, mtp_d, whole);
+                     errdefer snap.drop(self.gpa, self.stream, saved);
+                     if (self.dflash != null) if (l.dflash) |*dl| {
+                         var buf = try @import("cuda").DeviceBuffer.alloc(self.engine.driver, dflash2.ringBytes());
+@@ -130,7 +160,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                     const saved = s.reuse.saved orelse return;
+                     const kept: *snap.Snap = @ptrCast(@alignCast(saved));
+                     const mtp_d = if (self.head != null) (if (l.draft) |*d| d else null) else null;
+-                    if (kept.at != s.reuse.at or kept.at == 0 or kept.at >= len) {
++                    // a whole state serves its exact prompt only (snap.serves): at == len, with the row it replays from
++                    if (kept.at != s.reuse.at or !snap.serves(kept, len)) {
+                         s.reuse_failed = true;
+                     } else if (l.dflash != null and (kept.dflash_buf == null or kept.dflash_end != kept.at)) {
+                         s.reuse_failed = true;
+@@ -139,7 +170,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                             try dl.restoreRings(self.stream, kept.dflash_buf.?.ptr, kept.dflash_from, kept.dflash_end);
+                             try self.stream.synchronize();
+                         }
+-                        l.filled = kept.at;
++                        // a replay runs no forward: step() finds nothing filled and the first draw reads the restored row
++                        l.filled = snap.filledAfter(kept);
+                         s.cached = @intCast(kept.at);
+                     } else |err| switch (err) {
+                         error.SequenceTooShort, error.NoHeadState => s.reuse_failed = true,
+@@ -175,5 +207,46 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 }
+             };
+         }
++
++        test "a whole save is the prompt's own end on a shape that carries the rows, and a text-only request" {
++            // the served shape, at the prompt's end: the one save that is whole
++            try std.testing.expect(wholeSaveAt(64, 64, false, false, false, false, false));
++            // one token short of the end, or past it: an interior save, never whole
++            try std.testing.expect(!wholeSaveAt(63, 64, false, false, false, false, false));
++            try std.testing.expect(!wholeSaveAt(65, 64, false, false, false, false, false));
++            // every refused shape keeps an interior save (the same predicate wholeShape refuses)
++            try std.testing.expect(!wholeSaveAt(64, 64, true, false, false, false, false)); // --tp
++            try std.testing.expect(!wholeSaveAt(64, 64, false, true, false, false, false)); // TF_KV_SHARE
++            try std.testing.expect(!wholeSaveAt(64, 64, false, false, true, false, false)); // DFlash2
++            try std.testing.expect(!wholeSaveAt(64, 64, false, false, false, true, false)); // --loop-adapter
++            try std.testing.expect(!wholeSaveAt(64, 64, false, false, false, false, true)); // media
++        }
++
++        test "a whole-prompt state is kept only on a lane whose shape carries the rows" {
++            // the served shape: one rank, its own caches, no drafter, no adapter
++            try std.testing.expect(wholeShape(false, false, false, false, false));
++            // each refused shape on its own, and every pair
++            try std.testing.expect(!wholeShape(true, false, false, false, false)); // --tp: r.save carries neither row
++            try std.testing.expect(!wholeShape(false, true, false, false, false)); // TF_KV_SHARE: states are the pool's pages
++            try std.testing.expect(!wholeShape(false, false, true, false, false)); // DFlash2: its own end-of-prompt shape
++            try std.testing.expect(!wholeShape(false, false, false, true, false)); // --loop-adapter: extra passes' slots
++            try std.testing.expect(!wholeShape(true, true, false, false, false));
++            try std.testing.expect(!wholeShape(true, false, true, true, false));
++            try std.testing.expect(!wholeShape(false, true, true, false, false));
++            try std.testing.expect(!wholeShape(true, true, true, true, false));
++        }
++        test "the prompt's end fires the hook once, on the last chunk with the end marked, and each refused shape keeps nothing there" {
++            const t = std.testing;
++            try t.expect(wholeEnd(true, true, false, false, false, false, false)); // the served shape: the end keep lands
++            try t.expect(!wholeEnd(false, true, false, false, false, false, false)); // an interior chunk: its marks keep as before
++            try t.expect(!wholeEnd(true, false, false, false, false, false, false)); // the end is no mark (short prompt, whole off)
++            try t.expect(!wholeEnd(true, true, true, false, false, false, false)); // --tp
++            try t.expect(!wholeEnd(true, true, false, true, false, false, false)); // TF_KV_SHARE
++            try t.expect(!wholeEnd(true, true, false, false, true, false, false)); // engine DFlash2 or the lane's rings
++            try t.expect(!wholeEnd(true, true, false, false, false, true, false)); // --loop-adapter
++            try t.expect(!wholeEnd(true, true, false, false, false, false, true)); // media
++            // interior marks never depend on the shape: a refused shape still keeps its interior states
++            try t.expect(wholeSaveAt(32, 64, false, false, false, false, false) == false);
++        }
+     };
+ }
+diff --git a/zig/src/families/flashnext/cuda_loop_snap_test.zig b/zig/src/families/flashnext/cuda_loop_snap_test.zig
+index 8e7d20c87..08465aa45 100644
+--- a/zig/src/families/flashnext/cuda_loop_snap_test.zig
++++ b/zig/src/families/flashnext/cuda_loop_snap_test.zig
+@@ -138,7 +138,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             defer src.deinit();
+             var seq = try src.init(&d, two_pass, 11);
+             try std.testing.expectEqual(two_pass, snap.extraOf(&seq));
+-            const kept = try snap.save(gpa, &d, stream, &seq, null);
++            const kept = try snap.save(gpa, &d, stream, &seq, null, false);
+             defer snap.drop(gpa, stream, kept);
+             try std.testing.expectEqual(two_pass, kept.extra);
+             try std.testing.expectEqual(snap.bytesOf(at, false, heads, two_pass), kept.buf.len);
+@@ -179,7 +179,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 var src: Fixture = .{ .gpa = gpa };
+                 defer src.deinit();
+                 var seq = try src.init(&d, pair[0], 1);
+-                const kept = try snap.save(gpa, &d, stream, &seq, null);
++                const kept = try snap.save(gpa, &d, stream, &seq, null, false);
+                 defer snap.drop(gpa, stream, kept);
+                 var dst: Fixture = .{ .gpa = gpa };
+                 defer dst.deinit();
+diff --git a/zig/src/families/flashnext/cuda_paging_snap_test.zig b/zig/src/families/flashnext/cuda_paging_snap_test.zig
+index 3de85057f..d460bc5c8 100644
+--- a/zig/src/families/flashnext/cuda_paging_snap_test.zig
++++ b/zig/src/families/flashnext/cuda_paging_snap_test.zig
+@@ -86,7 +86,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             f.ids = .{ 7, 2, 11, 0 };
+             f.init(&d);
+             var seq = f.seq(&d);
+-            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, null);
++            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, null, false);
+             defer snap.drop(std.testing.allocator, stream, kept);
+             const saved = Fake.copies;
+             const n = Fake.n;
+@@ -132,7 +132,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var seq = f.seq(&d);
+             Fake.fail_copy = 5;
+             Fake.fail_wait = true;
+-            try std.testing.expectError(error.NotReady, snap.save(std.testing.allocator, &d, stream, &seq, null));
++            try std.testing.expectError(error.NotReady, snap.save(std.testing.allocator, &d, stream, &seq, null, false));
+             try std.testing.expect(!Fake.pending and !Fake.early_free);
+         }
+ 
+@@ -143,7 +143,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             f.ids = .{ 7, 2, 11, 0 };
+             f.init(&d);
+             var seq = f.seq(&d);
+-            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, null);
++            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, null, false);
+             Fake.pending = true;
+             Fake.fail_wait = true;
+             snap.drop(std.testing.allocator, stream, kept);
+@@ -164,7 +164,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             var head = try Draft.initIn(std.testing.allocator, &d, 200, 8, 16, &p, 0xa000_0000, Draft.runBytes(8, 16));
+             defer head.deinit();
+             head.len = seq.fed;
+-            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, &head);
++            const kept = try snap.save(std.testing.allocator, &d, stream, &seq, &head, false);
+             defer snap.drop(std.testing.allocator, stream, kept);
+             const saved = Fake.copies;
+             const n = Fake.n;
+@@ -215,7 +215,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                 var s = seq;
+                 if (!paged) s.paged = null;
+                 Fake.n = 0;
+-                const kept = try snap.save(std.testing.allocator, &d, stream, &s, null);
++                const kept = try snap.save(std.testing.allocator, &d, stream, &s, null, false);
+                 defer snap.drop(std.testing.allocator, stream, kept);
+                 const saved = Fake.copies;
+                 const n = Fake.n;
+diff --git a/zig/src/families/flashnext/cuda_rank_engine.zig b/zig/src/families/flashnext/cuda_rank_engine.zig
+index acf8dbd3e..f45bb3a3c 100644
+--- a/zig/src/families/flashnext/cuda_rank_engine.zig
++++ b/zig/src/families/flashnext/cuda_rank_engine.zig
+@@ -274,7 +274,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+             /// The leader's copy, the head's rows in it with `d`; the peer has no head.
+             pub fn save(s: *Session, q: *prompt.Seq, d: ?*mtp.Draft) !*snaps.Snap {
+-                const kept = try snaps.save(s.gpa, s.engine.driver, s.engine.stream.*, q, d);
++                const kept = try snaps.save(s.gpa, s.engine.driver, s.engine.stream.*, q, d, false); // a rank's save carries no logits row
+                 errdefer snaps.drop(s.gpa, s.engine.stream.*, kept);
+                 kept.rank_id = s.next_object;
+                 s.next_object = std.math.add(u64, s.next_object, 1) catch return error.BadRankFrame;
+@@ -400,7 +400,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+                             const ops: mtp.Ops(Tri) = .{ .e = s.engine, .tri = tri, .h = undefined };
+                             try ops.flushLate(q, w); // the state holds them as the leader's does
+                         }
+-                        const kept = try snaps.save(s.gpa, s.engine.driver, s.engine.stream.*, q, null);
++                        const kept = try snaps.save(s.gpa, s.engine.driver, s.engine.stream.*, q, null, false); // a rank's save carries no logits row
+                         errdefer snaps.drop(s.gpa, s.engine.stream.*, kept);
+                         try s.saved.put(s.gpa, h.arg, kept);
+                     },
+diff --git a/zig/src/families/flashnext/cuda_snap.zig b/zig/src/families/flashnext/cuda_snap.zig
+index b9df81f08..11a2b7a14 100644
+--- a/zig/src/families/flashnext/cuda_snap.zig
++++ b/zig/src/families/flashnext/cuda_snap.zig
+@@ -59,6 +59,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return own + if (head) attnBytes(.bf16, at, head_heads) else 0;
+         }
+ 
++        /// A whole state's device bytes at `at`: the end state, and a drafting head at at-1 rows plus its streams row.
++        pub fn wholeDeviceBytesOf(format: Kv, at: usize, head: bool, h: Heads, x: Extra) usize {
++            if (at == 0) return 0;
++            const head_row = if (head) attnBytes(.bf16, at - 1, head_heads) + wt.wide * 2 else 0;
++            return bytesForOf(format, at, false, h, x) + head_row;
++        }
++
++        /// A whole state's bytes at `at`: its device bytes and the host logits row the replay reads.
++        pub fn wholeBytesOf(format: Kv, at: usize, head: bool, h: Heads, x: Extra) usize {
++            if (at == 0) return 0;
++            return wholeDeviceBytesOf(format, at, head, h, x) + wt.vocab * 2;
++        }
++
+         /// One kept state; `head`: it holds the MTP head's cache over the same rows, which a drafting stream needs.
+         pub const Snap = struct {
+             rank_id: u64 = 0,
+@@ -76,6 +89,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             dflash_end: u64 = 0,
+             /// The format of the attention rows it holds (the saved sequence's --kv-cache).
+             kv: Kv = .bf16,
++            /// Rules.whole: the prompt's end, no lookahead key, no forward on replay; a drafting lane keeps its row.
++            whole: bool = false,
++            /// The prompt's last logits row, host bytes, copied at the save; freed in `drop`.
++            logits: ?[]u8 = null,
+         };
+ 
+         /// Where a kept state's pieces sit in its buffer (move's order).
+@@ -103,8 +120,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+ 
+         /// A piece `move` copies: `layers` buffers of `n` bytes.
+         pub const Piece = struct { layers: usize, n: usize, row: usize = 0, per: usize = 1 };
+-        /// `move`'s pieces and how many of them a state has (7, or 11 with the draft head).
+-        pub const Order = struct { p: [11]Piece, len: usize };
++        /// `move`'s pieces and how many of them a state has (7, 11 with the draft head, 12 for a whole state with one).
++        pub const Order = struct { p: [12]Piece, len: usize };
+ 
+         pub fn order(at: usize, head: bool, h: Heads) Order {
+             return orderForOf(.bf16, at, head, h, .bf16, no_extra);
+@@ -121,7 +138,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         }
+ 
+         pub fn orderForOf(format: Kv, at: usize, head: bool, h: Heads, head_format: Kv, x: Extra) Order {
+-            var o: [11]Piece = undefined;
++            var o: [12]Piece = undefined;
+             o[0] = .{ .layers = wt.linear_n + x[0], .n = sizes.convBytes(h) };
+             o[1] = .{ .layers = wt.linear_n + x[0], .n = sizes.stateBytes(h) };
+             o[2..6].* = attnOrder(wt.attn_n + x[1], at, h, format);
+@@ -130,6 +147,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return .{ .p = o, .len = if (head) 11 else 7 };
+         }
+ 
++        /// `orderForOf` for a whole state: model at `at` rows, head at `at - 1`, then the first-draft row.
++        pub fn orderWholeForOf(format: Kv, at: usize, head: bool, h: Heads, head_format: Kv, x: Extra) Order {
++            var o = orderForOf(format, at, head, h, head_format, x);
++            if (!head) return o;
++            o.p[7..11].* = attnOrder(1, at - 1, head_heads, head_format);
++            o.p[11] = .{ .layers = 1, .n = wt.wide * 2 };
++            return .{ .p = o.p, .len = 12 };
++        }
++
+         /// An attention cache's pieces for `at` rows: complete pooled blocks only (the rest pool again as later rows land).
+         fn attnOrder(layers: usize, at: usize, h: Heads, format: Kv) [4]Piece {
+             const key_row = format.keyRow(h);
+@@ -145,20 +171,30 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         const W = @import("core").state_walk.Device;
+         const max_passes = @import("loop_adapter.zig").max_passes;
+ 
+-        /// A state's parts at most: every layer of the 11 pieces `order` names, each model layer once a pass at most.
+-        const max_parts = max_passes * (2 * wt.linear_n + 4 * wt.attn_n) + 1 + 4;
++        /// A state's parts at most: every layer of `order`'s pieces once a pass, and a whole state's first-draft row.
++        const max_parts = max_passes * (2 * wt.linear_n + 4 * wt.attn_n) + 1 + 4 + 1;
+ 
+-        /// The sequence's pieces (the head's too, with `d`) as walk parts in `orderForOf`'s order, `of[k]` part k's piece.
+-        fn parts(seq: *prompt.Seq, d: ?*Draft, at: usize, out: *[max_parts]W.Part, of: *[max_parts]u8) ![]const W.Part {
++        /// The pieces as walk parts, `of[k]` part k's piece; a whole state ends with its first-draft row.
++        fn parts(seq: *prompt.Seq, d: ?*Draft, at: usize, whole: bool, way: Way, out: *[max_parts]W.Part, of: *[max_parts]u8) ![]const W.Part {
+             const x = extraOf(seq);
+             // the extra passes' caches are contiguous slices only (paging is refused beside the adapter)
+             if (x[1] != 0 and seq.paged != null) return error.SnapShape;
+-            const o = orderForOf(seq.kv, at, d != null, seq.heads, .bf16, x);
++            const o = if (whole) orderWholeForOf(seq.kv, at, d != null, seq.heads, .bf16, x) else orderForOf(seq.kv, at, d != null, seq.heads, .bf16, x);
+             var bufs: [11][]cuda.DeviceBuffer = undefined;
+             bufs[0..7].* = .{ seq.conv, seq.state, seq.kc, seq.vc, seq.ikc, seq.pooled, (&seq.tail)[0..1] };
+             if (d) |h| bufs[7..11].* = .{ (&h.kc)[0..1], (&h.vc)[0..1], (&h.ikc)[0..1], (&h.pooled)[0..1] };
+             var n: usize = 0;
+-            for (o.p[0..o.len], bufs[0..o.len], 0..) |p, layers, pi| {
++            for (o.p[0..o.len], 0..) |p, pi| {
++                if (pi == 11) { // the row a whole save's first draft reads: the prompt's last row of streams
++                    // a save reads the row where the pass left it; a restore lands it at streams row 0 (restore points prompt_last there)
++                    std.debug.assert(way == .save or way == .restore);
++                    if (n == out.len) return error.SnapShape;
++                    of[n] = 11;
++                    out[n] = .{ .live = if (way == .save) d.?.prompt_last else d.?.streams.ptr, .len = p.n };
++                    n += 1;
++                    continue;
++                }
++                const layers = bufs[pi];
+                 if (layers.len != p.layers) return error.SnapShape;
+                 for (layers, 0..) |b, layer| {
+                     if (p.n == 0) continue;
+@@ -189,12 +225,14 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             return pi < 2 or pi == 6;
+         }
+ 
+-        /// The parts to or from the buffer at `base` on `stream`.
+-        fn move(stream: cuda.Stream, seq: *prompt.Seq, d: ?*Draft, base: u64, at: usize, way: Way) !void {
++        /// The parts to or from the buffer at `base` on `stream`; `whole`: a whole state's layout, never `.rows`.
++        fn move(stream: cuda.Stream, seq: *prompt.Seq, d: ?*Draft, base: u64, at: usize, way: Way, whole: bool) !void {
++            std.debug.assert(!whole or way != .rows);
+             var store: [max_parts]W.Part = undefined;
+             var of: [max_parts]u8 = undefined;
+-            const ps = try parts(seq, d, at, &store, &of);
+-            std.debug.assert(W.total(ps) == bytesForOf(seq.kv, at, d != null, seq.heads, extraOf(seq)));
++            const ps = try parts(seq, d, at, whole, way, &store, &of);
++            const want = if (whole) wholeDeviceBytesOf(seq.kv, at, d != null, seq.heads, extraOf(seq)) else bytesForOf(seq.kv, at, d != null, seq.heads, extraOf(seq));
++            std.debug.assert(W.total(ps) == want);
+             const ids: []const u32 = if (seq.paged) |*pg| pg.ids else &.{};
+             const c: Copy = .{ .s = stream, .out = way != .restore };
+             if (way != .rows) return W.each(ps, ids, .{ .base = base }, c, Copy.run);
+@@ -215,17 +253,25 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             }
+         };
+ 
+-        /// A copy of `seq` (and of the head's cache, with `d`) as it stands after `seq.fed` tokens.
+-        pub fn save(gpa: std.mem.Allocator, driver: *const cuda.Driver, stream: cuda.Stream, seq: *prompt.Seq, d: ?*Draft) !*Snap {
++        /// A copy of `seq` after `seq.fed` tokens; `whole`: the prompt's end plus its logits row.
++        pub fn save(gpa: std.mem.Allocator, driver: *const cuda.Driver, stream: cuda.Stream, seq: *prompt.Seq, d: ?*Draft, whole: bool) !*Snap {
+             const at = seq.fed;
+-            if (d) |h| if (h.len != at or h.drafted != 0) return error.NotAtMark;
++            if (whole and at == 0) return error.NotAtMark; // no end state to keep (whole_min gates it above, a guard regardless)
++            // the pass leaves a drafting lane's head one row short of the prompt: its row `at - 1` is the first draft's
++            if (d) |h| if (h.drafted != 0 or h.len != (if (whole) at - 1 else at)) return error.NotAtMark;
+             const snap = try gpa.create(Snap);
+             errdefer gpa.destroy(snap);
+             const x = extraOf(seq);
+-            snap.* = .{ .buf = try cuda.DeviceBuffer.alloc(driver, bytesForOf(seq.kv, at, d != null, seq.heads, x)), .at = at, .history = seq.history, .head = d != null, .heads = seq.heads, .extra = x, .kv = seq.kv };
++            const held = if (whole) wholeDeviceBytesOf(seq.kv, at, d != null, seq.heads, x) else bytesForOf(seq.kv, at, d != null, seq.heads, x);
++            snap.* = .{ .buf = try cuda.DeviceBuffer.alloc(driver, held), .at = at, .history = seq.history, .head = d != null, .heads = seq.heads, .extra = x, .kv = seq.kv, .whole = whole };
+             errdefer snap.buf.free();
+             errdefer cuda.completion.drain(driver, stream, "a failed snapshot save did not drain");
+-            try move(stream, seq, d, snap.buf.ptr, at, .save);
++            try move(stream, seq, d, snap.buf.ptr, at, .save, whole);
++            // the prompt's last logits row is already on the host (the last chunk): the replay draws from it
++            if (whole) {
++                snap.logits = try gpa.dupe(u8, seq.logits);
++                errdefer gpa.free(snap.logits.?);
++            }
+             try stream.synchronize();
+             return snap;
+         }
+@@ -243,7 +289,20 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             if (seq.fed < snap.at) return error.NotAtMark;
+             if (!std.meta.eql(snap.extra, extraOf(seq))) return error.SnapShape;
+             if (d) |h| if (!snap.head or h.len < snap.at) return error.NotAtMark;
+-            try move(stream, seq, d, snap.buf.ptr, snap.at, .rows);
++            try move(stream, seq, d, snap.buf.ptr, snap.at, .rows, false);
++        }
++
++        /// Whether `kept` can start a prompt pass of `len` tokens: an interior state strictly inside the prompt, a whole one
++        /// only at its exact end and with the row its replay draws from (a longer prompt's head would need row `at`).
++        pub fn serves(kept: *const Snap, len: usize) bool {
++            if (kept.at == 0) return false;
++            if (kept.whole) return kept.at == len and kept.logits != null;
++            return kept.at < len;
++        }
++
++        /// The row the lane's first forward starts at after `kept` restored: none for a replay (the draw reads the kept row).
++        pub fn filledAfter(kept: *const Snap) ?usize {
++            return if (kept.whole) null else kept.at;
+         }
+ 
+         /// `seq` becomes `snap`'s state; refused when it cannot hold it.
+@@ -253,15 +312,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             if (!snap.heads.eql(seq.heads)) return error.SnapShape;
+             if (!std.meta.eql(snap.extra, extraOf(seq))) return error.SnapShape;
+             if (d) |h| if (!snap.head or snap.at > h.cap) return error.NoHeadState;
++            if (snap.whole and (snap.logits == null or snap.at == 0 or seq.logits.len != snap.logits.?.len)) return error.SnapShape;
+             // a state with the head's rows serves a stream without drafts too: those rows stay in the buffer
+-            try move(stream, seq, d, snap.buf.ptr, snap.at, .restore);
++            try move(stream, seq, d, snap.buf.ptr, snap.at, .restore, snap.whole);
+             try stream.synchronize();
+             seq.history = snap.history;
+             seq.fed = snap.at;
+             if (d) |h| {
+                 h.reset();
+-                h.len = snap.at;
++                // a whole state's head stands one row short of the prompt, its streams row at row 0: the first draft reads it
++                h.len = if (snap.whole) snap.at - 1 else snap.at;
++                if (snap.whole) h.prompt_last = h.streams.ptr;
+             }
++            if (snap.whole) @memcpy(seq.logits, snap.logits.?);
+         }
+ 
+         /// TF_KV_SHARE: a state's own pieces at heads `h` (DeltaNet states, n-gram tail); its rows: the store's pages.
+@@ -273,7 +336,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn moveOwn(stream: cuda.Stream, seq: *prompt.Seq, kept: @import("core").state_walk.Kept, out: bool) !void {
+             var store: [max_parts]W.Part = undefined;
+             var of: [max_parts]u8 = undefined;
+-            return W.each(try parts(seq, null, 0, &store, &of), &.{}, kept, Copy{ .s = stream, .out = out }, Copy.run);
++            return W.each(try parts(seq, null, 0, false, .save, &store, &of), &.{}, kept, Copy{ .s = stream, .out = out }, Copy.run);
+         }
+ 
+         /// A DFlash2 lane's K and V rings, layer by layer, to (`out`) or from `kept`, queued on `stream`.
+@@ -286,6 +349,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+         pub fn drop(gpa: std.mem.Allocator, stream: cuda.Stream, snap: *Snap) void {
+             cuda.completion.drain(stream.d, stream, "a snapshot drop did not drain");
+             if (snap.dflash_buf) |*b| b.free();
++            if (snap.logits) |l| gpa.free(l);
+             snap.buf.free();
+             gpa.destroy(snap);
+         }
+@@ -352,6 +416,63 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
+             }
+         }
+ 
++        test "a whole state's piece list: the model at at rows, the head at at-1, then the first-draft row last" {
++            for ([_]usize{ 1, 1024, 262144 }) |at| {
++                const o = orderWholeForOf(.bf16, at, true, .full, .bf16, no_extra);
++                try std.testing.expectEqual(@as(usize, 12), o.len);
++                var n: usize = 0;
++                for (o.p[0..o.len]) |p| n += p.layers * p.n;
++                try std.testing.expectEqual(wholeDeviceBytesOf(.bf16, at, true, .full, no_extra), n);
++                // the model's pieces are the plain order's, the head's at-1 rows, the walk ends with the row
++                const plain = order(at, true, .full);
++                for (plain.p[0..7], o.p[0..7]) |a, b| try std.testing.expectEqual(a, b);
++                const short = order(at - 1, true, .full);
++                for (short.p[7..11], o.p[7..11]) |a, b| try std.testing.expectEqual(a, b);
++                try std.testing.expectEqual(@as(usize, wt.wide * 2), o.p[11].n * o.p[11].layers);
++            }
++            // no drafts: the whole order is the plain one, only the logits row makes it whole
++            for ([_]usize{ 1, 1024 }) |at| {
++                const plain = order(at, false, .full);
++                const o = orderWholeForOf(.bf16, at, false, .full, .bf16, no_extra);
++                try std.testing.expectEqual(plain.len, o.len);
++                for (plain.p[0..plain.len], o.p[0..o.len]) |a, b| try std.testing.expectEqual(a, b);
++                try std.testing.expectEqual(bytes(at, false, .full), wholeDeviceBytesOf(.bf16, at, false, .full, no_extra));
++            }
++            // an interior state's order and bytes are untouched by the whole layout
++            for ([_]usize{ 0, 3, 4, 1000 }) |at| for ([_]bool{ false, true }) |head| {
++                const o = order(at, head, .full);
++                var n: usize = 0;
++                for (o.p[0..o.len]) |p| n += p.layers * p.n;
++                try std.testing.expectEqual(bytes(at, head, .full), n);
++            };
++        }
++
++        test "a whole-prompt state's bytes: the end state, the draft head's at-1 rows plus its streams row, the logits row" {
++            // the head's cache pieces at at-1, summed from the walk's own order: the same rows a whole save moves
++            const headRows = struct {
++                fn of(at: usize) usize {
++                    const o = order(at, true, .full);
++                    var n: usize = 0;
++                    for (o.p[7..11]) |p| n += p.layers * p.n;
++                    return n;
++                }
++            }.of;
++            // no drafts: the state at the prompt's end plus the host's last logits row (vocabulary * 2)
++            for ([_]usize{ 1, 1024, 262144 }) |at| try std.testing.expectEqual(bytes(at, false, .full) + wt.vocab * 2, wholeBytesOf(.bf16, at, false, .full, no_extra));
++            // a drafting lane: the head's cache over at-1 rows and the wide*2 streams row its first draft reads
++            for ([_]usize{ 1, 1024, 262144 }) |at| try std.testing.expectEqual(bytes(at, false, .full) + headRows(at - 1) + wt.wide * 2 + wt.vocab * 2, wholeBytesOf(.bf16, at, true, .full, no_extra));
++            // one row on: a whole state grows by its interior neighbour's rows plus one head row (no block lands)
++            const row = 2 * 2 * 256 * 2 + 128 * 2; // one attention layer's key, value and indexer-key row
++            try std.testing.expectEqual(bytes(1026, false, .full) - bytes(1025, false, .full) + row, wholeBytesOf(.bf16, 1026, true, .full, no_extra) - wholeBytesOf(.bf16, 1025, true, .full, no_extra));
++            // the head piece is the whole state's extra against the no-draft one, less the streams row
++            try std.testing.expectEqual(headRows(1023) + wt.wide * 2, wholeBytesOf(.bf16, 1024, true, .full, no_extra) - wholeBytesOf(.bf16, 1024, false, .full, no_extra));
++            // no tokens: no whole keep at all, whatever the shape
++            try std.testing.expectEqual(@as(usize, 0), wholeBytesOf(.bf16, 0, false, .full, no_extra));
++            try std.testing.expectEqual(@as(usize, 0), wholeBytesOf(.bf16, 0, true, .full, no_extra));
++            // the logits row is the vocabulary's bf16 row: under a MiB against tens of MiB of state at 1024 tokens
++            try std.testing.expect(wt.vocab * 2 == 2 * 248320 and wt.vocab * 2 < 1 << 20 and wt.vocab * 2 * 20 < bytes(1024, false, .full));
++        }
++
+         test {
+             _ = @import("cuda_paging_snap_test.zig").NS(S);
+             _ = @import("cuda_penalties.zig").NS(S);
+diff --git a/zig/src/native/cuda_host_store.zig b/zig/src/native/cuda_host_store.zig
+index 112f6585b..2e1e3df60 100644
+--- a/zig/src/native/cuda_host_store.zig
++++ b/zig/src/native/cuda_host_store.zig
+@@ -4,7 +4,13 @@ const nemotron = @import("nemotron");
+ const snaps = @import("cuda_snaps.zig");
+ const cuda_disk = @import("cuda_disk.zig");
+ const kv_pages = @import("cuda_kv_pool.zig");
+-const Allocator = @import("std").mem.Allocator;
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++
++/// Whether `F` resumes a prompt's very end: it declares `snap_whole` on, and no other (wholeRules refuses 1 there).
++pub fn wholeCan(comptime F: type) bool {
++    return @hasDecl(F, "snap_whole") and F.snap_whole;
++}
+ 
+ /// Opens h.store when the family copies prompt states. Inner errdefers clean a half-open store.
+ pub fn open(h: anytype, comptime F: type, gpa: Allocator, loaded: anytype, o: api.Open, a: Allocator, io: @import("std").Io, g: anytype, kernels: ?[]const u8, kept: anytype, cache: anytype, share: bool) !void {
+@@ -16,6 +22,9 @@ pub fn open(h: anytype, comptime F: type, gpa: Allocator, loaded: anytype, o: ap
+         const image: ?*const pc.rows.Image = if (F == nemotron.native) &cuda_disk.image else if (comptime @import("cuda_glm_disk.zig").serves(F)) &@import("cuda_glm_disk.zig").image else if (comptime cuda_disk.keptDisk(F)) |K| &K.image else null;
+         const copies: pc.Snapshots = .{ .ptr = loaded.target, .vtable = &snaps.Snaps(F, image).vtable };
+         var rules = try snaps.warmRules(snaps.storeRules(F, o.tp, @import("cuda_startup.zig").rows(F, loaded)), o.tp == 1);
++        // whole states: _WHOLE=1 from _WHOLE_MIN tokens, strict (any other text refused, and 1 without snap_whole)
++        rules = try pc.wholeRules(rules, wholeCan(F), @import("sys").environment.rawText("TENSORFOLD_PROMPT_CACHE_WHOLE"), @import("sys").environment.rawText("TENSORFOLD_PROMPT_CACHE_WHOLE_MIN"));
++        if (rules.whole) std.log.info("prompt cache: whole-prompt states from {d} tokens (that very prompt again resumes with no prompt pass)", .{rules.whole_min});
+         if (@hasDecl(F, "raw_tail_switch")) {
+             const requested = try @import("sys").environment.read(bool, F.raw_tail_switch, false);
+             rules.tail = requested and o.tp == 1 and !o.slide and o.drafter == null and (o.mtp_drafts orelse 0) == 0 and o.confidential_keep_seconds == 0;
+@@ -37,3 +46,30 @@ pub fn open(h: anytype, comptime F: type, gpa: Allocator, loaded: anytype, o: ap
+         };
+     }
+ }
++
++test "the whole-prompt setting is read only for a family that resumes a prompt's very end" {
++    const pc = api.prompt_cache;
++    const Can = struct {
++        pub const snap_whole = true;
++    };
++    const Cannot = struct {
++        pub const snap_whole = false;
++    };
++    const Silent = struct {};
++    try std.testing.expect(wholeCan(Can) and !wholeCan(Cannot) and !wholeCan(Silent));
++    // unset and 0: no whole states, whichever the family
++    for ([_]?[]const u8{ null, "0" }) |raw| {
++        try std.testing.expect(!(try pc.wholeRules(.{}, wholeCan(Can), raw, null)).whole);
++        try std.testing.expect(!(try pc.wholeRules(.{}, wholeCan(Cannot), raw, null)).whole);
++    }
++    // 1 on a family that can: whole states, the count as given or the rules' own 1024
++    const on = try pc.wholeRules(.{}, wholeCan(Can), "1", null);
++    try std.testing.expect(on.whole and on.whole_min == 1024);
++    try std.testing.expectEqual(@as(u32, 300), (try pc.wholeRules(.{}, wholeCan(Can), "1", "300")).whole_min);
++    // 1 on a family that cannot is refused by name, never read as on or off
++    try std.testing.expectError(error.BadSetting, pc.wholeRules(.{}, wholeCan(Cannot), "1", null));
++    try std.testing.expectError(error.BadSetting, pc.wholeRules(.{}, wholeCan(Silent), "1", null));
++    // any other text, either setting, is refused even where the family cannot keep one
++    for ([_][]const u8{ "", "2", "on", "true", "1 ", "-1", "01" }) |raw| try std.testing.expectError(error.BadSetting, pc.wholeRules(.{}, wholeCan(Can), raw, null));
++    for ([_][]const u8{ "", "0", "-5", "x", "4294967296", "1e3", " 5" }) |raw| try std.testing.expectError(error.BadSetting, pc.wholeRules(.{}, wholeCan(Can), "1", raw));
++}
+diff --git a/zig/src/native/snap_rules.zig b/zig/src/native/snap_rules.zig
+index 763846abe..dd00ec33e 100644
+--- a/zig/src/native/snap_rules.zig
++++ b/zig/src/native/snap_rules.zig
+@@ -32,6 +32,8 @@ pub fn Snaps(comptime F: type, comptime image: ?*const api.prompt_cache.rows.Ima
+     return struct {
+         pub const vtable: api.prompt_cache.Snapshots.VTable = .{
+             .bytes = F.snap_bytes,
++            // a family that keeps whole-prompt states sizes them itself (cuda_snap.zig wholeBytesOf): null keeps none
++            .whole_bytes = if (@hasDecl(F, "snap_whole_bytes")) F.snap_whole_bytes else null,
+             .save = F.snap_save,
+             .restore = F.snap_restore,
+             .drop = F.snap_drop,
+diff --git a/zig/src/platform/environment.zig b/zig/src/platform/environment.zig
+index d0faf5ac1..1d45c3b14 100644
+--- a/zig/src/platform/environment.zig
++++ b/zig/src/platform/environment.zig
+@@ -189,6 +189,8 @@ const stock_rules = [_]Rule{
+     .{ .name = "TF_QWEN_BYTEHINGE_EMBED", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (default 0; lossless device embedding for dense Qwen3.8-27B ModelOpt NVFP4)" },
+     .{ .name = "TF_Q27_GEMM", .scope = .cuda, .kind = .word, .words = &.{"narrow"}, .forms = "narrow (default: 128x128 tiles)" },
+     .{ .name = "TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS", .scope = .cuda, .kind = .flag, .forms = "0 or 1" },
++    .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 keeps a prompt's state at its very end with its last logits row, so that very prompt again resumes with no prompt pass; default 0)" },
++    .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", .scope = .cuda, .kind = .u32, .min = 1, .first_digit = true, .forms = "a whole prompt length from 1 to 4294967295: the shortest prompt kept whole (default 1024)" },
+     .{ .name = "TENSORFOLD_ROWS_SECOND_SIGHT", .scope = .common, .kind = .flag, .forms = "0 or 1 (1 writes a chained page only after its second keep; default 0)" },
+     .{ .name = "TENSORFOLD_LEARN_RECLAIM_OTHERS", .scope = .common, .kind = .flag, .forms = "0 or 1 (1 counts every learned identity under the root against the cap and reclaims the least recently opened; default 0)" },
+     .{ .name = "TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB", .scope = .common, .kind = .size, .min = 1, .max = std.math.maxInt(u64) / (1024 * 1024), .forms = "whole MiB of free memory required to retain checked SSD payloads in RAM (unset: cache off)" },
+diff --git a/zig/src/platform/environment_test.zig b/zig/src/platform/environment_test.zig
+index 61f05bc75..7bc1d7b47 100644
+--- a/zig/src/platform/environment_test.zig
++++ b/zig/src/platform/environment_test.zig
+@@ -292,6 +292,34 @@ test "environment: the keep-others switch is exact 0 or 1, checked when the CUDA
+     try t.expect(try e.value(bool, name, "1", false));
+ }
+ 
++test "environment: the whole-prompt cache's switch is exact 0 or 1 and its count 1..4294967295, CUDA only" {
++    const on = "TENSORFOLD_PROMPT_CACHE_WHOLE";
++    const min = "TENSORFOLD_PROMPT_CACHE_WHOLE_MIN";
++    for ([_][]const u8{ "true", "on", "yes", "01", " 1", "1 ", "2", "-1" }) |raw| {
++        try t.expectError(error.InvalidEnvironment, e.parse(on, raw));
++        const why = (try e.refusal(a, Env{ .name = on, .raw = raw }, .{ .cuda = true })).?;
++        defer a.free(why);
++        try t.expect(std.mem.indexOf(u8, why, on) != null);
++        try t.expect((try e.refusal(a, Env{ .name = on, .raw = raw }, .{ .metal = true })) == null);
++    }
++    try t.expect(!try e.value(bool, on, null, false)); // unset: off, no whole states
++    try t.expect(!try e.value(bool, on, "0", true));
++    try t.expect(try e.value(bool, on, "1", false));
++    // the count is a whole prompt length from 1: 0, signs, tails and overflow are refused by name
++    for ([_][]const u8{ "0", "-5", "+5", "1.5", "1e3", "x", "4294967296", " 5", "5 " }) |raw| {
++        try t.expectError(error.InvalidEnvironment, e.parse(min, raw));
++        const why = (try e.refusal(a, Env{ .name = min, .raw = raw }, .{ .cuda = true })).?;
++        defer a.free(why);
++        try t.expect(std.mem.indexOf(u8, why, min) != null);
++    }
++    try t.expectEqual(@as(?u64, null), try e.parse(min, null)); // unset: Rules.whole_min's own 1024
++    try t.expectEqual(@as(u64, 1), try e.value(u64, min, "1", 0));
++    try t.expectEqual(@as(u64, 1024), try e.value(u64, min, "1024", 0));
++    try t.expectEqual(@as(u64, 4294967295), try e.value(u64, min, "4294967295", 0));
++    // blank is unset on both rows, as every strict row's is
++    for ([_]?[]const u8{ "", " ", "\t \r\n" }) |raw| try t.expectEqual(@as(?u64, null), try e.parse(min, raw));
++}
++
+ test "environment: LFM2's and LFM3's page switches are exact 0 or 1, refused by name, and unset keeps pages on" {
+     inline for (.{ "TENSORFOLD_LFM2_KV_PAGES", "TENSORFOLD_LFM3_KV_PAGES" }) |name| {
+         for ([_][]const u8{ "off", "false", "no", "on", "2", " 0" }) |raw| {
+diff --git a/zig/src/platform/environment_valid_cases.zig b/zig/src/platform/environment_valid_cases.zig
+index df25b4e73..8ef765478 100644
+--- a/zig/src/platform/environment_valid_cases.zig
++++ b/zig/src/platform/environment_valid_cases.zig
+@@ -644,7 +644,7 @@ pub const valid = [_]Case{
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "32", .n = 32 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "128", .n = 128 },
+     .{ .name = "TF_FLASHNEXT_PROMPT_KS_GROUP", .raw = "2", .n = 2 },
+-} ++ @import("environment_exl3_small_m_valid.zig").cases(Case) ++ @import("environment_load_direct.zig").cases(Case) ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_nvfp4_prefill_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case) ++ @import("environment_ernie5_5_valid.zig").cases(Case) ++ @import("environment_pair_valid.zig").cases(Case) ++ @import("environment_prefill_between_valid.zig").cases(Case) ++ @import("environment_adaptive.zig").cases(Case) ++ @import("environment_hip_exl3_valid.zig").cases(Case) ++ @import("environment_draft_vocab_valid.zig").cases(Case) ++ @import("environment_qwen35_tail_valid.zig").cases(Case) ++ @import("environment_qwen35_anchor_valid.zig").cases(Case) ++ @import("environment_path_b_valid.zig").cases(Case) ++ @import("environment_tp_nap.zig").cases(Case) ++ @import("environment_head_screen_valid.zig").cases(Case) ++ @import("environment_nemochonk.zig").cases(Case);
++} ++ @import("environment_exl3_small_m_valid.zig").cases(Case) ++ @import("environment_load_direct.zig").cases(Case) ++ @import("environment_inkling2_valid.zig").cases(Case) ++ @import("environment_glm_kv_valid.zig").cases(Case) ++ @import("environment_copy_cap_valid.zig").cases(Case) ++ @import("environment_whole_valid.zig").cases(Case) ++ @import("environment_qwen4_exl3_valid.zig").cases(Case) ++ @import("environment_switch_valid.zig").cases(Case) ++ @import("environment_lilicorr_valid.zig").cases(Case) ++ @import("environment_xpu_valid.zig").cases(Case) ++ @import("environment_xpu_ctrl_valid.zig").cases(Case) ++ @import("environment_vulkan_valid.zig").cases(Case) ++ @import("environment_cuda_volta_valid.zig").cases(Case) ++ @import("environment_qwen3_one_row_valid.zig").cases(Case) ++ @import("environment_qwen4_fast_valid.zig").cases(Case) ++ @import("environment_dense_rows_valid.zig").cases(Case) ++ @import("environment_stage_valid.zig").cases(Case) ++ @import("environment_qwen27_bytes_valid.zig").cases(Case) ++ @import("environment_cpu_valid.zig").cases(Case) ++ @import("environment_xpu_q4fast_valid.zig").cases(Case) ++ @import("environment_xpu_prefill_valid.zig").cases(Case) ++ @import("environment_recall_valid.zig").cases(Case) ++ @import("environment_remote.zig").validCases(Case) ++ @import("environment_bf16_matvec_valid.zig").cases(Case) ++ @import("environment_inkling2_serial_valid.zig").cases(Case) ++ @import("environment_dsv41_csa2_valid.zig").cases(Case) ++ @import("environment_exl3_fast_valid.zig").cases(Case) ++ @import("environment_qwen4_lazy.zig").cases(Case) ++ @import("environment_qmmf_exact_valid.zig").cases(Case) ++ @import("environment_step5_valid.zig").cases(Case) ++ @import("environment_glm_mtp_chain_valid.zig").cases(Case) ++ @import("environment_qwen27_twins_valid.zig").cases(Case) ++ @import("environment_glm_boundary_valid.zig").cases(Case) ++ @import("environment_round_valid.zig").cases(Case) ++ @import("environment_loop_valid.zig").cases(Case) ++ @import("environment_xpu_df2_valid.zig").cases(Case) ++ @import("environment_nvfp4_prefill_valid.zig").cases(Case) ++ @import("environment_qmmf_sk1_valid.zig").cases(Case) ++ @import("environment_xpu_tp_spin_valid.zig").cases(Case) ++ @import("environment_ernie5_5_valid.zig").cases(Case) ++ @import("environment_pair_valid.zig").cases(Case) ++ @import("environment_prefill_between_valid.zig").cases(Case) ++ @import("environment_adaptive.zig").cases(Case) ++ @import("environment_hip_exl3_valid.zig").cases(Case) ++ @import("environment_draft_vocab_valid.zig").cases(Case) ++ @import("environment_qwen35_tail_valid.zig").cases(Case) ++ @import("environment_qwen35_anchor_valid.zig").cases(Case) ++ @import("environment_path_b_valid.zig").cases(Case) ++ @import("environment_tp_nap.zig").cases(Case) ++ @import("environment_head_screen_valid.zig").cases(Case) ++ @import("environment_nemochonk.zig").cases(Case);
+ 
+ /// Flash Next defaults by backend and applegpu_gN generation; registered 0/1 values override every case.
+ pub const gx_shared_defaults = [_]struct { backend: []const u8, generation: u32 = 0, enabled: bool }{
+diff --git a/zig/src/platform/environment_whole_valid.zig b/zig/src/platform/environment_whole_valid.zig
+new file mode 100644
+index 000000000..4e161604b
+--- /dev/null
++++ b/zig/src/platform/environment_whole_valid.zig
+@@ -0,0 +1,12 @@
++//! Valid-value rows for TENSORFOLD_PROMPT_CACHE_WHOLE and _WHOLE_MIN, outside environment_valid_cases.zig's cap.
++const std = @import("std");
++
++pub fn cases(comptime Case: type) []const Case {
++    return &.{
++        .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE", .raw = "0", .n = 0 },
++        .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE", .raw = "1", .n = 1 },
++        .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", .raw = "1", .n = 1 },
++        .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", .raw = "1024", .n = 1024 },
++        .{ .name = "TENSORFOLD_PROMPT_CACHE_WHOLE_MIN", .raw = "4294967295", .n = std.math.maxInt(u32) },
++    };
++}
