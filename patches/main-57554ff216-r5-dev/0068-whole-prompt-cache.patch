@@ -213,7 +213,7 @@ index d5f368b9d..14cb52980 100644
  
  test {
 diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
-index 34ec8195e..356eb74aa 100644
+index 34ec8195e..30d40b1c0 100644
 --- a/zig/src/core/prompt_cache.zig
 +++ b/zig/src/core/prompt_cache.zig
 @@ -27,6 +27,10 @@ pub const Snapshots = struct {
@@ -320,19 +320,20 @@ index 34ec8195e..356eb74aa 100644
          var out: std.ArrayList(u32) = .empty;
          errdefer out.deinit(a);
          var want: std.ArrayList(u32) = .empty;
-@@ -537,6 +595,15 @@ pub const Store = struct {
+@@ -537,6 +595,16 @@ pub const Store = struct {
              }
              if (std.mem.indexOfScalar(u32, out.items, at) == null) try out.append(a, at);
          }
-+        // the prompt's end (Rules.whole): a state there replays the very prompt with no forward, unless the pass resumes
-+        // there or another mark sits within min_gap below it (a chat prompt's history mark, a warm pass's end or the
-+        // repeat mark keeps that turn instead; every planned mark is inside the prompt, so all are < at)
-+        if (s.wholeAt(prompt)) |at| if (at > from) {
-+            const near = for (out.items) |o| {
-+                if (@max(o, at) - @min(o, at) < s.rules.min_gap) break true;
-+            } else false;
-+            if (!near) try out.append(a, at);
-+        };
++        // The prompt's end (Rules.whole): a state there replays the very prompt with no forward. It yields only to a mark
++        // already at `at` itself -- the pass resuming there, or another rule keeping that very position. No proximity test
++        // belongs here: the history mark serves the *next turn* and the whole state serves only the *identical prompt*
++        // (`index.find` refuses it for anything longer), so neither can stand in for the other and both keep. Suppressing
++        // the end mark on min_gap below it (as production's lookahead-0 rule did for its `len - 1` history mark) swallowed
++        // it on every chat prompt of this family, whose template puts the history mark at `len - 7`: the cold pass kept the
++        // interior mark only, replay #1 resumed there and forwarded those 7 rows, and the whole state appeared only during
++        // that replay -- so the advertised zero-forward replay worked from the *second* replay on. A lookahead collision
++        // test would suppress it again on a raw prompt whose repeat mark sits at `len - lookahead`.
++        if (s.wholeAt(prompt)) |at| if (at > from) if (std.mem.indexOfScalar(u32, out.items, at) == null) try out.append(a, at);
          std.mem.sort(u32, out.items, {}, std.sort.asc(u32));
          return out.toOwnedSlice(a);
      }
@@ -747,10 +748,10 @@ index fd1959eaa..5416df636 100644
              std.mem.eql(u32, e.tokens, prompt[0..n]) and modes.equal(e.decode_spans, spans, at) and images.matches(s, e))
              return true;
 diff --git a/zig/src/core/prompt_cache_test.zig b/zig/src/core/prompt_cache_test.zig
-index 196c8add6..721bff289 100644
+index 196c8add6..933a0e569 100644
 --- a/zig/src/core/prompt_cache_test.zig
 +++ b/zig/src/core/prompt_cache_test.zig
-@@ -443,3 +443,346 @@ test "a dead state leaves lookup at once and storage at the next safe boundary"
+@@ -443,3 +443,448 @@ test "a dead state leaves lookup at once and storage at the next safe boundary"
      try std.testing.expectEqual(@as(usize, 1), s.entries.items.len);
      try std.testing.expectEqual(@as(u64, 1), s.counts.evicted);
  }
@@ -1004,7 +1005,7 @@ index 196c8add6..721bff289 100644
 +    try std.testing.expectEqual(@as(usize, s.entries.items.len), f.live);
 +}
 +
-+test "the end mark is planned on a cold pass, and suppressed by a history mark within min_gap below it" {
++test "the end mark is planned on a cold pass, and suppressed only by a mark already at the end" {
 +    const gpa = std.testing.allocator;
 +    var arena: std.heap.ArenaAllocator = .init(gpa);
 +    defer arena.deinit();
@@ -1027,41 +1028,54 @@ index 196c8add6..721bff289 100644
 +    try std.testing.expectEqual(@as(usize, 0), again.marks.len);
 +    try std.testing.expectEqual(fresh(&t1), f.pass(&cold, &t1, again));
 +
-+    // a chat prompt: its history mark sits one below the end, inside min_gap, so that turn keeps instead
++    // a chat prompt keeps both marks: the history mark serves the next turn, the end state serves this very prompt,
++    // so no proximity rule may let one stand in for the other.
 +    var chat = Store.init(gpa, f.snapshots(), rules, 1 << 20);
 +    defer chat.deinit();
 +    const t2 = [_]u32{ 1, 2, 3, 4, 5, 9, 9, 9 };
-+    try std.testing.expectEqualSlices(u32, &.{5}, (try chat.begin(a, &t2, 5, &.{}, &.{}, null, &.{})).marks); // the end 8 is 3 below: suppressed
++    try std.testing.expectEqualSlices(u32, &.{ 5, 8 }, (try chat.begin(a, &t2, 5, &.{}, &.{}, null, &.{})).marks); // 3 below: both
 +    const t3 = [_]u32{ 1, 2, 3, 4, 5, 9, 9, 9, 9 };
-+    try std.testing.expectEqualSlices(u32, &.{ 5, 9 }, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks); // 4 apart: not within, both planned
++    try std.testing.expectEqualSlices(u32, &.{ 5, 9 }, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks); // 4 apart: both
++    // min_gap does not gate the end mark: it is a distinct position, not a cluster member
 +    chat.rules.min_gap = 5;
-+    try std.testing.expectEqualSlices(u32, &.{5}, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks); // 4 < 5: suppressed again
++    try std.testing.expectEqualSlices(u32, &.{ 5, 9 }, (try chat.begin(a, &t3, 5, &.{}, &.{}, null, &.{})).marks);
 +    chat.rules.min_gap = 4;
-+    try std.testing.expectEqualSlices(u32, &.{8}, (try chat.begin(a, &t3, 8, &.{}, &.{}, null, &.{})).marks); // history 8, the end 9 one below
++    // the end mark yields only where the pass already holds `at` itself: a history mark one below it is not the end
++    try std.testing.expectEqualSlices(u32, &.{ 8, 9 }, (try chat.begin(a, &t3, 8, &.{}, &.{}, null, &.{})).marks); // history 8, the end 9 one below: both
++    try std.testing.expectEqualSlices(u32, &.{9}, (try chat.begin(a, &t3, 9, &.{}, &.{}, null, &.{})).marks); // resuming at the end: no end mark
++    // the regression this rule fixes: a 7-token generation tail puts the history mark 7 below the end, so the cold
++    // pass keeps the whole state and the very next replay resumes at the end
++    var tail = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 256, .whole = true, .whole_min = 4 }, 1 << 20);
++    defer tail.deinit();
++    const t4 = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
++    try std.testing.expectEqualSlices(u32, &.{ 5, 12 }, (try tail.begin(a, &t4, 5, &.{}, &.{}, null, &.{})).marks);
++    try std.testing.expectEqual(fresh(&t4), f.pass(&tail, &t4, try tail.begin(a, &t4, 5, &.{}, &.{}, null, &.{})));
++    try std.testing.expectEqual(@as(u32, 12), (try tail.begin(a, &t4, 5, &.{}, &.{}, null, &.{})).from); // replay: no forward
 +}
 +
-+test "the end mark is suppressed by a warm pass's end and by the repeat mark, both at len - lookahead" {
++test "the end mark keeps beside a warm pass's end and a repeat mark at len - lookahead" {
 +    const gpa = std.testing.allocator;
 +    var arena: std.heap.ArenaAllocator = .init(gpa);
 +    defer arena.deinit();
 +    const a = arena.allocator();
 +    var f: Fake = .{ .gpa = gpa };
 +    const t1 = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
-+    // a warm pass (its history the whole prompt) keeps at len - lookahead = 9; the end 10 is one below it
++    // a warm pass (its history the whole prompt) keeps at len - lookahead = 9; the end 10 keeps beside it, because a
++    // mark at 9 keys the tokens through 9 and the whole state at 10 is the only one that serves this prompt's replay
 +    var warm = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .warm = .on, .whole = true, .whole_min = 4 }, 1 << 20);
 +    defer warm.deinit();
-+    try std.testing.expectEqualSlices(u32, &.{9}, (try warm.begin(a, &t1, 10, &.{}, &.{}, null, &.{})).marks);
++    try std.testing.expectEqualSlices(u32, &.{ 9, 10 }, (try warm.begin(a, &t1, 10, &.{}, &.{}, null, &.{})).marks);
 +    // the same pass where nothing warms: its history mark is the end itself, so the end mark is the one planned
 +    var plain = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .whole = true, .whole_min = 4 }, 1 << 20);
 +    defer plain.deinit();
 +    try std.testing.expectEqualSlices(u32, &.{10}, (try plain.begin(a, &t1, 10, &.{}, &.{}, null, &.{})).marks);
-+    // the repeat mark lands at len - max(lookahead, 1) = 9 from a prompt's second sight; the end 10 is one below it
++    // the repeat mark lands at len - max(lookahead, 1) = 9 from a prompt's second sight; the end 10 keeps beside it
 +    var repeat = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 4, .repeat_min = 4, .whole = true, .whole_min = 4 }, 1 << 20);
 +    defer repeat.deinit();
 +    try std.testing.expectEqualSlices(u32, &.{10}, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks); // unseen: no repeat mark
 +    repeat.repeat_log.note(gpa, repeat.rules.repeat_min, &t1);
-+    try std.testing.expectEqualSlices(u32, &.{9}, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks); // seen: the repeat mark keeps that turn
-+    repeat.rules.min_gap = 1; // exactly one apart is not "within": both are planned
++    try std.testing.expectEqualSlices(u32, &.{ 9, 10 }, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks); // seen: both, the end state serving the replay
++    repeat.rules.min_gap = 1; // no proximity rule suppresses it: the end state is a distinct position
 +    try std.testing.expectEqualSlices(u32, &.{ 9, 10 }, (try repeat.begin(a, &t1, 0, &.{}, &.{}, null, &.{})).marks);
 +}
 +
@@ -1094,8 +1108,97 @@ index 196c8add6..721bff289 100644
 +    var chunked = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .chunk = 6, .min_gap = 4, .whole = true, .whole_min = 4 }, 1 << 20);
 +    defer chunked.deinit();
 +    try std.testing.expectEqualSlices(u32, &.{ 6, 12 }, (try chunked.begin(a, &t1, 7, &.{}, &.{}, null, &.{})).marks);
-+    chunked.rules.min_gap = 7; // the same two, 6 apart, are now within the gap: the chunk end keeps alone
-+    try std.testing.expectEqualSlices(u32, &.{6}, (try chunked.begin(a, &t1, 7, &.{}, &.{}, null, &.{})).marks);
++    chunked.rules.min_gap = 7; // a wider min_gap does not suppress the end mark: it keys its own tokens, so both stay
++    try std.testing.expectEqualSlices(u32, &.{ 6, 12 }, (try chunked.begin(a, &t1, 7, &.{}, &.{}, null, &.{})).marks);
++}
++
++test "a chat prompt keeps two states: the history mark and the whole end, each charged its own width" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    // a 1200-token chat prompt: the history mark at 1193 (its 7-token generation tail) and the end at 1200.
++    // Fake widths: a plain state 100 + at, a whole one 100 + at + 16 (its last logits row).
++    const len = 1200;
++    const history: u32 = len - 7;
++    const history_bytes: u64 = 100 + history; // 1293
++    const whole_bytes: u64 = 100 + len + 16; // 1316
++    var prompt: [len]u32 = undefined;
++    for (&prompt, 0..) |*x, i| x.* = @intCast((i * 7) % 5000 + 1);
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 256, .whole = true, .whole_min = 1024 }, history_bytes + whole_bytes);
++    defer s.deinit();
++    // the plan carries both positions, and the store sizes each at its own width
++    const plan = try s.begin(a, &prompt, history, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqualSlices(u32, &.{ history, len }, plan.marks);
++    try std.testing.expectEqual(@as(?u64, null), s.wholeBytesAt(&prompt, history)); // the history mark is no whole keep
++    try std.testing.expectEqual(@as(?u64, whole_bytes), s.wholeBytesAt(&prompt, len));
++    try std.testing.expectEqual(fresh(&prompt), f.pass(&s, &prompt, plan));
++    // both landed, each charged exactly its own width: the budget holds what the two keeps really take
++    try std.testing.expectEqual(@as(usize, 2), s.entries.items.len);
++    const hist = s.entries.items[0];
++    const end = s.entries.items[1];
++    try std.testing.expect(!hist.whole and hist.at == history and hist.bytes == history_bytes);
++    try std.testing.expect(end.whole and end.at == len and end.bytes == whole_bytes);
++    try std.testing.expectEqual(history_bytes + whole_bytes, s.held);
++    // the very next identical request resumes at the end (not the history mark) with no forward
++    try std.testing.expectEqual(@as(u32, len), (try s.begin(a, &prompt, history, &.{}, &.{}, null, &.{})).from);
++
++    // one byte short of the two: the end keep makes room by evicting the history mark (the budget keeps the deeper
++    // state), so the store still holds exactly one state and charges exactly the whole width
++    var tight = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 256, .whole = true, .whole_min = 1024 }, history_bytes + whole_bytes - 1);
++    defer tight.deinit();
++    _ = f.pass(&tight, &prompt, .{});
++    f.at = history;
++    try std.testing.expect(tight.keep(&prompt, history, null, &.{}, &.{}));
++    f.at = len;
++    try std.testing.expect(tight.keep(&prompt, len, null, &.{}, &.{}));
++    try std.testing.expectEqual(@as(usize, 1), tight.entries.items.len);
++    try std.testing.expect(tight.entries.items[0].whole and tight.entries.items[0].at == len);
++    try std.testing.expectEqual(@as(u64, 1), tight.counts.evicted);
++    try std.testing.expectEqual(whole_bytes, tight.held);
++
++    // and the refusal path still holds: a budget that cannot hold the whole state alone refuses it outright
++    var tiny = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 256, .whole = true, .whole_min = 1024 }, whole_bytes - 1);
++    defer tiny.deinit();
++    _ = f.pass(&tiny, &prompt, .{});
++    f.at = len;
++    try std.testing.expect(!tiny.keep(&prompt, len, null, &.{}, &.{})); // 1316 > 1315: refused, nothing evicted in vain
++    try std.testing.expectEqual(@as(usize, 0), tiny.entries.items.len);
++    try std.testing.expectEqual(@as(u64, 1), tiny.counts.refused);
++    try std.testing.expectEqual(@as(u64, 0), tiny.counts.evicted);
++    try std.testing.expectEqual(@as(u64, 0), tiny.held);
++}
++
++test "whole: a fresh chat request's very next identical replay resumes at its end with no forward" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    // flashnext's served rules: lookahead 1, no short class, min_gap 256, whole from 1024 tokens.
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .min_gap = 256, .whole = true, .whole_min = 1024, .message_starts = 4, .fork = true, .repeat_min = 16, .chunk = 3072 }, 1 << 30);
++    defer s.deinit();
++    // A chat prompt: the template's assistant generation prefix puts the conversation's history mark
++    // `generation_tail` below the prompt's end. On this family that tail is 7 tokens, so the history mark sits
++    // 7 below the end -- inside min_gap (256) and outside lookahead (1).
++    const len = 2086;
++    const history = len - 7;
++    var prompt: [len]u32 = undefined;
++    for (&prompt, 0..) |*t, i| t.* = @intCast((i * 7) % 5000 + 1);
++    // the cold pass keeps what it can
++    const cold = try s.begin(a, &prompt, history, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, 0), cold.from);
++    try std.testing.expectEqual(fresh(&prompt), f.pass(&s, &prompt, cold));
++    // the whole state must exist straight after the cold pass: this is what the first replay needs
++    const kept_end = s.find(&prompt, &.{}, &.{}) orelse return error.NoEndState;
++    try std.testing.expect(kept_end.whole);
++    try std.testing.expectEqual(@as(u32, len), kept_end.at);
++    // the very next identical request resumes at the prompt's end: zero forwards on the first replay
++    const replay = try s.begin(a, &prompt, history, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, len), replay.from);
++    try std.testing.expectEqual(@as(usize, 0), replay.marks.len);
++    try std.testing.expectEqual(fresh(&prompt), f.pass(&s, &prompt, replay));
 +}
 diff --git a/zig/src/core/prompt_rules.zig b/zig/src/core/prompt_rules.zig
 index b3aa5f285..cceedb46b 100644
