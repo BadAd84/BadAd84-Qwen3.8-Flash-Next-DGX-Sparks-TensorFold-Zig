@@ -4,6 +4,11 @@
 # (applied in order with git apply). The Triton AOT kernel set is the recipe image's (untouched).
 # Log build-TAG.log.
 set -euo pipefail
+# Native arm64 only: never build under qemu emulation (owner ban, 2026-12-22).
+if [ "$(uname -m)" != aarch64 ]; then
+  echo "build_zig_ots.sh: refusing to build on $(uname -m). Build natively on a free Spark inside its GPU window." >&2
+  exit 64
+fi
 TAG=$1; shift
 cd "$(dirname "$(readlink -f "$0")")"
 source ~/qwen-zig/scripts/config.sh

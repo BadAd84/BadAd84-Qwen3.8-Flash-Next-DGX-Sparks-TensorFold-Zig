@@ -24,6 +24,11 @@
 # and mutant runners stay out); the base tag stays untouched.
 # Usage: bash build_qwen_ots.sh [path to this directory on the box]
 set -euo pipefail
+# Native arm64 only: never build under qemu emulation (owner ban, 2026-12-22).
+if [ "$(uname -m)" != aarch64 ]; then
+  echo "build_qwen_ots.sh: refusing to build on $(uname -m). Build natively on a free Spark inside its GPU window." >&2
+  exit 64
+fi
 HERE="${1:-$(dirname "$(readlink -f "$0")")}"
 BASE=tensorfold-qwen38:v0.6.1
 TAG=tensorfold-qwen38:v061-ots

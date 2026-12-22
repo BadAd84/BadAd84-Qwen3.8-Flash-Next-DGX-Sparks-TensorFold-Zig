@@ -4,6 +4,11 @@
 # series in PATCHDIR applied in filename order. No branch of ours is involved: the tree is upstream's, the changes
 # are the patches. Log: build-TAG.log.
 set -euo pipefail
+# Native arm64 only: never build under qemu emulation (owner ban, 2026-12-22).
+if [ "$(uname -m)" != aarch64 ]; then
+  echo "build_patches.sh: refusing to build on $(uname -m). Build natively on a free Spark inside its GPU window." >&2
+  exit 64
+fi
 TAG=$1; TF_REPO=$2; TF_REF=$3; PATCHDIR=$4
 cd "$HOME/work/target" || exit 1
 source ~/qwen-zig/scripts/config.sh
