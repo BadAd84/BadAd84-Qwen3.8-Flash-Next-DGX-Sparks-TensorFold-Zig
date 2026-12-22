@@ -1,0 +1,179 @@
+diff --git a/zig/src/core/prompt_cache_reserve.zig b/zig/src/core/prompt_cache_reserve.zig
+index 5416df6364..7a915d18e9 100644
+--- a/zig/src/core/prompt_cache_reserve.zig
++++ b/zig/src/core/prompt_cache_reserve.zig
+@@ -116,6 +116,16 @@ fn priority(marks: []const u32, endpoint: u32) ?u32 {
+     return null;
+ }
+ 
++/// The prompt's end (Rules.whole) when this pass plans it, and it is not the endpoint itself: the third priority mark.
++/// It serves only the identical prompt, but that replay is the one a full cache must not lose: left to the ordinary
++/// room test it fits only into free room, which a full cache never has, so the cold pass kept its interior mark alone
++/// and replay #1 forwarded the rows from there to the end (OTS-2172; `ots2009c`'s `whole_ttft` cell: 7 rows).
++fn wholePriority(s: *const pc.Store, prompt: []const u32, marks: []const u32, endpoint: u32) ?u32 {
++    const at = s.wholeAt(prompt) orelse return null;
++    if (at == endpoint or std.mem.indexOfScalar(u32, marks, at) == null) return null;
++    return at;
++}
++
+ /// With message starts, a repeating client's rewind state at the last user message's start: its next question's state.
+ pub fn rewindPriority(s: *const pc.Store, marks: []const u32, endpoint: u32) ?u32 {
+     if (s.rules.message_starts == 0 or !s.active_rewind_repeat or s.active_rewind_at == 0 or s.active_rewind_at == endpoint) return null;
+@@ -126,7 +136,7 @@ pub fn rewindPriority(s: *const pc.Store, marks: []const u32, endpoint: u32) ?u3
+ pub fn reserve(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, marks: []const u32, spans: []const modes.Span, endpoint: u32) void {
+     if (s.reservation_guard != null) {
+         const end = priority(marks, endpoint);
+-        reserveOne(s, prompt, born, from, end, spans, 0);
++        reserveOne(s, prompt, born, from, end, spans, 0, 0);
+         const ahead = if (end) |at| newBytes(s, prompt, at, spans) else 0;
+         // Other rewind states are protected too, so clients asking in turn never evict each other's.
+         const outer = s.reservation_guard.?;
+@@ -134,7 +144,11 @@ pub fn reserve(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, m
+         // exact: whatever either guard needs stays, even beside a deeper needed copy (only ever protects more).
+         s.reservation_guard = .{ .ctx = &keep, .needed = KeepRewinds.needed, .exact = true, .promised = outer.promised };
+         defer s.reservation_guard = outer;
+-        reserveOne(s, prompt, born, from, rewindPriority(s, marks, endpoint), spans, ahead);
++        const rewind = rewindPriority(s, marks, endpoint);
++        reserveOne(s, prompt, born, from, rewind, spans, ahead, @intFromBool(ahead > 0));
++        const rewind_bytes = if (rewind) |at| newBytes(s, prompt, at, spans) else 0;
++        // the whole end after both: it makes its own room (evicting, not just using free room), behind the others'
++        reserveOne(s, prompt, born, from, wholePriority(s, prompt, marks, endpoint), spans, ahead + rewind_bytes, @as(usize, @intFromBool(ahead > 0)) + @intFromBool(rewind_bytes > 0));
+         return;
+     }
+     var need: u64 = 0;
+@@ -162,10 +176,10 @@ const KeepRewinds = struct {
+ };
+ 
+ /// Evict for one guarded priority state at `at` (null: none), after `ahead` bytes an earlier priority state takes.
+-fn reserveOne(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, place: ?u32, spans: []const modes.Span, ahead: u64) void {
++fn reserveOne(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, place: ?u32, spans: []const modes.Span, ahead: u64, ahead_slots: usize) void {
+     const at = place orelse return;
+     if (exists(s, prompt, at, spans)) return;
+-    makeRoom(s, prompt, born, from, .{ .bytes = s.family.vtable.bytes(s.family.ptr, at) + ahead, .slots = if (ahead > 0) 2 else 1 }, reclaimable(s, from, prompt, born));
++    makeRoom(s, prompt, born, from, .{ .bytes = newBytes(s, prompt, at, spans) + ahead, .slots = 1 + ahead_slots }, reclaimable(s, from, prompt, born));
+ }
+ 
+ fn makeRoom(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.Entry, need: Room, credit: Room) void {
+@@ -230,7 +244,7 @@ pub fn reserveFallback(s: *pc.Store, prompt: []const u32, born: u32, from: ?*pc.
+ pub fn roomFor(s: *const pc.Store, prompt: []const u32, marks: []const u32, spans: []const modes.Span) Room {
+     var used: Room = .{};
+     for (marks) |at| if (!exists(s, prompt, at, spans)) {
+-        used.bytes +|= s.family.vtable.bytes(s.family.ptr, at);
++        used.bytes +|= newBytes(s, prompt, at, spans); // a whole end's exact size, as its keep charges
+         used.slots +|= 1;
+     };
+     return used;
+@@ -256,8 +270,10 @@ pub fn fitting(s: *pc.Store, a: std.mem.Allocator, prompt: []const u32, marks: [
+     if (end) |at| try admit(s, a, &out, &room, prompt, at, spans);
+     const rewind = rewindPriority(s, marks, endpoint); // with message starts: the next question's state
+     if (rewind) |at| try admit(s, a, &out, &room, prompt, at, spans);
++    const whole = wholePriority(s, prompt, marks, endpoint); // the prompt's end: `reserve` made its room above
++    if (whole) |at| try admit(s, a, &out, &room, prompt, at, spans);
+     for ([_]bool{ false, true }) |rungs| for (marks) |at| { // ladder checkpoints take only what every other mark leaves
+-        if (end == at or rewind == at or @import("prompt_intermediate.zig").is(s.rules, prompt.len, at) != rungs) continue;
++        if (end == at or rewind == at or whole == at or @import("prompt_intermediate.zig").is(s.rules, prompt.len, at) != rungs) continue;
+         try admit(s, a, &out, &room, prompt, at, spans);
+     };
+     const fitted = try out.toOwnedSlice(a);
+diff --git a/zig/src/core/prompt_cache_test.zig b/zig/src/core/prompt_cache_test.zig
+index 933a0e5699..13cfba6b2d 100644
+--- a/zig/src/core/prompt_cache_test.zig
++++ b/zig/src/core/prompt_cache_test.zig
+@@ -888,3 +888,97 @@ test "whole: a fresh chat request's very next identical replay resumes at its en
+     try std.testing.expectEqual(@as(usize, 0), replay.marks.len);
+     try std.testing.expectEqual(fresh(&prompt), f.pass(&s, &prompt, replay));
+ }
++
++// OTS-2172: the lane host's guarded reserve/fitting path, with a cache already full of other conversations.
++fn nothingQueued(_: *anyopaque, _: *const pc.Entry) bool {
++    return false;
++}
++
++fn chatPrompt(a: Allocator, id: u32, len: usize) ![]u32 {
++    const p = try a.alloc(u32, len);
++    for (p, 0..) |*t, i| t.* = if (i < 3) 7 else id * 100000 + @as(u32, @intCast(i));
++    return p;
++}
++
++/// One chat prompt of `len` tokens whose history ends 7 rows before its end (the template's generation prompt),
++/// run cold (or resumed) through begin and the family's pass; returns the plan.
++fn sendChat(a: Allocator, f: *Fake, s: *Store, p: []const u32) !Plan {
++    const plan = try s.begin(a, p, @intCast(p.len - 7), &.{}, &.{}, null, &.{});
++    _ = f.pass(s, p, plan);
++    return plan;
++}
++
++test "a whole end survives a full cache: send P, replay P, zero forwards (OTS-2172)" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 1024 }, 14000);
++    defer s.deinit();
++    var token: u8 = 0; // the lane host's guard around every lookup and keep, here with no other job queued
++    s.reservation_guard = .{ .ctx = &token, .needed = nothingQueued, .exact = true };
++    const len: usize = 1100;
++    var id: u32 = 1;
++    while (id <= 12) : (id += 1) _ = try sendChat(a, &f, &s, try chatPrompt(a, id, len));
++    try std.testing.expect(s.held + 2400 > s.budget); // full: another interior plus whole state cannot fit free
++    const evicted = s.counts.evicted;
++    const p = try chatPrompt(a, 99, len);
++    const cold = try s.begin(a, p, @intCast(len - 7), &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, 0), cold.from);
++    try std.testing.expectEqualSlices(u32, &.{ 1093, 1100 }, cold.marks); // the end mark is planned, not trimmed
++    _ = f.pass(&s, p, cold);
++    try std.testing.expect(s.counts.evicted - evicted <= 2); // two new states, two older ones out: no more than needed
++    const replay = try s.begin(a, p, @intCast(len - 7), &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, len), replay.from); // cached == len: 0 rows forwarded
++    try std.testing.expectEqual(@as(usize, 0), replay.marks.len);
++    try std.testing.expectEqual(fresh(p), f.pass(&s, p, replay));
++    try std.testing.expect(s.entries.items.len <= 12);
++    try std.testing.expectEqual(@as(usize, s.entries.items.len), f.live);
++}
++
++test "a whole end's room never takes a state a queued job still needs (OTS-2172)" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 1024 }, 14000);
++    defer s.deinit();
++    const len: usize = 1100;
++    var token: u8 = 0;
++    s.reservation_guard = .{ .ctx = &token, .needed = nothingQueued, .exact = true };
++    var id: u32 = 1;
++    while (id <= 12) : (id += 1) _ = try sendChat(a, &f, &s, try chatPrompt(a, id, len));
++    // every kept state is queued work's: nothing may be evicted for P's end, so it is not planned
++    const Keep = struct {
++        fn all(_: *anyopaque, _: *const pc.Entry) bool {
++            return true;
++        }
++    };
++    s.reservation_guard = .{ .ctx = &token, .needed = Keep.all, .exact = true };
++    const before = s.entries.items.len;
++    const p = try chatPrompt(a, 99, len);
++    const cold = try s.begin(a, p, @intCast(len - 7), &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(usize, 0), cold.marks.len);
++    try std.testing.expectEqual(before, s.entries.items.len);
++}
++
++test "a lookup's promise holds a whole end's exact size (OTS-2172)" {
++    const gpa = std.testing.allocator;
++    var arena: std.heap.ArenaAllocator = .init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .whole = true, .whole_min = 1024 }, 1 << 20);
++    defer s.deinit();
++    var token: u8 = 0;
++    var promise: @import("prompt_cache_reserve.zig").Room = .{};
++    s.reservation_guard = .{ .ctx = &token, .needed = nothingQueued, .exact = true, .promise = &promise };
++    const p = try chatPrompt(a, 1, 1100);
++    const cold = try s.begin(a, p, 1093, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqualSlices(u32, &.{ 1093, 1100 }, cold.marks);
++    // the interior state: 100 + 1093; the whole end: 100 + 1100 + the 16-byte logits row
++    try std.testing.expectEqual(@as(u64, 1193 + 1216), promise.bytes);
++    try std.testing.expectEqual(@as(usize, 2), promise.slots);
++}
