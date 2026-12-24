@@ -1,6 +1,6 @@
 # `main-1ece6e6db-r2`: what differs from `main-1ece6e6db`
 
-This package is `patches/main-1ece6e6db` with one defect fixed. Nineteen of its twenty patches are
+This package is `patches/main-1ece6e6db` with one defect fixed. Seventeen of its twenty patches are
 byte-identical to the first package's; `0008` carries the fix, `0010` carries a one-line context refresh that the fix
 forces, and `0020` carries the two pins the fix moves.
 
@@ -60,7 +60,7 @@ and new allocation/copy plumbing; its guard is kept here without the buffer.
 |---|---|
 | `0008-shared-direct-head-piece.patch` | **the fix**: `cuda_scratch_sizes.zig`'s `partRows` third term; `cuda_mtp_pieces.zig`'s two guards; the `part` docblock and the `piece` bound's comment; a new host test `cuda_part_rows_test.zig` (imported from `cuda_batch.zig`'s test block, runnable as `zig build test-flashnext-part-rows-host`, and part of `zig build test` through the module's own suite); the build step `zig/build/cuda.zig`; the CHANGELOG bullet's part-sizing clause |
 | `0010-round-cost.patch` | one context line in its `CHANGELOG.md` hunk, because 0008's bullet grew: its own added lines are unchanged |
-| `0020-serving-pins.patch` | two re-pinned rows for the two pinned files 0008 changes: `cuda_batch_state.zig` `f94fe83b1646...` -> `b0475f008783...`, `cuda_mtp_ops.zig` `641407742f68...` -> `058f3ffdd366...` |
+| `0020-serving-pins.patch` | two re-pinned rows for the two pinned files 0008 changes: `cuda_batch.zig` `e815b7f3c761...` -> `8c80e0beb405...`, `cuda_mtp_ops.zig` `641407742f68...` -> `058f3ffdd366...` |
 | `apply.sh`, `RETIRED.md` | unchanged copies (the base and the retirement record are the same) |
 | `SHA256SUMS` | regenerated over all 20 patches of this package |
 

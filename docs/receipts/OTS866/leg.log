@@ -1,0 +1,89 @@
+[2026-12-06T08:02:14+00:00] START ots866 leg 4d675bdefbff84489b72b17aa98dc3467b1bd5b99910ac9d23b862da798a922f budget 4300s
+[2026-12-06T08:02:14+00:00] IMAGE tensorfold-qwen38:ots866-0060 sha256:da66c54924e81bccaedf0943caa08e9ed950ee4ec4322aac5b9d11f7ef3f4307
+[2026-12-06T08:02:14+00:00] IMAGE-SRC 3 rows
+[2026-12-06T08:03:39+00:00] BOOT lever=half c1 rc 1 health 000 mem_avail 113
+[2026-12-06T08:03:39+00:00] REFUSAL PASS boot refused (rc 1), log: warning: draft stop lines refused: TF_FLASHNEXT_DRAFT_PROPOSE is set without TF_FLASHNEXT_DRAFT_CONTINUE (set both, or neither for one line) env [TF_FLASHNEXT_DRAFT_AHEAD=1 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 TF_FLASHNEXT_DRAFT_INT4=1 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 TF_FLASHNEXT_DRAFT_ROW_MS=0 TF_FLASHNEXT_PRODUCT_STREAMS=16 ]
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:05:11+00:00] BOOT lever=off c1 rc 0 health 200 mem_avail 30
+[2026-12-06T08:05:11+00:00] ENGAGE A c1 run1 boot-log lines 0 
+[2026-12-06T08:05:11+00:00] ARM-PROOF A c1 run1 env.txt [TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 TF_FLASHNEXT_PRODUCT_STREAMS=16 ] engage-lines 0 OK
+[2026-12-06T08:05:16+00:00] GOLD A c1 run1 /home/adam/work/OTS-866/out/A/c1/run1/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:05:54+00:00] DEC A c1 run1 rc 0 DEC A-c1 C=1 code pass1: per-stream med 109.72 min 109.72 agg 109.7 tok/wall 107.3 tokens 512 rounds 88 drafted 535 accepted 424 DEC A-c1 C=1 code pass2: per-stream med 109.69 min 109.69 agg 109.7 tok/wall 107.8 tokens 512 rounds 89 drafted 546 accepted 422 
+[2026-12-06T08:06:48+00:00] RESUME A c1 run1 RESUME QR Q fresh f7f7137b91f8b4a0 7776 5.31 RESUME QR R resumed 7222385953dd0308 7765 5.045 
+[2026-12-06T08:06:48+00:00] MT A c1 run1 REPLAY {"replay_identical": 8, "of": 8, "replay_ttft": [0.053, 0.055, 0.054, 0.057, 0.058, 0.057, 0.058, 0.061]} 
+[2026-12-06T08:06:48+00:00] TTFT A c1 run1 summary cold1k-off idle n 2 ttft med 0.512 p90 0.556 admit 0.008 queue - prefill 0.504 other 0.000 server 0.505 excluded 0 summary cold8k-off idle n 2 ttft med 2.904 p90 2.930 admit 0.007 queue - prefill 2.896 other 0.001 server 2.902 excluded 0 summary cold32k-off idle n 2 ttft med 11.268 p90 11.480 admit 0.017 queue - prefill 11.251 other 0.000 server 11.267 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:06:50+00:00] CELL-DONE A c1 run1 elapsed 4 min
+[2026-12-06T08:08:21+00:00] BOOT lever=on c1 rc 0 health 200 mem_avail 30
+[2026-12-06T08:08:21+00:00] ENGAGE B c1 run1 boot-log lines 2 draft stop: a draft proposed while the running product is >= 0.050, another head level while it is >= 0.200|drafts: at most 7 a stream while two or more streams draft together |
+[2026-12-06T08:08:21+00:00] ARM-PROOF B c1 run1 env.txt [TF_FLASHNEXT_DRAFT_CONTINUE=0.20 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 TF_FLASHNEXT_PRODUCT_STREAMS=8 ] engage-lines 2 OK
+[2026-12-06T08:08:26+00:00] GOLD B c1 run1 /home/adam/work/OTS-866/out/B/c1/run1/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:09:03+00:00] DEC B c1 run1 rc 0 DEC B-c1 C=1 code pass1: per-stream med 114.38 min 114.38 agg 114.4 tok/wall 112.4 tokens 512 rounds 83 drafted 543 accepted 429 DEC B-c1 C=1 code pass2: per-stream med 112.24 min 112.24 agg 112.2 tok/wall 110.3 tokens 512 rounds 87 drafted 550 accepted 424 
+[2026-12-06T08:09:56+00:00] RESUME B c1 run1 RESUME QR Q fresh f7f7137b91f8b4a0 7776 5.008 RESUME QR R resumed 7222385953dd0308 7765 4.313 
+[2026-12-06T08:09:56+00:00] MT B c1 run1 REPLAY {"replay_identical": 8, "of": 8, "replay_ttft": [0.053, 0.053, 0.103, 0.057, 0.056, 0.057, 0.057, 0.056]} 
+[2026-12-06T08:09:56+00:00] TTFT B c1 run1 summary cold1k-off idle n 2 ttft med 0.469 p90 0.477 admit 0.007 queue - prefill 0.461 other 0.001 server 0.462 excluded 0 summary cold8k-off idle n 2 ttft med 2.822 p90 2.853 admit 0.005 queue - prefill 2.816 other 0.001 server 2.821 excluded 0 summary cold32k-off idle n 2 ttft med 10.909 p90 10.926 admit 0.017 queue - prefill 10.892 other 0.000 server 10.907 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:09:58+00:00] CELL-DONE B c1 run1 elapsed 7 min
+[2026-12-06T08:11:29+00:00] BOOT lever=on c8 rc 0 health 200 mem_avail 25
+[2026-12-06T08:11:29+00:00] ENGAGE B c8 run1 boot-log lines 2 draft stop: a draft proposed while the running product is >= 0.050, another head level while it is >= 0.200|drafts: at most 7 a stream while two or more streams draft together |
+[2026-12-06T08:11:29+00:00] ARM-PROOF B c8 run1 env.txt [TF_FLASHNEXT_DRAFT_CONTINUE=0.20 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 TF_FLASHNEXT_PRODUCT_STREAMS=8 ] engage-lines 2 OK
+[2026-12-06T08:11:34+00:00] GOLD B c8 run1 /home/adam/work/OTS-866/out/B/c8/run1/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:13:16+00:00] DEC B c8 run1 rc 0 DEC B-c8 C=8 code pass1: per-stream med 41.21 min 37.00 agg 329.2 tok/wall 294.8 tokens 4096 rounds 826 drafted 4183 accepted 3262 DEC B-c8 C=8 code pass2: per-stream med 41.54 min 37.44 agg 324.2 tok/wall 292.4 tokens 4096 rounds 836 drafted 4326 accepted 3254 
+[2026-12-06T08:13:22+00:00] TTFT B c8 run1 sample cold8k-off idle ttft 2.789 admit 0.016 queue - prefill 2.773 other 0.000 server 2.776 prompt 8040 cached 0 first content others 0 sample cold8k-off idle ttft 2.755 admit 0.004 queue - prefill 2.750 other 0.002 server 2.754 prompt 8103 cached 0 first content others 0 summary cold8k-off idle n 2 ttft med 2.772 p90 2.789 admit 0.010 queue - prefill 2.761 other 0.001 server 2.765 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:13:24+00:00] CELL-DONE B c8 run1 elapsed 11 min
+[2026-12-06T08:14:55+00:00] BOOT lever=off c8 rc 0 health 200 mem_avail 25
+[2026-12-06T08:14:55+00:00] ENGAGE A c8 run1 boot-log lines 0 
+[2026-12-06T08:14:55+00:00] ARM-PROOF A c8 run1 env.txt [TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 TF_FLASHNEXT_PRODUCT_STREAMS=16 ] engage-lines 0 OK
+[2026-12-06T08:15:00+00:00] GOLD A c8 run1 /home/adam/work/OTS-866/out/A/c8/run1/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:16:42+00:00] DEC A c8 run1 rc 0 DEC A-c8 C=8 code pass1: per-stream med 41.65 min 38.25 agg 331.7 tok/wall 297.6 tokens 4096 rounds 853 drafted 4058 accepted 3235 DEC A-c8 C=8 code pass2: per-stream med 40.63 min 37.20 agg 320.1 tok/wall 289.2 tokens 4096 rounds 855 drafted 4191 accepted 3234 
+[2026-12-06T08:16:49+00:00] TTFT A c8 run1 sample cold8k-off idle ttft 2.900 admit 0.020 queue - prefill 2.881 other -0.000 server 2.887 prompt 8178 cached 0 first content others 0 sample cold8k-off idle ttft 2.807 admit 0.007 queue - prefill 2.800 other -0.000 server 2.806 prompt 8114 cached 0 first content others 0 summary cold8k-off idle n 2 ttft med 2.853 p90 2.900 admit 0.013 queue - prefill 2.840 other -0.000 server 2.846 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:16:50+00:00] CELL-DONE A c8 run1 elapsed 14 min
+[2026-12-06T08:18:21+00:00] BOOT lever=on c1 rc 0 health 200 mem_avail 30
+[2026-12-06T08:18:21+00:00] ENGAGE B c1 run2 boot-log lines 2 draft stop: a draft proposed while the running product is >= 0.050, another head level while it is >= 0.200|drafts: at most 7 a stream while two or more streams draft together |
+[2026-12-06T08:18:21+00:00] ARM-PROOF B c1 run2 env.txt [TF_FLASHNEXT_DRAFT_CONTINUE=0.20 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 TF_FLASHNEXT_PRODUCT_STREAMS=8 ] engage-lines 2 OK
+[2026-12-06T08:18:26+00:00] GOLD B c1 run2 /home/adam/work/OTS-866/out/B/c1/run2/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:19:03+00:00] DEC B c1 run2 rc 0 DEC B-c1 C=1 code pass1: per-stream med 117.17 min 117.17 agg 117.2 tok/wall 115.0 tokens 512 rounds 83 drafted 543 accepted 429 DEC B-c1 C=1 code pass2: per-stream med 115.01 min 115.01 agg 115.0 tok/wall 113.0 tokens 512 rounds 87 drafted 550 accepted 424 
+[2026-12-06T08:19:55+00:00] RESUME B c1 run2 RESUME RQ R fresh 7222385953dd0308 7765 4.872 RESUME RQ Q resumed f7f7137b91f8b4a0 7776 5.194 
+[2026-12-06T08:19:55+00:00] MT B c1 run2 REPLAY {"replay_identical": 8, "of": 8, "replay_ttft": [0.058, 0.054, 0.056, 0.057, 0.057, 0.062, 0.056, 0.056]} 
+[2026-12-06T08:19:55+00:00] TTFT B c1 run2 summary cold1k-off idle n 2 ttft med 0.467 p90 0.490 admit 0.007 queue - prefill 0.459 other 0.000 server 0.460 excluded 0 summary cold8k-off idle n 2 ttft med 2.805 p90 2.847 admit 0.007 queue - prefill 2.798 other 0.001 server 2.804 excluded 0 summary cold32k-off idle n 2 ttft med 10.944 p90 10.954 admit 0.021 queue - prefill 10.921 other 0.001 server 10.942 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:19:57+00:00] CELL-DONE B c1 run2 elapsed 17 min
+[2026-12-06T08:21:28+00:00] BOOT lever=off c1 rc 0 health 200 mem_avail 31
+[2026-12-06T08:21:28+00:00] ENGAGE A c1 run2 boot-log lines 0 
+[2026-12-06T08:21:28+00:00] ARM-PROOF A c1 run2 env.txt [TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 TF_FLASHNEXT_PRODUCT_STREAMS=16 ] engage-lines 0 OK
+[2026-12-06T08:21:33+00:00] GOLD A c1 run2 /home/adam/work/OTS-866/out/A/c1/run2/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:22:11+00:00] DEC A c1 run2 rc 0 DEC A-c1 C=1 code pass1: per-stream med 110.12 min 110.12 agg 110.1 tok/wall 108.3 tokens 512 rounds 88 drafted 535 accepted 424 DEC A-c1 C=1 code pass2: per-stream med 110.34 min 110.34 agg 110.3 tok/wall 108.4 tokens 512 rounds 89 drafted 546 accepted 422 
+[2026-12-06T08:23:05+00:00] RESUME A c1 run2 RESUME RQ R fresh 7222385953dd0308 7765 4.842 RESUME RQ Q resumed f7f7137b91f8b4a0 7776 5.242 
+[2026-12-06T08:23:05+00:00] MT A c1 run2 REPLAY {"replay_identical": 8, "of": 8, "replay_ttft": [0.053, 0.055, 0.056, 0.057, 0.061, 0.056, 0.058, 0.056]} 
+[2026-12-06T08:23:05+00:00] TTFT A c1 run2 summary cold1k-off idle n 2 ttft med 0.462 p90 0.485 admit 0.008 queue - prefill 0.453 other 0.001 server 0.455 excluded 0 summary cold8k-off idle n 2 ttft med 2.787 p90 2.799 admit 0.004 queue - prefill 2.783 other 0.001 server 2.787 excluded 0 summary cold32k-off idle n 2 ttft med 11.192 p90 11.317 admit 0.021 queue - prefill 11.169 other 0.001 server 11.191 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:23:06+00:00] CELL-DONE A c1 run2 elapsed 20 min
+[2026-12-06T08:24:37+00:00] BOOT lever=off c8 rc 0 health 200 mem_avail 25
+[2026-12-06T08:24:38+00:00] ENGAGE A c8 run2 boot-log lines 0 
+[2026-12-06T08:24:38+00:00] ARM-PROOF A c8 run2 env.txt [TF_FLASHNEXT_DRAFT_DEPTH_SHARED=0 TF_FLASHNEXT_PRODUCT_STREAMS=16 ] engage-lines 0 OK
+[2026-12-06T08:24:43+00:00] GOLD A c8 run2 /home/adam/work/OTS-866/out/A/c8/run2/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:26:25+00:00] DEC A c8 run2 rc 0 DEC A-c8 C=8 code pass1: per-stream med 41.53 min 37.66 agg 328.8 tok/wall 294.8 tokens 4096 rounds 853 drafted 4058 accepted 3235 DEC A-c8 C=8 code pass2: per-stream med 40.82 min 37.25 agg 321.0 tok/wall 290.0 tokens 4096 rounds 855 drafted 4191 accepted 3234 
+[2026-12-06T08:26:32+00:00] TTFT A c8 run2 sample cold8k-off idle ttft 2.792 admit 0.019 queue - prefill 2.772 other 0.001 server 2.779 prompt 8088 cached 0 first content others 0 sample cold8k-off idle ttft 2.775 admit 0.007 queue - prefill 2.768 other 0.000 server 2.774 prompt 8147 cached 0 first content others 0 summary cold8k-off idle n 2 ttft med 2.784 p90 2.792 admit 0.013 queue - prefill 2.770 other 0.001 server 2.776 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:26:33+00:00] CELL-DONE A c8 run2 elapsed 24 min
+[2026-12-06T08:28:04+00:00] BOOT lever=on c8 rc 0 health 200 mem_avail 25
+[2026-12-06T08:28:04+00:00] ENGAGE B c8 run2 boot-log lines 2 draft stop: a draft proposed while the running product is >= 0.050, another head level while it is >= 0.200|drafts: at most 7 a stream while two or more streams draft together |
+[2026-12-06T08:28:04+00:00] ARM-PROOF B c8 run2 env.txt [TF_FLASHNEXT_DRAFT_CONTINUE=0.20 TF_FLASHNEXT_DRAFT_DEPTH_SHARED=7 TF_FLASHNEXT_DRAFT_PROPOSE=0.05 TF_FLASHNEXT_PRODUCT_STREAMS=8 ] engage-lines 2 OK
+[2026-12-06T08:28:09+00:00] GOLD B c8 run2 /home/adam/work/OTS-866/out/B/c8/run2/zgold.json: 6/6 identical to /home/adam/work/OTS-866/in/zgold-base-c1.json
+[2026-12-06T08:29:51+00:00] DEC B c8 run2 rc 0 DEC B-c8 C=8 code pass1: per-stream med 40.97 min 37.92 agg 329.1 tok/wall 295.1 tokens 4096 rounds 826 drafted 4183 accepted 3262 DEC B-c8 C=8 code pass2: per-stream med 41.42 min 36.62 agg 323.3 tok/wall 291.7 tokens 4096 rounds 836 drafted 4326 accepted 3254 
+[2026-12-06T08:29:58+00:00] TTFT B c8 run2 sample cold8k-off idle ttft 2.736 admit 0.016 queue - prefill 2.720 other 0.001 server 2.724 prompt 8062 cached 0 first content others 0 sample cold8k-off idle ttft 3.079 admit 0.004 queue - prefill 3.075 other 0.000 server 3.078 prompt 8100 cached 0 first content others 0 summary cold8k-off idle n 2 ttft med 2.908 p90 3.079 admit 0.010 queue - prefill 2.897 other 0.001 server 2.901 excluded 0 
+[stop.sh] Stopping qwen38-flash-next-tf (up to 30s)
+[stop.sh] Stopped and removed qwen38-flash-next-tf; its GPU memory is free again
+[2026-12-06T08:29:59+00:00] CELL-DONE B c8 run2 elapsed 27 min
+[2026-12-06T08:29:59+00:00] OTS866-LEG-DONE elapsed 27 min
+[stop.sh] No container named qwen38-flash-next-tf: nothing to stop
+[2026-12-06T08:29:59+00:00] EXIT serves stopped (the window restores production)

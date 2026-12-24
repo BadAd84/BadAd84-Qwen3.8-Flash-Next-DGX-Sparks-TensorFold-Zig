@@ -7,7 +7,7 @@ record. This directory is the durable copy. Each file below is a byte copy of th
 the docs now names `docs/receipts/<path>` at the same relative path; the `work/` path stays in the record
 where a sentence needs it (a re-run, a box path).
 
-Sizes: 870 tracked receipt files - 871 in `git ls-files` with this index itself - about 12.3 MiB of results,
+Sizes: 873 tracked receipt files - 874 in `git ls-files` with this index itself - about 12.3 MiB of results,
 tables and logs (12.5 including the index); the source trees and build output are listed at the end as
 deliberately untracked. The nine files of the 2026-11-25 windows (DecodeGapScreen, DecodeLeversAB,
 DecodeProfile/D-NSYS, PrefillKernelPort/RESULTS, PrefillKsArm/BUILD-FAILURE) join this index on 2026-11-26,
@@ -1057,6 +1057,9 @@ a row whose hash no longer matches its file, or a tracked receipt with no row, f
 | `docs/receipts/OTS-988-decayed-resume-real-traffic/out/99-COLD/cold.json` | `spark6:work/OTS-988/out/99-COLD/cold.json` | `e02b11246ccd1afa` | `docs/receipts/OTS-988-decayed-resume-real-traffic/RESULT.md` |
 | `docs/receipts/OTS-1534/in/qf_harness.py` | committed directly by OTS-1534 (`401da00cab`), no `work/` source | `4606732e34f6d2cb` | OTS-1534 (resume-window harness; indexed by OTS-1911) |
 | `docs/receipts/OTS-1534/in/resume.r3.py` | committed directly by OTS-1534 (`401da00cab`), no `work/` source | `33134aed6534e96b` | OTS-1534 (resume-window harness; indexed by OTS-1911) |
+| `docs/receipts/OTS866/RESULT.md` | `work/OTS866/RESULT.md` | `bf1599a2e0f7d35d` | (index only) |
+| `docs/receipts/OTS866/leg.log` | `work/OTS866/leg.log` | `cee1ddf42013ff50` | (index only) |
+| `docs/receipts/OTS866/ots866-evidence.tgz` | `work/OTS866/ots866-evidence.tgz` | `be51bb59de783e39` | (index only) |
 
 ## Already tracked elsewhere
 
