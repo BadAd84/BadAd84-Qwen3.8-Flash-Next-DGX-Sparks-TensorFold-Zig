@@ -23,3 +23,13 @@ delegate upstream work. Upstream's own rules outrank this summary: read `CONTRIB
    internal host, local path or private address in the diff, the commits or a receipt.
 9. **Nothing is posted before the owner approved the exact text**: issue text, pull request title and body, every
    comment. The owner asking for work on an issue covers the ATC claim, pulses, landing and release for it.
+
+## Documentation
+
+The OTS wiki (https://wiki.ots-int.net, repo `ots/wiki`) is the single source of truth for this repo's documentation (owner 2026-12-24, OTS-2390).
+
+- This repo has no wiki area yet: add one under [the wiki](https://wiki.ots-int.net/) with the `wiki-authoring` skill when it first needs a doc.
+- This repo keeps only `README.md` (what it is, how to build/run/test) and `AGENTS.md` (agent rules),
+  each linking to its wiki pages. Build commands stay here because they change with the code.
+- Don't create or extend `docs/`, design notes, runbooks or other long `.md` files in this repo. Existing
+  ones move to the wiki under OTS-2390: rewritten, never bulk-copied, then deleted here.
